@@ -90,6 +90,8 @@ return [
     'video_cdn_url' => env('STARTTOO_VIDEO_CDN_URL', ''),
     'video_ffmpeg' => env('STARTTOO_FFMPEG', 'ffmpeg'),
     'video_ffprobe' => env('STARTTOO_FFPROBE', 'ffprobe'),
+    // 커버 글자 글꼴(한글이 나오는 굵은 글꼴 파일). 없으면 글자 없이 커버를 만든다
+    'video_cover_font' => env('STARTTOO_VIDEO_COVER_FONT', resource_path('fonts/NotoSansKR-Bold.otf')),
     'video_min_seconds' => (int) env('STARTTOO_VIDEO_MIN_SECONDS', 3),
     'video_max_seconds' => (int) env('STARTTOO_VIDEO_MAX_SECONDS', 90),
     'video_max_mb' => (int) env('STARTTOO_VIDEO_MAX_MB', 700),

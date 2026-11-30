@@ -4,6 +4,7 @@ namespace App\Services\Starttoo;
 
 use App\Services\ProjectDatabase;
 use Illuminate\Support\Facades\File;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Process;
 use Illuminate\Support\Facades\Storage;
 
@@ -44,7 +45,8 @@ class VideoTranscoder
         try {
             $this->videos()->client()->getObject(['Bucket' => $this->videos()->bucket(), 'Key' => $row->source_key, 'SaveAs' => $src]);
             $out = $this->encodeFile($src, $work, 'video/starttoo/hls/' . $id, (int) $row->cover_ms, (bool) $row->muted,
-                fn (string $stage) => $this->stage($id, $stage), $row->trim_start_ms ?? null, $row->trim_end_ms ?? null);
+                fn (string $stage) => $this->stage($id, $stage), $row->trim_start_ms ?? null, $row->trim_end_ms ?? null,
+                (string) ($row->fit ?? 'original'), (int) ($row->crop_pos ?? 50), $row->cover_text ?? null);
 
             $this->db()->table('starttoo_videos')->where('id', $id)->update([
                 'hls_path' => $out['hls_path'], 'poster_path' => $out['poster_path'], 'stage' => 'done',
@@ -79,11 +81,13 @@ class VideoTranscoder
      * 영상 파일 1개 변환 본체: 확인 → HLS 변환 → 포스터 → 저장소에 올리기.
      * $src 로컬 원본 · $work 작업 폴더(안에 out/ · poster.jpg 를 만든다) · $base 저장소 키 앞부분(…/master.m3u8)
      * $stage: 단계가 바뀔 때(probe · transcode · thumbnail)
+     * $fit: fill = 9:16 로 잘라 채운다($cropPos 0 위 · 왼쪽 ~ 100 아래 · 오른쪽) · original = 원본 비율 그대로
+     * $coverText: 포스터에 얹는 글자(글꼴이 없거나 실패하면 글자 없이 만든다)
      * @return array{hls_path: string, poster_path: string, duration_ms: int, width: int, height: int, renditions: array}
      * @throws VideoEncodeError 영상 자체 문제 · \RuntimeException 그 밖(다시 시도할 만한 오류)
      */
     public function encodeFile(string $src, string $work, string $base, int $coverMs = 0, bool $muted = false, ?callable $stage = null,
-        ?int $trimStartMs = null, ?int $trimEndMs = null): array
+        ?int $trimStartMs = null, ?int $trimEndMs = null, string $fit = 'original', int $cropPos = 50, ?string $coverText = null): array
     {
         File::ensureDirectoryExists($work . '/out');
 
@@ -109,6 +113,19 @@ class VideoTranscoder
         }
         // ffmpeg 는 회전 정보를 따라 자동으로 돌려 변환한다 → 실제 보이는 크기
         if (in_array(abs($rotation) % 360, [90, 270], true)) [$w, $h] = [$h, $w];
+        // 9:16 채우기: 회전을 적용한 화면 기준으로 남는 쪽(가로 영상은 양옆, 긴 세로 영상은 위아래)을 잘라 낸다
+        $crop = null;
+        if ($fit === 'fill') {
+            $pos = max(0, min(100, $cropPos)) / 100;
+            if ($w * 16 > $h * 9 + $h) {
+                $cw = (int) floor($h * 9 / 16); $cw -= $cw % 2; $ch = $h - $h % 2;
+                $crop = sprintf('crop=%d:%d:%d:0', $cw, $ch, (int) round(($w - $cw) * $pos));
+            } elseif ($w * 16 < $h * 9 - $w) {
+                $ch = (int) floor($w * 16 / 9); $ch -= $ch % 2; $cw = $w - $w % 2;
+                $crop = sprintf('crop=%d:%d:0:%d', $cw, $ch, (int) round(($h - $ch) * $pos));
+            }
+            if ($crop) [$w, $h] = [$cw, $ch];
+        }
         $hasAudio = !$muted && collect($info['streams'] ?? [])->contains('codec_type', 'audio');
 
         // 2. 변환
@@ -118,7 +135,7 @@ class VideoTranscoder
         $levels = array_values(array_filter(array_keys(self::LEVELS), fn ($s) => $s <= $short + 8));
         if (!$levels) $levels = [max(144, $short - $short % 2)];
         $portrait = $h >= $w;
-        $split = '[0:v]split=' . count($levels) . implode('', array_map(fn ($i) => "[s{$i}]", array_keys($levels)));
+        $split = '[0:v]' . ($crop ? $crop . ',' : '') . 'split=' . count($levels) . implode('', array_map(fn ($i) => "[s{$i}]", array_keys($levels)));
         $scales = array_map(fn ($i, $s) => "[s{$i}]scale=" . ($portrait ? "{$s}:-2" : "-2:{$s}") . ",setsar=1[v{$i}]", array_keys($levels), $levels);
         $args = [config('starttoo.video_ffmpeg'), '-y', '-hide_banner', '-loglevel', 'error'];
         if ($trim) array_push($args, '-ss', sprintf('%.3f', $from), '-t', sprintf('%.3f', $seconds));
@@ -149,9 +166,29 @@ class VideoTranscoder
         $poster = $work . '/poster.jpg';
         // 커버 시점은 자른 영상 기준 → 원본 시점으로 옮긴다
         $at = $from + max(0, min($coverMs / 1000, $seconds - 0.1));
-        $shot = fn ($t) => Process::timeout(60)->run([config('starttoo.video_ffmpeg'), '-y', '-hide_banner', '-loglevel', 'error',
-            '-ss', sprintf('%.3f', $t), '-i', $src, '-frames:v', '1', '-q:v', '2', $poster]);
-        if (!$shot($at)->successful() || !is_file($poster)) $shot($from);
+        // 커버 글자: 화면 아래쪽 28% 지점 가운데, 흰 글자 + 그림자(앱 미리보기와 같은 자리 · 크기)
+        $text = trim((string) $coverText);
+        $font = (string) config('starttoo.video_cover_font', resource_path('fonts/NotoSansKR-Bold.otf'));
+        $draw = null;
+        if ($text !== '' && is_file($font)) {
+            File::put($work . '/cover.txt', $text);
+            $size = (int) max(16, min($w * 0.9 / max(1, mb_strlen($text)), $h / 14));
+            $draw = 'drawtext=fontfile=' . $font . ':textfile=' . $work . '/cover.txt:fontcolor=white:fontsize=' . $size
+                . ':x=(w-text_w)/2:y=h*0.72-text_h/2:shadowcolor=black@0.6:shadowx=2:shadowy=2';
+        } elseif ($text !== '') {
+            Log::warning('Video cover text skipped: font missing', ['font' => $font]);
+        }
+        $shot = function ($t, bool $withText) use ($src, $poster, $crop, $draw) {
+            $filters = array_values(array_filter([$crop, $withText ? $draw : null]));
+            return Process::timeout(60)->run(array_merge([config('starttoo.video_ffmpeg'), '-y', '-hide_banner', '-loglevel', 'error',
+                '-ss', sprintf('%.3f', $t), '-i', $src, '-frames:v', '1'], $filters ? ['-vf', implode(',', $filters)] : [], ['-q:v', '2', $poster]));
+        };
+        $made = $shot($at, $draw !== null);
+        if ((!$made->successful() || !is_file($poster)) && $draw !== null) {
+            Log::warning('Video cover text failed', ['error' => mb_substr($made->errorOutput(), 0, 300)]);
+            $made = $shot($at, false);
+        }
+        if (!$made->successful() || !is_file($poster)) $shot($from, false);
         if (!is_file($poster)) throw new \RuntimeException('poster failed');
 
         // 저장(변환본 → 저장소, 포스터 → 작품 사진 변환)

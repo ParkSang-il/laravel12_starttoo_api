@@ -110,6 +110,12 @@ class StarttooStudioController extends Controller
         return $this->json($insights->stats($this->artist($request, $sessions, $studios)));
     }
 
+    /** 스튜디오 「매출 · 활동 통계 → 무빙」(7 · 30 · 90일, 어제까지) */
+    public function movingStats(Request $request, Studios $studios, AuthSessions $sessions, \App\Services\Starttoo\VideoStats $stats)
+    {
+        return $this->json($stats->forArtist($this->artist($request, $sessions, $studios), (int) $request->query('period', 30)));
+    }
+
     private function artist(Request $request, AuthSessions $sessions, Studios $studios): int
     {
         $userId = (int) $sessions->authenticate((string) $request->bearerToken(), true)['account']['id'];

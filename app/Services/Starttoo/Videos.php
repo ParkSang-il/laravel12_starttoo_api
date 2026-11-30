@@ -18,8 +18,14 @@ use Illuminate\Validation\Rule;
  */
 class Videos
 {
-    /** 나눠 올리는 조각 크기(마지막 조각만 작을 수 있다, S3 최소 5MB) */
-    public const PART_BYTES = 10 * 1024 * 1024;
+    /**
+     * 나눠 올리는 조각 크기(마지막 조각만 작을 수 있다, S3 최소 5MB).
+     * 5MB: 느린 망에서도 조각 하나가 빨리 끝나 진행률이 꾸준히 오르고, 끊겨도 다시 올릴 양이 적다(2026-11-30, 10MB → 5MB).
+     * 조각 수 상한 10,000 → 최대 약 48GB 라 영상 크기 제한(video_max_mb)에 걸리지 않는다.
+     */
+    public const PART_BYTES = 5 * 1024 * 1024;
+    /** 커버에 얹는 글자 길이(앱과 같다) */
+    public const COVER_TEXT_MAX = 20;
 
     /** 끝나지 않은 업로드를 정리하는 시간 */
     public const UPLOAD_HOURS = 24;
@@ -72,6 +78,10 @@ class Videos
             // 자르기(원본 기준 ms): 변환할 때 서버가 자른다
             'trim_start_ms' => ['nullable', 'integer', 'min:0'],
             'trim_end_ms' => ['nullable', 'integer', 'min:1', 'gt:trim_start_ms'],
+            // 자르기 · 맞춤: 9:16 채우기(위치) · 원본 비율 / 커버 글자
+            'fit' => ['nullable', Rule::in(['fill', 'original'])],
+            'crop_pos' => ['nullable', 'integer', 'min:0', 'max:100'],
+            'cover_text' => ['nullable', 'string', 'max:' . self::COVER_TEXT_MAX],
         ]);
         if ($v->fails()) {
             if ($v->errors()->has('size_bytes')) $this->fail(422, 'VIDEO_TOO_LARGE', '영상은 ' . config('starttoo.video_max_mb') . 'MB 이하로 올려주세요.');
@@ -113,6 +123,8 @@ class Videos
             'duration_ms' => (int) $d['duration_ms'], 'width' => $d['width'] ?? null, 'height' => $d['height'] ?? null,
             'cover_ms' => (int) ($d['cover_ms'] ?? 0), 'muted' => (bool) ($d['muted'] ?? false),
             'trim_start_ms' => $trimStart > 0 ? $trimStart : null, 'trim_end_ms' => $trimEnd,
+            'fit' => $d['fit'] ?? 'original', 'crop_pos' => (int) ($d['crop_pos'] ?? 50),
+            'cover_text' => ($text = trim(preg_replace('/\s+/u', ' ', (string) ($d['cover_text'] ?? '')))) !== '' ? $text : null,
             'created_at' => now(), 'updated_at' => now(),
         ]);
         $this->event($id, 'uploading', ['parts' => $parts, 'size' => (int) $d['size_bytes']]);
@@ -242,7 +254,8 @@ class Videos
         return ['id' => $row->id, 'hls_url' => $this->cdn($row->hls_path),
             'poster_url' => app(MediaUrls::class)->url($row->poster_path, 500),
             'duration_ms' => (int) $row->duration_ms, 'width' => $row->width === null ? null : (int) $row->width,
-            'height' => $row->height === null ? null : (int) $row->height, 'muted' => (bool) $row->muted];
+            'height' => $row->height === null ? null : (int) $row->height, 'muted' => (bool) $row->muted,
+            'fit' => (string) ($row->fit ?? 'original')];
     }
 
     /** 시청 기록 여러 개를 한 번에: items = [{video_id, watched_ms, completed, looped, played_3s, cta}] */
@@ -394,6 +407,8 @@ class Videos
                 'poster_url' => app(MediaUrls::class)->url($r->poster_path, 1080),
                 'duration_ms' => (int) $r->duration_ms, 'muted' => (bool) $r->muted,
                 'width' => $r->width === null ? null : (int) $r->width, 'height' => $r->height === null ? null : (int) $r->height,
+                // original: 원본 비율 그대로 보여 준다(여백) · fill: 9:16 으로 잘라 채운 영상
+                'fit' => (string) ($r->fit ?? 'original'),
                 // 연결 버튼: 작품 → 상담 요청, 도안 → 내 몸에 피팅 (대상 = 그 작품 · 도안)
                 'linked_id' => $isArtwork ? $r->published_id : null,
                 'likes' => (int) ($card['interaction']['like_count'] ?? 0),

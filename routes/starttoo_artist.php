@@ -21,6 +21,8 @@ Route::prefix('v1/projects/starttoo/studio')->middleware([StarttooDatabase::clas
     Route::get('artworks', [StarttooStudioController::class, 'artworks']);
     Route::get('customers', [StarttooStudioController::class, 'customers'])->middleware('throttle:60,1,studio-customers');
     Route::get('stats', [StarttooStudioController::class, 'stats'])->middleware('throttle:60,1,studio-stats');
+    // 매출 · 활동 통계 → 무빙(?period=7|30|90)
+    Route::get('stats/moving', [StarttooStudioController::class, 'movingStats'])->middleware('throttle:60,1,studio-stats-moving');
     Route::post('artworks/{artwork}', [StarttooStudioController::class, 'updateArtwork'])->whereUuid('artwork')->middleware('throttle:60,1,studio-artwork');
     Route::get('news', [StarttooShopController::class, 'myNews']);
     Route::post('news', [StarttooShopController::class, 'createNews'])->middleware('throttle:20,1,studio-news');
