@@ -137,7 +137,7 @@ class FeatureSamples
             [
                 'slug' => 'sample-fineline-intro', 'kind' => 'theme', 'title' => '파인라인 입문', 'badge' => '곧 공개',
                 'subtitle' => '얇은 선 하나로 완성하는 작고 단정한 타투', 'tags' => ['파인라인', '미니타투'],
-                'status' => 'scheduled', 'starts' => $now->copy()->addDays(3)->timezone('Asia/Seoul')->setTime(10, 0)->utc(), 'ends' => $now->copy()->addDays(31),
+                'status' => 'scheduled', 'starts' => $now->copy()->addDays(3)->setTime(10, 0), 'ends' => $now->copy()->addDays(31),
                 'placements' => ['discover', 'feed'], 'order' => 4, 'cover' => $cover($w3),
                 'blocks' => [
                     ['hero', [], []],

@@ -494,8 +494,9 @@ class Features
             $out += [
                 'subtitle' => trim((string) ($in['subtitle'] ?? '')), 'badge' => trim((string) ($in['badge'] ?? '')) ?: null,
                 'tags' => json_encode(array_values(array_unique(array_slice($m[1], 0, 10))), JSON_UNESCAPED_UNICODE),
-                'starts_at' => !empty($in['starts_at']) ? Carbon::parse($in['starts_at'], 'Asia/Seoul')->utc() : null,
-                'ends_at' => !empty($in['ends_at']) ? Carbon::parse($in['ends_at'], 'Asia/Seoul')->utc() : null,
+                // 앱 시간대(Asia/Seoul) 그대로 저장한다(다른 테이블 · now() 와 같은 기준)
+                'starts_at' => !empty($in['starts_at']) ? Carbon::parse($in['starts_at'], 'Asia/Seoul') : null,
+                'ends_at' => !empty($in['ends_at']) ? Carbon::parse($in['ends_at'], 'Asia/Seoul') : null,
                 'placements' => json_encode(array_values(array_unique($in['placements'] ?? []))),
             ];
         }
@@ -684,7 +685,7 @@ class Features
     {
         $due = now()->addDays(self::DUE_DAYS);
         if ($f->starts_at) {
-            $before = Carbon::parse($f->starts_at)->timezone('Asia/Seoul')->subDay()->setTime(18, 0)->utc();
+            $before = Carbon::parse($f->starts_at)->subDay()->setTime(18, 0);
             if ($before->lt($due)) $due = $before;
         }
         return $due->lt(now()->addDay()) ? now()->addDay() : $due;
