@@ -69,13 +69,19 @@ class Videos
             'cover_ms' => ['nullable', 'integer', 'min:0'],
             'muted' => ['nullable', 'boolean'],
             'auto_publish' => ['nullable', 'boolean'],
+            // 자르기(원본 기준 ms): 변환할 때 서버가 자른다
+            'trim_start_ms' => ['nullable', 'integer', 'min:0'],
+            'trim_end_ms' => ['nullable', 'integer', 'min:1', 'gt:trim_start_ms'],
         ]);
         if ($v->fails()) {
             if ($v->errors()->has('size_bytes')) $this->fail(422, 'VIDEO_TOO_LARGE', '영상은 ' . config('starttoo.video_max_mb') . 'MB 이하로 올려주세요.');
             $this->fail(422, 'INVALID_VIDEO', '영상 정보를 확인해주세요.');
         }
         $d = $v->validated();
-        $this->checkDuration((int) $d['duration_ms']);
+        $trimStart = (int) ($d['trim_start_ms'] ?? 0);
+        $trimEnd = isset($d['trim_end_ms']) ? min((int) $d['trim_end_ms'], (int) $d['duration_ms'] ?: PHP_INT_MAX) : null;
+        // 길이 제한은 자른 길이 기준
+        $this->checkDuration(($trimEnd ?? (int) $d['duration_ms']) - $trimStart);
         $payload = $this->validPayload($d['target'], $d['payload'], $d['request_key']);
 
         $db = $this->db();
@@ -106,6 +112,7 @@ class Videos
             'parts_total' => $parts, 'size_bytes' => (int) $d['size_bytes'], 'sha256' => $d['sha256'],
             'duration_ms' => (int) $d['duration_ms'], 'width' => $d['width'] ?? null, 'height' => $d['height'] ?? null,
             'cover_ms' => (int) ($d['cover_ms'] ?? 0), 'muted' => (bool) ($d['muted'] ?? false),
+            'trim_start_ms' => $trimStart > 0 ? $trimStart : null, 'trim_end_ms' => $trimEnd,
             'created_at' => now(), 'updated_at' => now(),
         ]);
         $this->event($id, 'uploading', ['parts' => $parts, 'size' => (int) $d['size_bytes']]);

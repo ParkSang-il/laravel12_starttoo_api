@@ -44,7 +44,7 @@ class VideoTranscoder
         try {
             $this->videos()->client()->getObject(['Bucket' => $this->videos()->bucket(), 'Key' => $row->source_key, 'SaveAs' => $src]);
             $out = $this->encodeFile($src, $work, 'video/starttoo/hls/' . $id, (int) $row->cover_ms, (bool) $row->muted,
-                fn (string $stage) => $this->stage($id, $stage));
+                fn (string $stage) => $this->stage($id, $stage), $row->trim_start_ms ?? null, $row->trim_end_ms ?? null);
 
             $this->db()->table('starttoo_videos')->where('id', $id)->update([
                 'hls_path' => $out['hls_path'], 'poster_path' => $out['poster_path'], 'stage' => 'done',
@@ -82,7 +82,8 @@ class VideoTranscoder
      * @return array{hls_path: string, poster_path: string, duration_ms: int, width: int, height: int, renditions: array}
      * @throws VideoEncodeError 영상 자체 문제 · \RuntimeException 그 밖(다시 시도할 만한 오류)
      */
-    public function encodeFile(string $src, string $work, string $base, int $coverMs = 0, bool $muted = false, ?callable $stage = null): array
+    public function encodeFile(string $src, string $work, string $base, int $coverMs = 0, bool $muted = false, ?callable $stage = null,
+        ?int $trimStartMs = null, ?int $trimEndMs = null): array
     {
         File::ensureDirectoryExists($work . '/out');
 
@@ -94,6 +95,11 @@ class VideoTranscoder
         if (!$video || empty($video['width']) || empty($video['height'])) throw new VideoEncodeError('UNSUPPORTED');
         $seconds = (float) ($info['format']['duration'] ?? $video['duration'] ?? 0);
         if ($seconds <= 0) throw new VideoEncodeError('CORRUPTED');
+        // 자르기(원본 기준): from ~ to 구간만 변환한다. 길이 제한은 자른 길이로 본다
+        $from = max(0, min(($trimStartMs ?? 0) / 1000, $seconds));
+        $to = $trimEndMs !== null ? min($trimEndMs / 1000, $seconds) : $seconds;
+        $trim = $from > 0 || $to < $seconds - 0.05;
+        $seconds = max(0, $to - $from);
         if ($seconds > (int) config('starttoo.video_max_seconds') + 1) throw new VideoEncodeError('TOO_LONG');
         if ($seconds < (int) config('starttoo.video_min_seconds') - 0.5) throw new VideoEncodeError('TOO_SHORT');
         [$w, $h] = [(int) $video['width'], (int) $video['height']];
@@ -114,8 +120,9 @@ class VideoTranscoder
         $portrait = $h >= $w;
         $split = '[0:v]split=' . count($levels) . implode('', array_map(fn ($i) => "[s{$i}]", array_keys($levels)));
         $scales = array_map(fn ($i, $s) => "[s{$i}]scale=" . ($portrait ? "{$s}:-2" : "-2:{$s}") . ",setsar=1[v{$i}]", array_keys($levels), $levels);
-        $args = [config('starttoo.video_ffmpeg'), '-y', '-hide_banner', '-loglevel', 'error', '-i', $src,
-            '-filter_complex', $split . ';' . implode(';', $scales)];
+        $args = [config('starttoo.video_ffmpeg'), '-y', '-hide_banner', '-loglevel', 'error'];
+        if ($trim) array_push($args, '-ss', sprintf('%.3f', $from), '-t', sprintf('%.3f', $seconds));
+        array_push($args, '-i', $src, '-filter_complex', $split . ';' . implode(';', $scales));
         $map = [];
         foreach ($levels as $i => $s) {
             $kbps = self::LEVELS[$s] ?? 1000;
@@ -140,10 +147,11 @@ class VideoTranscoder
         // 3. 포스터
         if ($stage) $stage('thumbnail');
         $poster = $work . '/poster.jpg';
-        $at = max(0, min($coverMs / 1000, $seconds - 0.1));
+        // 커버 시점은 자른 영상 기준 → 원본 시점으로 옮긴다
+        $at = $from + max(0, min($coverMs / 1000, $seconds - 0.1));
         $shot = fn ($t) => Process::timeout(60)->run([config('starttoo.video_ffmpeg'), '-y', '-hide_banner', '-loglevel', 'error',
             '-ss', sprintf('%.3f', $t), '-i', $src, '-frames:v', '1', '-q:v', '2', $poster]);
-        if (!$shot($at)->successful() || !is_file($poster)) $shot(0);
+        if (!$shot($at)->successful() || !is_file($poster)) $shot($from);
         if (!is_file($poster)) throw new \RuntimeException('poster failed');
 
         // 저장(변환본 → 저장소, 포스터 → 작품 사진 변환)
