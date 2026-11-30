@@ -14,7 +14,8 @@
   $td = 'padding: 12px; font-size: 13px; border-bottom: 1px solid #EFECE6';
 @endphp
 
-  <div style="flex: 999 1 560px; min-width: 0; padding: 28px clamp(16px, 3vw, 40px) 48px; box-sizing: border-box; display: flex; flex-direction: column; gap: 20px">
+  {{-- data-async-root: 이 영역 안 버튼 · 링크는 새로고침 없이 처리(admin-async.js) --}}
+  <div data-async-root style="flex: 999 1 560px; min-width: 0; padding: 28px clamp(16px, 3vw, 40px) 48px; box-sizing: border-box; display: flex; flex-direction: column; gap: 20px">
     @if (!$f)
       <header style="display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px">
         <div style="display: flex; flex-direction: column; gap: 6px">
@@ -303,16 +304,66 @@
                       $items = $p['items'] ?? [];
                       $cols = match ($p['type']) { 'artists' => 4, 'shorts' => 3, 'related' => 2, default => $p['columns'] ?? 2 };
                       $ratio = match ($p['type']) { 'artists' => '1 / 1', 'shorts' => '9 / 16', 'related' => '4 / 3', default => '4 / 5' };
+                      // 앱과 같은 규칙: 작가 1명(FEAT-02C) · 작품 그리드 1개는 크게(도안 블록은 그대로 그리드)
+                      $solo = count($items) === 1 && in_array($p['type'], ['artists', 'works'], true) ? $items[0] : null;
+                      $soloDim = $solo && ($solo['consent'] ?? 'accepted') === 'pending' ? 'opacity: 0.4;' : '';
+                      $soloBtn = 'flex: 1; height: 26px; border-radius: 7px; font-size: 10px; font-weight: 700; display: flex; align-items: center; justify-content: center';
+                      $soloBg = fn ($url) => 'background: '.($url ? '#232326 url('.$url.') center/cover' : '#232326');
                     @endphp
-                    <div style="{{ $outline }} padding: 4px; display: flex; flex-direction: column; gap: 5px">
-                      <span style="font-size: 11px; font-weight: 700">{{ $p['title'] ?: $blockTypes[$p['type']][0] }} · {{ count($items) }}</span>
-                      <span style="display: grid; grid-template-columns: repeat({{ $cols }}, minmax(0, 1fr)); gap: 3px">
-                        @foreach (array_slice($items, 0, $cols * 2) as $x)
-                          @php $img = $x['image_url'] ?? $x['avatar_url'] ?? $x['poster_url'] ?? $x['cover_url'] ?? null; @endphp
-                          <span style="aspect-ratio: {{ $ratio }}; border-radius: {{ $p['type'] === 'artists' ? '50%' : '4px' }}; background: {{ $img ? '#232326 url('.$img.') center/cover' : '#232326' }}; {{ ($x['consent'] ?? 'accepted') === 'pending' ? 'opacity: 0.4' : '' }}"></span>
-                        @endforeach
-                      </span>
-                    </div>
+                    @if ($solo && $p['type'] === 'artists')
+                      @php
+                        $soloWorks = $solo['works'] ?? [];
+                        $soloMeta = implode(' · ', array_filter([$solo['place'] ?? '', isset($solo['rating']) ? '리뷰 '.number_format((float) $solo['rating'], 1).' ('.($solo['review_count'] ?? 0).')' : '']));
+                      @endphp
+                      <div style="{{ $outline }} padding: 4px; display: flex; flex-direction: column; gap: 5px">
+                        <span style="font-size: 11px; font-weight: 700">{{ $p['title'] ?: '이번 특집의 작가' }}</span>
+                        <div style="{{ $soloDim }} border-radius: 10px; overflow: hidden; background: #1A1A1C">
+                          @if ($soloWorks)
+                            {{-- 작품 콜라주: 큰 1 + 작은 2 --}}
+                            <div style="height: 150px; display: grid; grid-template-columns: 2fr 1fr; grid-template-rows: 1fr 1fr; gap: 2px">
+                              <span style="grid-row: span 2; {{ $soloBg($soloWorks[0]['image_url'] ?? null) }}"></span>
+                              <span style="{{ $soloBg($soloWorks[1]['image_url'] ?? null) }}"></span>
+                              <span style="position: relative; {{ $soloBg($soloWorks[2]['image_url'] ?? null) }}">@if (($solo['work_count'] ?? 0) > 0)<span style="position: absolute; right: 5px; bottom: 5px; padding: 2px 6px; border-radius: 99px; background: rgba(14,14,15,0.72); font-size: 9px; font-weight: 700">작품 {{ $solo['work_count'] }}</span>@endif</span>
+                            </div>
+                          @endif
+                          <div style="padding: 10px; display: flex; flex-direction: column; gap: 8px">
+                            <div style="display: flex; align-items: center; gap: 8px">
+                              <span style="width: 34px; height: 34px; flex: none; border-radius: 50%; border: 2px solid #FF5A36; box-sizing: border-box; {{ $soloBg($solo['avatar_url'] ?? null) }}"></span>
+                              <span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px">
+                                <span style="font-size: 12px; font-weight: 900; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{ $solo['nickname'] ?? '' }}{{ !empty($solo['studio_name']) ? ' · '.$solo['studio_name'] : '' }}</span>
+                                @if ($soloMeta !== '')<span style="font-size: 9px; color: #A19D96">{{ $soloMeta }}</span>@endif
+                              </span>
+                              <span style="height: 22px; padding: 0 9px; border-radius: 11px; background: #FF5A36; color: #0E0E0F; font-size: 9px; font-weight: 700; display: flex; align-items: center">팔로우</span>
+                            </div>
+                            @if (!empty($solo['note']))<span style="font-size: 10px; line-height: 1.6; color: #D6D2CB">“{{ $solo['note'] }}”</span>@endif
+                            <div style="display: flex; gap: 5px"><span style="{{ $soloBtn }}; border: 1px solid #3A3A3E">상점 보기</span><span style="{{ $soloBtn }}; background: #FF5A36; color: #0E0E0F">상담 요청</span></div>
+                          </div>
+                        </div>
+                      </div>
+                    @elseif ($solo)
+                      @php $soloMeta = implode(' · ', array_filter([$solo['artist_name'] ?? '', ($solo['kind'] ?? '') === 'design' ? (($solo['price'] ?? null) === null ? '가격 문의' : number_format($solo['price']).'원') : ''])); @endphp
+                      <div style="{{ $outline }} padding: 4px; display: flex; flex-direction: column; gap: 5px">
+                        <span style="font-size: 11px; font-weight: 700">{{ $p['title'] ?: '작품' }}</span>
+                        <div style="{{ $soloDim }} border-radius: 10px; overflow: hidden; background: #1A1A1C">
+                          <span style="display: block; aspect-ratio: 4 / 5; {{ $soloBg($solo['image_url'] ?? null) }}"></span>
+                          <div style="padding: 10px; display: flex; flex-direction: column; gap: 4px">
+                            @if (($solo['title'] ?? '') !== '')<span style="font-size: 12px; font-weight: 900; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden">{{ $solo['title'] }}</span>@endif
+                            @if ($soloMeta !== '')<span style="font-size: 9px; color: #A19D96">{{ $soloMeta }}</span>@endif
+                            <div style="display: flex; gap: 5px; margin-top: 6px"><span style="{{ $soloBtn }}; border: 1px solid #3A3A3E">{{ ($solo['kind'] ?? '') === 'design' ? '도안 보기' : '작품 보기' }}</span><span style="{{ $soloBtn }}; background: #FF5A36; color: #0E0E0F">이 작품으로 상담</span></div>
+                          </div>
+                        </div>
+                      </div>
+                    @else
+                      <div style="{{ $outline }} padding: 4px; display: flex; flex-direction: column; gap: 5px">
+                        <span style="font-size: 11px; font-weight: 700">{{ $p['title'] ?: $blockTypes[$p['type']][0] }} · {{ count($items) }}</span>
+                        <span style="display: grid; grid-template-columns: repeat({{ $cols }}, minmax(0, 1fr)); gap: 3px">
+                          @foreach (array_slice($items, 0, $cols * 2) as $x)
+                            @php $img = $x['image_url'] ?? $x['avatar_url'] ?? $x['poster_url'] ?? $x['cover_url'] ?? null; @endphp
+                            <span style="aspect-ratio: {{ $ratio }}; border-radius: {{ $p['type'] === 'artists' ? '50%' : '4px' }}; background: {{ $img ? '#232326 url('.$img.') center/cover' : '#232326' }}; {{ ($x['consent'] ?? 'accepted') === 'pending' ? 'opacity: 0.4' : '' }}"></span>
+                          @endforeach
+                        </span>
+                      </div>
+                    @endif
                   @endif
                 @endforeach
               </div>
@@ -384,4 +435,5 @@
       @endif
     @endif
   </div>
+  <script src="{{ asset('admin-assets/admin-async.js') }}?v={{ @filemtime(public_path('admin-assets/admin-async.js')) }}" defer></script>
 @endsection
