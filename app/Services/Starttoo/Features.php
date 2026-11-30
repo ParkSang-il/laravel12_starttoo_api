@@ -377,7 +377,10 @@ class Features
             'feature' => ['slug' => $v->slug, 'kind' => $v->kind, 'kind_label' => self::KINDS[$v->kind] ?? $v->kind, 'title' => $v->title,
                 'subtitle' => (string) $v->subtitle, 'cover_url' => app(MediaUrls::class)->url($v->cover_path, 600),
                 'period' => self::period($f), 'live' => $v->feature_status === 'live',
-                'placements' => array_values(array_map(fn ($p) => self::PLACEMENTS[$p] ?? $p, $placements))],
+                'starts_at' => $v->starts_at ? Carbon::parse($v->starts_at)->toIso8601String() : null,
+                'ends_at' => $v->ends_at ? Carbon::parse($v->ends_at)->toIso8601String() : null,
+                // 앱(2-14) 문구: 「발견 상단 · 홈 피드」
+                'placements' => array_values(array_map(fn ($p) => ['discover' => '발견 상단', 'feed' => '홈 피드'][$p] ?? $p, $placements))],
             'artist_included' => $items->contains('item_type', 'artist'),
             'artworks' => $items->where('item_type', 'artwork')->map(fn ($i) => isset($artworks[$i->item_id]) ? [...$artworks[$i->item_id], 'block' => $i->block] : null)->filter()->values()->all(),
             'videos' => $items->where('item_type', 'video')->map(fn ($i) => $videos[$i->item_id] ?? null)->filter()->values()->all(),
@@ -400,7 +403,8 @@ class Features
             $action = $in['action'];
             $overdue = $v->due_at && Carbon::parse($v->due_at)->isPast();
             if ($action === 'accept') {
-                if ($v->status !== 'pending' || $overdue) $this->fail(409, 'FEATURE_INVITE_CLOSED', '답변 기한이 지났거나 이미 답한 제안이에요.');
+                // 거절한 뒤에도 기한 안이면 「다시 생각하기」로 수락할 수 있다(디자인 2-14)
+                if (!in_array($v->status, ['pending', 'declined'], true) || $overdue) $this->fail(409, 'FEATURE_INVITE_CLOSED', '답변 기한이 지났거나 이미 답한 제안이에요.');
                 if (isset($in['artworks'])) $this->swapArtworks($v, $in['artworks']);
                 $this->db()->table('starttoo_feature_invites')->where('id', $v->id)->update(['status' => 'accepted', 'sns' => (bool) ($in['sns'] ?? false),
                     'responded_at' => now(), 'updated_at' => now()]);
