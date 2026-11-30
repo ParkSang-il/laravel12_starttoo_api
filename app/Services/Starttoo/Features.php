@@ -24,7 +24,8 @@ class Features
     public const BLOCKS = [
         'hero' => ['히어로', 0, 0, null],
         'text' => ['글', 0, 0, null],
-        'artists' => ['작가 목록', 2, 12, 'artist'],
+        // 1명이면 앱이 한 작가를 크게 보여 준다(FEAT-02C)
+        'artists' => ['작가 목록', 1, 12, 'artist'],
         'works' => ['작품 그리드', 4, 30, 'artwork'],
         'stencils' => ['도안 (피팅 가능)', 2, 20, 'artwork'],
         'shorts' => ['무빙 줄', 2, 12, 'video'],
@@ -194,7 +195,10 @@ class Features
         $follows = $viewer === null ? collect() : $this->db()->table('starttoo_follows')->where('user_id', $viewer)->whereIn('target_user_id', $ids)->pluck('target_user_id')->flip();
         $works = app(Artworks::class)->feedQuery($viewer, 'public')->whereIn('a.user_id', $ids)
             ->orderByDesc('a.created_at')->limit(count($ids) * 12)->get(['a.id', 'a.user_id'])->groupBy('user_id')->map(fn ($g) => $g->take(3)->pluck('id')->all());
-        $images = $this->firstImages($works->flatten()->all(), 300);
+        $images = $this->firstImages($works->flatten()->all(), 500);
+        // 공개 작품 수(작가 1명 카드의 「작품 48」)
+        $workCounts = app(Artworks::class)->feedQuery($viewer, 'public')->whereIn('a.user_id', $ids)
+            ->reorder()->groupBy('a.user_id')->select('a.user_id')->selectRaw('count(*) as n')->pluck('n', 'a.user_id');
         $out = [];
         foreach ($rows as $r) {
             $region = $r->region ? (string) str_replace(' 전체', '', $regions->get($r->region)['label'] ?? '') : '';
@@ -204,7 +208,7 @@ class Features
                 'avatar_url' => app(MediaUrls::class)->url($r->avatar_path, 300),
                 'place' => trim($region.' '.($r->area ?? '')),
                 'rating' => $rv ? round((float) $rv->avg, 1) : null, 'review_count' => $rv ? (int) $rv->n : 0,
-                'following' => $follows->has($r->id),
+                'following' => $follows->has($r->id), 'work_count' => (int) ($workCounts[$r->id] ?? 0),
                 'works' => array_values(array_filter(array_map(fn ($id) => isset($images[$id]) ? ['id' => $id, 'image_url' => $images[$id]] : null, $works->get($r->id, [])))),
             ];
         }

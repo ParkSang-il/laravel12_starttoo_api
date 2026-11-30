@@ -101,7 +101,7 @@ class AdminFeaturesController extends AdminBaseController
                 $data['sel'] = [
                     'id' => $sel->id, 'type' => $sel->type, 'name' => Features::BLOCKS[$sel->type][0], 'settings' => $settings,
                     'rule' => match ($sel->type) {
-                        'artists' => '2~12명 · 담으면 바로 특집 제안이 가요', 'works' => '최소 4개', 'stencils' => '도안만 · 최소 2개', 'shorts' => '최소 2개',
+                        'artists' => '1~12명 · 1명이면 크게 소개 · 담으면 바로 특집 제안이 가요', 'works' => '최소 4개', 'stencils' => '도안만 · 최소 2개', 'shorts' => '최소 2개',
                         'hero' => '대표 이미지 필수', 'text' => '## 소제목 · > 인용 · 빈 줄로 문단', 'faq' => '한 줄에 「질문 | 답」', 'button' => '상담 요청 · 특집 목록',
                         'related' => '비우면 같은 종류 · 태그 자동', default => '',
                     },

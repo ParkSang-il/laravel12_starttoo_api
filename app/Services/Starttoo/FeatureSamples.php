@@ -115,7 +115,8 @@ class FeatureSamples
                         ['q' => '시술 뒤 관리는 어떻게 하나요?', 'a' => '작가가 붙여 준 필름을 안내대로 떼고, 하루 2~3번 얇게 연고를 발라요. 딱지는 떼지 않아요.'],
                         ['q' => '리터치는 무료인가요?', 'a' => '작가마다 달라요. 상담 때 리터치 기간과 비용을 꼭 물어보세요.'],
                     ]], []],
-                    ['artists', ['title' => '첫 타투 상담이 많은 작가'], $people(1, 3)],
+                    // 작가 1명 → 앱이 크게 보여 준다(FEAT-02C). 네 번째 값 = 작가 카드 한마디
+                    ['artists', ['title' => '이 특집을 감수한 작가'], array_map(fn ($p) => [...$p, '레퍼런스 사진 세 장이면 상담이 10분 만에 끝나요. 처음이라 막막하면 사진부터 보내 주세요.'], $people(0, 1))],
                     ['button', ['title' => '다른 특집도 둘러보세요', 'body' => '스타일별 · 지역별 특집에서 마음에 드는 작가를 찾아보세요.', 'label' => '특집 전체 보기', 'action' => 'features'], []],
                     ['related', ['title' => '다른 특집'], []],
                 ],
@@ -201,9 +202,11 @@ class FeatureSamples
             foreach ($s['blocks'] as $p => [$type, $settings, $items]) {
                 $block = $this->db()->table('starttoo_feature_blocks')->insertGetId(['feature_id' => $id, 'position' => $p, 'type' => $type,
                     'settings' => json_encode($settings, JSON_UNESCAPED_UNICODE), 'created_at' => $now, 'updated_at' => $now]);
-                foreach (array_values($items) as $i => [$itemType, $itemId, $artist]) {
+                foreach (array_values($items) as $i => $item) {
+                    [$itemType, $itemId, $artist] = $item;
                     $this->db()->table('starttoo_feature_items')->insertOrIgnore(['feature_id' => $id, 'block_id' => $block, 'item_type' => $itemType,
-                        'item_id' => (string) $itemId, 'artist_id' => $artist, 'position' => $i, 'created_at' => $now, 'updated_at' => $now]);
+                        'item_id' => (string) $itemId, 'artist_id' => $artist, 'note' => $item[3] ?? null,
+                        'position' => $i, 'created_at' => $now, 'updated_at' => $now]);
                     $artists[$artist] = true;
                 }
             }
