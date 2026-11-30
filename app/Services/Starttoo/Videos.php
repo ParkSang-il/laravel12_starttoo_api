@@ -138,7 +138,7 @@ class Videos
     public function parts(int $userId, string $id, array $in): array
     {
         $row = $this->mine($userId, $id);
-        if ($row->status !== 'uploading' || !$row->upload_id) $this->fail(409, 'VIDEO_NOT_UPLOADING', '업로드중인 영상이 아니에요.');
+        if ($row->status !== 'uploading' || !$row->upload_id) $this->fail(409, 'VIDEO_NOT_UPLOADING', '업로드 중인 영상이 아니에요.');
         $numbers = array_values(array_filter(array_map('intval', (array) ($in['numbers'] ?? [])), fn ($n) => $n >= 1 && $n <= (int) $row->parts_total));
         return $this->session($row, $numbers ?: null);
     }

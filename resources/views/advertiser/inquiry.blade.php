@@ -272,7 +272,7 @@
 
       e.preventDefault();
       var total = files.reduce(function (s, f) { return s + f.size; }, 0);
-      text.textContent = '파일 올리는 중 0% · ' + (total / 1048576).toFixed(1) + 'MB';
+      text.textContent = '파일 업로드 중 0% · ' + (total / 1048576).toFixed(1) + 'MB';
       var xhr = new XMLHttpRequest();
       xhr.open('POST', form.action);
       xhr.setRequestHeader('Accept', 'text/html');
@@ -280,7 +280,7 @@
         if (!ev.lengthComputable) return;
         var p = Math.min(100, Math.round(ev.loaded / ev.total * 100));
         bar.style.width = p + '%';
-        text.textContent = p < 100 ? '파일 올리는 중 ' + p + '% · ' + (total / 1048576).toFixed(1) + 'MB' : '올리기 끝 · 문의를 접수하고 있어요';
+        text.textContent = p < 100 ? '파일 업로드 중 ' + p + '% · ' + (total / 1048576).toFixed(1) + 'MB' : '업로드 끝 · 문의를 접수하고 있어요';
       });
       xhr.addEventListener('load', function () {
         if (xhr.status >= 200 && xhr.status < 400 && xhr.responseText) {

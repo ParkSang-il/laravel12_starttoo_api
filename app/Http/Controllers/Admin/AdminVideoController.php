@@ -85,7 +85,7 @@ class AdminVideoController extends AdminBaseController
         $kpis = [
             ['label' => '대기 중', 'value' => number_format($waiting), 'sub' => $oldest ? '가장 오래 기다린 작업 ' . (int) ceil((time() - (int) $oldest) / 60) . '분' : '큐 비어 있음', 'subStyle' => Ui::sub($delayed ? 'down' : 'muted')],
             ['label' => '변환 중', 'value' => number_format($db->table('starttoo_videos')->where('status', 'processing')->count()),
-                'sub' => '올리는 중 ' . number_format($db->table('starttoo_videos')->where('status', 'uploading')->count()), 'subStyle' => Ui::sub('muted')],
+                'sub' => '업로드 중 ' . number_format($db->table('starttoo_videos')->where('status', 'uploading')->count()), 'subStyle' => Ui::sub('muted')],
             ['label' => '오늘 실패', 'value' => number_format($failedToday), 'sub' => $failedToday ? '아래 「실패」 탭에서 이유 확인' : '없음', 'subStyle' => Ui::sub($failedToday > 0 ? 'down' : 'muted')],
             ['label' => '오늘 완료', 'value' => number_format($doneToday), 'sub' => $avg === null ? '평균 처리 시간 -' : '평균 ' . number_format((float) $avg) . '초 (목표 180초)',
                 'subStyle' => Ui::sub($avg !== null && $avg > 180 ? 'down' : 'muted')],
