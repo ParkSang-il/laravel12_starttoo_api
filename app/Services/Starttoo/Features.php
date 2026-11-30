@@ -794,7 +794,13 @@ class Features
             ['label' => '대표 이미지 있음', 'ok' => (bool) $f->cover_path, 'fix' => false],
             ['label' => $short ? '블록 최소 개수 부족 · '.implode(' · ', $short) : '블록 최소 개수 충족', 'ok' => !$short, 'fix' => false],
             ['label' => $pending ? "동의 안 된 항목 {$pendingItems}개 (작가 {$pending}명)" : '동의 안 된 항목 없음', 'ok' => $pending === 0, 'fix' => $pending > 0],
-            ['label' => $f->starts_at && $placements ? '기간 · 노출 위치 설정됨' : '시작일 · 노출 위치를 정해주세요', 'ok' => $f->starts_at && $placements, 'fix' => false],
+            // 끝나는 날은 비워도 된다(상시). 빠진 것만 콕 집어 알려 준다
+            ['label' => match (true) {
+                !$f->starts_at && !$placements => '시작일 · 노출 위치를 정해주세요',
+                !$f->starts_at => '시작일을 정해주세요 (끝은 비우면 상시)',
+                !$placements => '노출 위치를 하나 이상 골라주세요',
+                default => '기간 · 노출 위치 설정됨'.($f->ends_at ? '' : ' (상시)'),
+            }, 'ok' => $f->starts_at && $placements, 'fix' => false],
         ];
     }
 

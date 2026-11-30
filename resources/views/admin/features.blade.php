@@ -14,8 +14,7 @@
   $td = 'padding: 12px; font-size: 13px; border-bottom: 1px solid #EFECE6';
 @endphp
 
-  {{-- data-async-root: 이 영역 안 버튼 · 링크는 새로고침 없이 처리(admin-async.js) --}}
-  <div data-async-root style="flex: 999 1 560px; min-width: 0; padding: 28px clamp(16px, 3vw, 40px) 48px; box-sizing: border-box; display: flex; flex-direction: column; gap: 20px">
+  <div style="flex: 999 1 560px; min-width: 0; padding: 28px clamp(16px, 3vw, 40px) 48px; box-sizing: border-box; display: flex; flex-direction: column; gap: 20px">
     @if (!$f)
       <header style="display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px">
         <div style="display: flex; flex-direction: column; gap: 6px">
@@ -441,5 +440,4 @@
       @endif
     @endif
   </div>
-  <script src="{{ asset('admin-assets/admin-async.js') }}?v={{ @filemtime(public_path('admin-assets/admin-async.js')) }}" defer></script>
 @endsection
