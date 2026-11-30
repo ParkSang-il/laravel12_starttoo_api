@@ -89,6 +89,23 @@ Artisan::command('starttoo:search-logs-prune', function () {
 });
 \Illuminate\Support\Facades\Schedule::command('starttoo:search-logs-prune')->dailyAt('04:40')->withoutOverlapping(30);
 
+// 금칙어 목록 파일(resources/starttoo/banned-words.txt)을 다시 넣는다(이미 있는 단어는 건너뜀, 콘솔에서 지운 것도 다시 들어간다)
+Artisan::command('starttoo:banned-words-import', function () {
+    $lines = file(resource_path('starttoo/banned-words.txt'), FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [];
+    $n = app(ProjectDatabase::class)->run('starttoo', function () use ($lines) {
+        $words = app(\App\Services\Starttoo\SearchWords::class);
+        $added = 0;
+        foreach ($lines as $w) {
+            $w = trim($w);
+            if ($w === '' || str_starts_with($w, '#')) continue;
+            if ($words->add('ban', $w)) $added++;
+        }
+        return $added;
+    });
+    $this->info("added {$n}");
+    return 0;
+});
+
 // 특집: 답 없는 제안 → 빠짐, 예약 → 게시(작가에게 알림), 기간 끝 → 종료
 Artisan::command('starttoo:features-tick', function () {
     $out = app(ProjectDatabase::class)->run('starttoo', fn () => app(\App\Services\Starttoo\Features::class)->tick());
@@ -96,6 +113,26 @@ Artisan::command('starttoo:features-tick', function () {
     return 0;
 });
 \Illuminate\Support\Facades\Schedule::command('starttoo:features-tick')->everyTenMinutes()->withoutOverlapping(10);
+
+// 특집 샘플 7개(주소 sample-…): 서버에 있는 승인 작가의 공개 작품 · 도안 · 무빙을 담고 동의는 「수락」으로 넣는다(알림 없음).
+// 다시 실행하면 지우고 새로 만든다. --clear 는 샘플만 지운다(직접 만든 특집은 그대로).
+Artisan::command('starttoo:features-sample {--clear}', function () {
+    $samples = app(\App\Services\Starttoo\FeatureSamples::class);
+    if ($this->option('clear')) {
+        $n = app(ProjectDatabase::class)->run('starttoo', fn () => $samples->clear());
+        $this->info("샘플 특집 {$n}개를 지웠어요.");
+        return 0;
+    }
+    try {
+        $made = app(ProjectDatabase::class)->run('starttoo', fn () => $samples->seed());
+    } catch (\RuntimeException $e) {
+        $this->error($e->getMessage());
+        return 1;
+    }
+    $label = ['live' => '게시 중', 'scheduled' => '예약', 'draft' => '섭외 중', 'ended' => '종료'];
+    $this->table(['주소', '제목', '상태'], array_map(fn ($m) => [$m['slug'], $m['title'], $label[$m['status']] ?? $m['status']], $made));
+    return 0;
+});
 
 // database 캐시는 만료된 줄을 읽을 때만 지운다: 다시 안 읽는 키(추천 세션 순서 등)가 쌓이지 않게 매일 정리
 Artisan::command('cache:prune-database', function () {

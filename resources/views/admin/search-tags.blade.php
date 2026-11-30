@@ -53,7 +53,9 @@
 
         {{-- 금칙어 --}}
         <div style="background: #FFFFFF; border: 1px solid #E4E0D8; border-radius: 16px; padding: 20px; display: flex; flex-direction: column; gap: 12px">
-          <div style="display: flex; justify-content: space-between; align-items: baseline"><h2 style="margin: 0; font-size: 17px; font-weight: 700">금칙어</h2><span style="{{ $muted }}">검색 · 태그 · 닉네임 · 게시물 · 댓글 · 채팅 공통</span></div>
+          <div style="display: flex; justify-content: space-between; align-items: baseline"><h2 style="margin: 0; font-size: 17px; font-weight: 700">금칙어 · {{ number_format($banTotal) }}개</h2><span style="{{ $muted }}">검색 · 태그 · 닉네임 · 게시물 · 댓글 · 채팅 공통</span></div>
+          <form method="GET" action="{{ route('admin.search-tags') }}" style="display: flex; gap: 8px"><input name="ban" value="{{ $banQ }}" placeholder="금칙어 찾기" aria-label="금칙어 찾기" style="{{ $input }}"><button type="submit" style="{{ $btn }}">찾기</button></form>
+          <span style="{{ $muted }}">{{ $banQ === '' ? '최근 추가한 순 ' . min(60, $banFound) . '개' : '‘' . $banQ . '’ ' . number_format($banFound) . '개' . ($banFound > 60 ? ' 중 60개' : '') }}</span>
           <div style="display: flex; flex-wrap: wrap; gap: 6px">
             @forelse ($bans as $b)
               <span style="{{ $b['style'] }}">{{ $b['word'] }}@if ($canManage)<form method="POST" action="{{ $b['removeAction'] }}" style="display: contents">@csrf<button type="submit" aria-label="{{ $b['aria'] }}" style="width: 22px; height: 22px; border: 0; border-radius: 50%; background: none; color: inherit">✕</button></form>@endif</span>

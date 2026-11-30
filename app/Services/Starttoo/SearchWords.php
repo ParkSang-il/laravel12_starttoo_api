@@ -104,9 +104,10 @@ class SearchWords
     {
         $c = self::compact($text);
         if ($c === '') return null;
-        foreach ($this->words('ban') as $ban) {
-            $b = self::compact($ban);
-            if ($b !== '' && str_contains($c, $b)) return $ban;
+        // 금칙어 수천 개: 비교용 글자는 요청마다 한 번만 만든다
+        $bans = $this->memo['banc'] ??= array_filter(array_combine($this->words('ban'), array_map([self::class, 'compact'], $this->words('ban'))) ?: [], fn ($b) => $b !== '');
+        foreach ($bans as $ban => $b) {
+            if (str_contains($c, $b)) return (string) $ban;
         }
         return null;
     }

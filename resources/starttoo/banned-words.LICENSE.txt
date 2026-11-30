@@ -1,0 +1,16 @@
+# banned-words.txt 출처 · 라이선스
+
+초기 금칙어 목록(`banned-words.txt`, 한 줄에 한 단어, 소문자 · 띄어쓰기 · 기호 제거). 운영 콘솔 「검색 · 태그 관리」에서 더하고 뺀다.
+마이그레이션 `2026_11_30_000072_seed_starttoo_search_words.php` 가 이 파일을 `starttoo_search_words`(kind=ban)에 넣는다.
+
+## 출처
+- doublems/korean-bad-words — https://github.com/doublems/korean-bad-words — MIT License, Copyright (c) 2019 Doublem.org
+- LDNOOBW List of Dirty, Naughty, Obscene, and Otherwise Bad Words (ko) — https://github.com/LDNOOBW/List-of-Dirty-Naughty-Obscene-and-Otherwise-Bad-Words — CC BY 4.0
+- STARTTOO 운영 기본 목록(욕설 · 혐오 · 불법, 플랫폼 밖 거래 · 연락 유도: 현금 · 선입금 · 계좌번호 · 카톡 등)
+
+## 가공(2026-11-30)
+- 금칙어는 「띄어쓰기 · 기호를 뺀 글자 안에 들어 있으면」 막는다. 그래서 평범한 말에 섞이는 항목은 뺐다
+  - 1글자 · 깨진 글자(? �) 항목
+  - 2글자 중 뚜렷한 욕설 형태(씹 · 좆 · 씨발 · 병신 · 지랄 · 새끼 · ○년 · ○놈 계열, 성 관련)가 아닌 것 — 예: 카드 · 시바 · 디저 · 쉐이 · 밑창 · 삽입 · 벌기 · 짜지 · 섹시 · 미쳤
+  - 일상 문장에 걸리는 것 — 예: 새끼(새끼손가락) · 시발(시발점) · 18년(2018년) · 쓰레기(쓰레기통) · 보지(보지 마세요) · 망가(망가졌어요) · 엉덩이 · 도우미 · 립서비스 · 출장서비스 · 누드스케치
+- 원본 3,540개(중복 정리 후) → 2,739개

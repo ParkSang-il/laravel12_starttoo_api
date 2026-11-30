@@ -48,6 +48,10 @@ class AdminSearchTagsController extends AdminBaseController
                 'deleteAction' => route('admin.search-tags.tag.delete', $d['id'])];
         }
         $ban = fn (string $x) => 'height: 30px; padding: 0 6px 0 12px; border-radius: 15px; font-size: 12px; font-weight: 700; display: inline-flex; align-items: center; gap: 2px; ' . Ui::pillColors('red');
+        // 금칙어는 수천 개라 검색(?ban=)으로 찾고, 최근 추가 · 검색 결과 60개만 보여 준다
+        $banQ = SearchWords::compact((string) $request->query('ban', ''));
+        $allBans = $w->words('ban');
+        $banList = $banQ === '' ? array_reverse($allBans) : array_values(array_filter($allBans, fn ($x) => str_contains(SearchWords::compact($x), $banQ)));
         return view('admin.search-tags', [
             'canManage' => $can,
             'popular' => $popular, 'knob' => Ui::KNOB, 'tags' => $tags,
@@ -55,7 +59,8 @@ class AdminSearchTagsController extends AdminBaseController
                 'removeAction' => route('admin.search-tags.word.remove', ['kind' => 'rec', 'word' => $x])], $w->words('rec')),
             'recMax' => SearchWords::REC_MAX,
             'bans' => array_map(fn ($x) => ['word' => $x, 'style' => $ban($x), 'aria' => $x . ' 금칙어 삭제',
-                'removeAction' => route('admin.search-tags.word.remove', ['kind' => 'ban', 'word' => $x])], $w->words('ban')),
+                'removeAction' => route('admin.search-tags.word.remove', ['kind' => 'ban', 'word' => $x])], array_slice($banList, 0, 60)),
+            'banTotal' => count($allBans), 'banFound' => count($banList), 'banQ' => (string) $request->query('ban', ''),
             'addRecAction' => route('admin.search-tags.word.add', 'rec'),
             'addBanAction' => route('admin.search-tags.word.add', 'ban'),
             'addTagAction' => route('admin.search-tags.tag.save'),
