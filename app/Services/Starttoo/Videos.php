@@ -82,6 +82,8 @@ class Videos
             'fit' => ['nullable', Rule::in(['fill', 'original'])],
             'crop_pos' => ['nullable', 'integer', 'min:0', 'max:100'],
             'cover_text' => ['nullable', 'string', 'max:' . self::COVER_TEXT_MAX],
+            'cover_text_x' => ['nullable', 'integer', 'min:0', 'max:100'],
+            'cover_text_y' => ['nullable', 'integer', 'min:0', 'max:100'],
         ]);
         if ($v->fails()) {
             if ($v->errors()->has('size_bytes')) $this->fail(422, 'VIDEO_TOO_LARGE', '영상은 ' . config('starttoo.video_max_mb') . 'MB 이하로 올려주세요.');
@@ -125,6 +127,7 @@ class Videos
             'trim_start_ms' => $trimStart > 0 ? $trimStart : null, 'trim_end_ms' => $trimEnd,
             'fit' => $d['fit'] ?? 'original', 'crop_pos' => (int) ($d['crop_pos'] ?? 50),
             'cover_text' => ($text = trim(preg_replace('/\s+/u', ' ', (string) ($d['cover_text'] ?? '')))) !== '' ? $text : null,
+            'cover_text_x' => (int) ($d['cover_text_x'] ?? 50), 'cover_text_y' => (int) ($d['cover_text_y'] ?? 72),
             'created_at' => now(), 'updated_at' => now(),
         ]);
         $this->event($id, 'uploading', ['parts' => $parts, 'size' => (int) $d['size_bytes']]);
@@ -509,6 +512,25 @@ class Videos
      * 매시: 24시간 안에 다 못 올린 업로드 → upload_failed(조각 삭제) · 게시물이 지워진 영상 파일 삭제 ·
      * 원본 보관 기간 지난 원본 삭제 · ready 7일 알림
      */
+    /**
+     * 앱이 꺼져 있는 동안 OS 가 조각을 다 올렸는데 앱이 [다 올림]을 보내지 못한 업로드를 서버가 마무리한다(매분).
+     * 저장소에 올라간 조각 수가 다 차면 complete 와 같게 합치고 변환 큐에 넣는다. 아직 덜 올라갔으면 건너뛴다.
+     */
+    public function completeUploaded(): int
+    {
+        $done = 0;
+        foreach ($this->db()->table('starttoo_videos')->where('status', 'uploading')->whereNotNull('upload_id')
+            ->where('created_at', '<', now()->subMinutes(2))->orderBy('created_at')->limit(30)->get(['id', 'user_id']) as $r) {
+            try {
+                $this->complete((int) $r->user_id, (string) $r->id, []);
+                if ($this->row($r->id)?->status !== 'uploading') $done++;
+            } catch (\Throwable $e) {
+                // 아직 다 올리지 못함(INVALID_VIDEO_PARTS) 등 → 다음 번에 다시 본다
+            }
+        }
+        return $done;
+    }
+
     public function sweep(): array
     {
         $db = $this->db();

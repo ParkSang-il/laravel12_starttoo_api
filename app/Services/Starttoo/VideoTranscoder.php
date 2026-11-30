@@ -46,7 +46,8 @@ class VideoTranscoder
             $this->videos()->client()->getObject(['Bucket' => $this->videos()->bucket(), 'Key' => $row->source_key, 'SaveAs' => $src]);
             $out = $this->encodeFile($src, $work, 'video/starttoo/hls/' . $id, (int) $row->cover_ms, (bool) $row->muted,
                 fn (string $stage) => $this->stage($id, $stage), $row->trim_start_ms ?? null, $row->trim_end_ms ?? null,
-                (string) ($row->fit ?? 'original'), (int) ($row->crop_pos ?? 50), $row->cover_text ?? null);
+                (string) ($row->fit ?? 'original'), (int) ($row->crop_pos ?? 50), $row->cover_text ?? null,
+                (int) ($row->cover_text_x ?? 50), (int) ($row->cover_text_y ?? 72));
 
             $this->db()->table('starttoo_videos')->where('id', $id)->update([
                 'hls_path' => $out['hls_path'], 'poster_path' => $out['poster_path'], 'stage' => 'done',
@@ -87,7 +88,8 @@ class VideoTranscoder
      * @throws VideoEncodeError 영상 자체 문제 · \RuntimeException 그 밖(다시 시도할 만한 오류)
      */
     public function encodeFile(string $src, string $work, string $base, int $coverMs = 0, bool $muted = false, ?callable $stage = null,
-        ?int $trimStartMs = null, ?int $trimEndMs = null, string $fit = 'original', int $cropPos = 50, ?string $coverText = null): array
+        ?int $trimStartMs = null, ?int $trimEndMs = null, string $fit = 'original', int $cropPos = 50, ?string $coverText = null,
+        int $textX = 50, int $textY = 72): array
     {
         File::ensureDirectoryExists($work . '/out');
 
@@ -166,15 +168,19 @@ class VideoTranscoder
         $poster = $work . '/poster.jpg';
         // 커버 시점은 자른 영상 기준 → 원본 시점으로 옮긴다
         $at = $from + max(0, min($coverMs / 1000, $seconds - 0.1));
-        // 커버 글자: 화면 아래쪽 28% 지점 가운데, 흰 글자 + 그림자(앱 미리보기와 같은 자리 · 크기)
+        // 커버 글자: 흰 글자 + 그림자. 자리는 가로 5% · 세로 4% 여백 안에서 $textX · $textY(0 왼쪽 · 위 ~ 100 오른쪽 · 아래),
+        // 앱 미리보기(Align)와 같은 계산
         $text = trim((string) $coverText);
         $font = (string) config('starttoo.video_cover_font', resource_path('fonts/NotoSansKR-Bold.otf'));
         $draw = null;
         if ($text !== '' && is_file($font)) {
             File::put($work . '/cover.txt', $text);
             $size = (int) max(16, min($w * 0.9 / max(1, mb_strlen($text)), $h / 14));
+            $fx = max(0, min(100, $textX)) / 100;
+            $fy = max(0, min(100, $textY)) / 100;
             $draw = 'drawtext=fontfile=' . $font . ':textfile=' . $work . '/cover.txt:fontcolor=white:fontsize=' . $size
-                . ':x=(w-text_w)/2:y=h*0.72-text_h/2:shadowcolor=black@0.6:shadowx=2:shadowy=2';
+                . sprintf(':x=w*0.05+(w*0.9-text_w)*%.3f:y=h*0.04+(h*0.92-text_h)*%.3f', $fx, $fy)
+                . ':shadowcolor=black@0.6:shadowx=2:shadowy=2';
         } elseif ($text !== '') {
             Log::warning('Video cover text skipped: font missing', ['font' => $font]);
         }

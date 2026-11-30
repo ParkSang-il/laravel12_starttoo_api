@@ -65,6 +65,14 @@ Artisan::command('starttoo:videos-sweep', function () {
 });
 \Illuminate\Support\Facades\Schedule::command('starttoo:videos-sweep')->hourly()->withoutOverlapping(30);
 
+// 앱이 꺼진 사이 조각이 다 올라간 무빙 업로드를 서버가 마무리(합치기 → 변환)
+Artisan::command('starttoo:videos-complete', function () {
+    $n = app(ProjectDatabase::class)->run('starttoo', fn () => app(\App\Services\Starttoo\Videos::class)->completeUploaded());
+    $this->info("completed {$n}");
+    return 0;
+});
+\Illuminate\Support\Facades\Schedule::command('starttoo:videos-complete')->everyMinute()->withoutOverlapping(5);
+
 // 홈 추천 기록 정리: 90일 지난 노출 · 체류 원본, 30일 지난 본 기록(docs/feed-ranking.md)
 Artisan::command('starttoo:feed-events-prune', function () {
     $out = app(ProjectDatabase::class)->run('starttoo', fn () => app(\App\Services\Starttoo\FeedEvents::class)->prune());
