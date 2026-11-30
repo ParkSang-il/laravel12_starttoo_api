@@ -135,7 +135,7 @@ Route::prefix('admin')->name('admin.')->group(function () {
         Route::post('features/blocks/{block}/items', [AdminFeaturesController::class, 'addItem'])->whereNumber('block')->name('features.items.add');
         Route::post('features/blocks/{block}/{action}', [AdminFeaturesController::class, 'block'])->whereNumber('block')
             ->whereIn('action', ['up', 'down', 'toggle', 'delete', 'save'])->name('features.block');
-        Route::post('features/items/{item}/{action}', [AdminFeaturesController::class, 'item'])->whereNumber('item')->whereIn('action', ['up', 'remove'])->name('features.item');
+        Route::post('features/items/{item}/{action}', [AdminFeaturesController::class, 'item'])->whereNumber('item')->whereIn('action', ['up', 'remove', 'note'])->name('features.item');
         Route::post('features/invites/{invite}/resend', [AdminFeaturesController::class, 'resend'])->whereNumber('invite')->name('features.resend');
 
         // M-18 검색 · 태그(단어는 쿼리 ?word= 로: 띄어쓰기 · 한글 그대로)

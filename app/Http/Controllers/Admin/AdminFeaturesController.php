@@ -101,7 +101,7 @@ class AdminFeaturesController extends AdminBaseController
                 $data['sel'] = [
                     'id' => $sel->id, 'type' => $sel->type, 'name' => Features::BLOCKS[$sel->type][0], 'settings' => $settings,
                     'rule' => match ($sel->type) {
-                        'artists' => '1~12명 · 1명이면 크게 소개 · 담으면 바로 특집 제안이 가요', 'works' => '최소 4개', 'stencils' => '도안만 · 최소 2개', 'shorts' => '최소 2개',
+                        'artists' => '1~12명 · 1명이면 크게 소개 · 담으면 바로 특집 제안이 가요', 'works' => '1~30개 · 1개면 크게 소개', 'stencils' => '도안만 · 최소 2개', 'shorts' => '최소 2개',
                         'hero' => '대표 이미지 필수', 'text' => '## 소제목 · > 인용 · 빈 줄로 문단', 'faq' => '한 줄에 「질문 | 답」', 'button' => '상담 요청 · 특집 목록',
                         'related' => '비우면 같은 종류 · 태그 자동', default => '',
                     },
@@ -157,7 +157,9 @@ class AdminFeaturesController extends AdminBaseController
                 'sub' => $type === 'artist' ? ($card['place'] ?? '') : $r->nickname,
                 'image' => $card['image_url'] ?? $card['avatar_url'] ?? $card['poster_url'] ?? null, 'missing' => !$card,
                 'consent' => $consent === 'pending' ? '대기' : (Features::INVITE_LABELS[$consent] ?? $consent), 'consentStyle' => self::pill(self::CONSENT[$consent] ?? 'gray'),
-                'up' => route('admin.features.item', [$r->id, 'up']), 'remove' => route('admin.features.item', [$r->id, 'remove'])];
+                'up' => route('admin.features.item', [$r->id, 'up']), 'remove' => route('admin.features.item', [$r->id, 'remove']),
+                // 작가 카드 한마디(작가 목록 블록만)
+                'isArtist' => $type === 'artist', 'note' => (string) $r->note, 'noteAction' => route('admin.features.item', [$r->id, 'note'])];
         })->all();
     }
 
@@ -242,8 +244,17 @@ class AdminFeaturesController extends AdminBaseController
         elseif ($action === 'remove') {
             $this->features()->removeItem($item);
             $this->audit($request, '콘텐츠', '특집 항목 빼기', "특집 #{$i->feature_id} · {$i->item_type} {$i->item_id}");
+        } elseif ($action === 'note') {
+            // 작가 카드 한마디(앱 작가 카드 아래 「“…”」, 1명이면 FEAT-02C 큰 카드)
+            if ($i->item_type !== 'artist') abort(404);
+            $note = trim(str_replace(["\r\n", "\n"], ' ', (string) $request->input('note', '')));
+            if (mb_strlen($note) > 200) return back()->withErrors(['feature' => '한마디는 200자까지 쓸 수 있어요.'])->withInput();
+            $this->db()->table('starttoo_feature_items')->where('id', $i->id)->update(['note' => $note === '' ? null : $note, 'updated_at' => now()]);
+            $this->audit($request, '콘텐츠', '특집 작가 한마디 수정', "특집 #{$i->feature_id} · 회원 {$i->artist_id}");
         } else abort(404);
-        return $this->back($i->feature_id, ['block' => $i->block_id])->with('status', $action === 'remove' ? '뺐어요.' : '순서를 바꿨어요.');
+        return $this->back($i->feature_id, ['block' => $i->block_id])->with('status', match ($action) {
+            'remove' => '뺐어요.', 'note' => '한마디를 저장했어요.', default => '순서를 바꿨어요.',
+        });
     }
 
     public function resend(Request $request, int $invite): RedirectResponse

@@ -207,7 +207,8 @@
                 @endif
                 <div style="display: flex; flex-direction: column; border: 1px solid #EFECE6; border-radius: 12px; overflow: hidden">
                   @forelse ($sel['items'] as $it)
-                    <div style="display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-bottom: 1px solid #EFECE6; {{ $it['missing'] ? 'opacity: 0.5' : '' }}">
+                    <div style="border-bottom: 1px solid #EFECE6">
+                    <div style="display: flex; align-items: center; gap: 12px; padding: 10px 12px; {{ $it['missing'] ? 'opacity: 0.5' : '' }}">
                       @if ($it['image'])<img src="{{ $it['image'] }}" alt="" style="width: 40px; height: 40px; object-fit: cover; border-radius: {{ $it['round'] ? '50%' : '8px' }}; flex-shrink: 0">@else<span style="width: 40px; height: 40px; border-radius: {{ $it['round'] ? '50%' : '8px' }}; background: #EFECE6; flex-shrink: 0"></span>@endif
                       <span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px"><span style="font-size: 13px; font-weight: 700">{{ $it['name'] }}</span><span style="{{ $muted }}">{{ $it['sub'] }}</span></span>
                       <span style="{{ $it['consentStyle'] }}">{{ $it['consent'] }}</span>
@@ -215,6 +216,19 @@
                         <form method="POST" action="{{ $it['up'] }}" style="display: contents">@csrf<button type="submit" aria-label="위로" style="width: 26px; height: 26px; border: 0; border-radius: 6px; background: none; color: #77736B; cursor: pointer">↑</button></form>
                         <form method="POST" action="{{ $it['remove'] }}" style="display: contents">@csrf<button type="submit" style="{{ $small }}">빼기</button></form>
                       @endif
+                    </div>
+                    {{-- 작가 카드 한마디: 앱 작가 카드 아래 「“…”」(작가 1명이면 큰 카드) --}}
+                    @if ($it['isArtist'])
+                      @if ($can)
+                        <form method="POST" action="{{ $it['noteAction'] }}" style="display: flex; gap: 6px; padding: 0 12px 10px 64px">
+                          @csrf
+                          <input name="note" maxlength="200" value="{{ $it['note'] }}" placeholder="작가 한마디 (선택 · 200자) 예: 레퍼런스 사진 세 장이면 상담이 10분 만에 끝나요." aria-label="{{ $it['name'] }} 한마디" style="{{ $input }}; height: 32px; font-size: 13px">
+                          <button type="submit" style="{{ $small }}; height: 32px; white-space: nowrap">저장</button>
+                        </form>
+                      @elseif ($it['note'] !== '')
+                        <p style="margin: 0; padding: 0 12px 10px 64px; font-size: 13px; color: #55524C">“{{ $it['note'] }}”</p>
+                      @endif
+                    @endif
                     </div>
                   @empty
                     <span style="padding: 16px; {{ $muted }}">아직 담긴 항목이 없어요. 위에서 검색해 담아주세요.</span>
@@ -252,7 +266,8 @@
             {{-- 폰 미리보기(대기 항목 포함, 숨긴 블록 제외) --}}
             <section style="{{ $card }}; padding: 14px; display: flex; flex-direction: column; align-items: center; gap: 8px; background: #EAE7E1">
               <span style="font-size: 12px; font-weight: 700; color: #55524C">폰 미리보기 · 대기 항목 포함</span>
-              <div style="width: 300px; max-width: 100%; height: 600px; border-radius: 28px; background: #0E0E0F; padding: 10px; box-sizing: border-box; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; color: #F2EFEA">
+              {{-- grid: 블록이 많아도 줄어들지 않고 스크롤된다(세로 flex 는 overflow:hidden 블록을 0 높이로 눌러 글이 사라졌다) --}}
+              <div style="width: 300px; max-width: 100%; height: 600px; border-radius: 28px; background: #0E0E0F; padding: 10px; box-sizing: border-box; overflow-y: auto; display: grid; align-content: start; gap: 10px; color: #F2EFEA">
                 @foreach ($preview as $p)
                   @continue($p['hidden'])
                   @php $on = isset($sel['id']) && $sel['id'] === $p['id']; $outline = $on ? 'outline: 2px solid #FF5A36; outline-offset: 1px; border-radius: 8px;' : ''; @endphp
@@ -264,7 +279,21 @@
                       <span style="position: relative; font-size: 10px; color: #D6D2CB">{{ $f->subtitle }}</span>
                     </div>
                   @elseif ($p['type'] === 'text')
-                    <div style="{{ $outline }} padding: 4px; font-size: 10px; line-height: 1.6; color: #A19D96; white-space: pre-line; max-height: 90px; overflow: hidden">{{ $p['body'] ?: '글 · 비어 있음' }}</div>
+                    {{-- 앱과 같은 규칙: 빈 줄로 문단, 「## 」 소제목, 「> 」 인용(「— 」 말한 사람) --}}
+                    <div style="{{ $outline }} padding: 4px; display: flex; flex-direction: column; gap: 8px">
+                      @forelse (array_filter(array_map('trim', preg_split('/\n\s*\n/', str_replace("\r\n", "\n", (string) $p['body'])))) as $para)
+                        @if (str_starts_with($para, '## '))
+                          <span style="font-size: 12px; font-weight: 900; line-height: 1.4">{{ trim(substr($para, 3)) }}</span>
+                        @elseif (str_starts_with($para, '>'))
+                          @php $q = array_values(array_filter(array_map(fn ($l) => trim(preg_replace('/^>\s?/', '', $l)), explode("\n", $para)))); $by = $q && str_starts_with(end($q), '—') ? trim(ltrim(array_pop($q), '—')) : null; @endphp
+                          <span style="padding-left: 8px; border-left: 2px solid #FF5A36; font-size: 11px; font-weight: 700; line-height: 1.5; white-space: pre-line">{{ implode("\n", $q) }}@if ($by)<span style="display: block; margin-top: 3px; font-size: 9px; font-weight: 500; color: #A19D96">{{ $by }}</span>@endif</span>
+                        @else
+                          <span style="font-size: 10px; line-height: 1.7; color: #E4E0D9; white-space: pre-line">{{ $para }}</span>
+                        @endif
+                      @empty
+                        <span style="font-size: 10px; color: #A19D96">글 · 비어 있음</span>
+                      @endforelse
+                    </div>
                   @elseif ($p['type'] === 'button')
                     <div style="{{ $outline }} padding: 10px; border-radius: 10px; background: #1A1A1C; display: flex; flex-direction: column; gap: 6px"><span style="font-size: 11px; font-weight: 700">{{ $p['title'] }}</span><span style="height: 30px; border-radius: 8px; background: #FF5A36; color: #0E0E0F; font-size: 11px; font-weight: 700; display: flex; align-items: center; justify-content: center">{{ $p['label'] }}</span></div>
                   @elseif ($p['type'] === 'faq')

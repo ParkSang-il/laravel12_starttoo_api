@@ -26,7 +26,8 @@ class Features
         'text' => ['글', 0, 0, null],
         // 1명이면 앱이 한 작가를 크게 보여 준다(FEAT-02C)
         'artists' => ['작가 목록', 1, 12, 'artist'],
-        'works' => ['작품 그리드', 4, 30, 'artwork'],
+        // 1개면 앱이 작품 하나를 크게 보여 준다
+        'works' => ['작품 그리드', 1, 30, 'artwork'],
         'stencils' => ['도안 (피팅 가능)', 2, 20, 'artwork'],
         'shorts' => ['무빙 줄', 2, 12, 'video'],
         'faq' => ['체크리스트 · FAQ', 0, 0, null],
