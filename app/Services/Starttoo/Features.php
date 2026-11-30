@@ -512,7 +512,12 @@ class Features
         return $out;
     }
 
-    public function saveMeta(int $id, array $in, ?string $coverBytes): void
+    /**
+     * 특집 정보 저장. 끝난 특집의 끝나는 날을 비우거나(상시) 앞날로 바꾸면 다시 연다:
+     * 한 번 게시됐던 특집은 바로 「게시 중」(시작일이 앞날이면 「예약」), 게시된 적 없으면 「기획」.
+     * @return string|null 다시 열었으면 새 상태(live · scheduled · draft)
+     */
+    public function saveMeta(int $id, array $in, ?string $coverBytes): ?string
     {
         $before = $this->find($id);
         $values = $this->validMeta($in, $before);
@@ -520,7 +525,16 @@ class Features
             try { $values['cover_path'] = app(ArtworkPhotos::class)->storeBytes($coverBytes); }
             catch (\Throwable $e) { throw new \InvalidArgumentException('대표 이미지를 처리하지 못했어요. 다른 이미지로 다시 시도해주세요.'); }
         }
+        $reopened = null;
+        $endsLater = $values['ends_at'] === null || $values['ends_at']->isFuture();
+        if ($before->status === 'ended' && $endsLater) {
+            $reopened = !$before->published_at ? 'draft'
+                : ($values['starts_at'] && $values['starts_at']->isFuture() ? 'scheduled' : 'live');
+            $values['status'] = $reopened;
+        }
         $this->db()->table('starttoo_features')->where('id', $id)->update([...$values, 'updated_at' => now()]);
+        if ($reopened) Cache::forget('starttoo:admin:feature-alerts');
+        return $reopened;
     }
 
     public function find(int $id): object

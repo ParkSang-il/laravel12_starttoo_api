@@ -188,9 +188,17 @@ class AdminFeaturesController extends AdminBaseController
         $this->need($request, 'feature.manage');
         $request->validate(['cover' => ['nullable', 'image', 'max:10240']], ['cover.image' => '대표 이미지는 사진 파일만 올릴 수 있어요.', 'cover.max' => '대표 이미지는 10MB까지 올릴 수 있어요.']);
         $bytes = $request->file('cover') ? (string) file_get_contents($request->file('cover')->getRealPath()) : null;
-        if ($r = $this->attempt(fn () => $this->features()->saveMeta($id, $request->only('title', 'slug', 'kind', 'subtitle', 'badge', 'tags', 'starts_at', 'ends_at', 'placements'), $bytes))) return $r;
-        $this->audit($request, '콘텐츠', '특집 정보 수정', "특집 #{$id} · ".$request->input('title').($bytes ? ' · 대표 이미지' : ''));
-        return $this->back($id, ['block' => $request->input('block')])->with('status', '특집 정보를 저장했어요.');
+        $reopened = null;
+        if ($r = $this->attempt(function () use ($request, $id, $bytes, &$reopened) {
+            $reopened = $this->features()->saveMeta($id, $request->only('title', 'slug', 'kind', 'subtitle', 'badge', 'tags', 'starts_at', 'ends_at', 'placements'), $bytes);
+        })) return $r;
+        $this->audit($request, '콘텐츠', $reopened ? '특집 다시 열기' : '특집 정보 수정', "특집 #{$id} · ".$request->input('title').($bytes ? ' · 대표 이미지' : '').($reopened ? " · {$reopened}" : ''));
+        return $this->back($id, ['block' => $request->input('block')])->with('status', match ($reopened) {
+            'live' => '기간을 바꿔 특집을 다시 게시했어요.',
+            'scheduled' => '기간을 바꿔 시작일에 다시 게시되도록 예약했어요.',
+            'draft' => '기간을 바꿔 기획 상태로 되돌렸어요. 게시 조건을 채우고 예약 게시해주세요.',
+            default => '특집 정보를 저장했어요.',
+        });
     }
 
     public function addBlock(Request $request, int $id): RedirectResponse

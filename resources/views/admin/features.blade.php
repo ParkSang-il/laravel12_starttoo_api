@@ -184,7 +184,12 @@
                 </form>
               @endif
 
+              @if ($sel['hasItems'] && $f->status === 'ended')
+                {{-- 끝난 특집: 새로 담으면 작가에게 제안이 가므로 막는다(서버도 막음). 담긴 항목 · 한마디 · 순서 · 빼기는 그대로 --}}
+                <p style="margin: 0; padding: 10px 12px; border-radius: 10px; background: #F4F2EE; font-size: 13px; line-height: 1.5; color: #55524C">끝난 특집이라 작가 · 작품을 새로 담을 수 없어요(작가에게 특집 제안이 가지 않게). 담긴 항목의 순서 · 한마디 · 빼기와 글 · 블록 설정은 고칠 수 있어요.</p>
+              @endif
               @if ($sel['hasItems'])
+                @if ($f->status !== 'ended')
                 <form method="GET" action="{{ route('admin.features') }}" style="display: flex; gap: 8px">
                   <input type="hidden" name="id" value="{{ $f->id }}"><input type="hidden" name="block" value="{{ $sel['id'] }}">
                   <label style="flex: 1; {{ $input }}; display: flex; align-items: center; gap: 8px"><span aria-hidden="true" style="color: #66625B">⌕</span><span style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0)">담을 항목 검색</span>
@@ -205,6 +210,7 @@
                       <span style="padding: 14px; {{ $muted }}">검색 결과가 없어요. 공개된 원본만 담을 수 있어요.</span>
                     @endforelse
                   </div>
+                @endif
                 @endif
                 <div style="display: flex; flex-direction: column; border: 1px solid #EFECE6; border-radius: 12px; overflow: hidden">
                   @forelse ($sel['items'] as $it)
