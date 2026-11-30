@@ -72,6 +72,23 @@ Artisan::command('starttoo:feed-events-prune', function () {
     return 0;
 });
 \Illuminate\Support\Facades\Schedule::command('starttoo:feed-events-prune')->dailyAt('04:30')->withoutOverlapping(60);
+
+// database 캐시는 만료된 줄을 읽을 때만 지운다: 다시 안 읽는 키(추천 세션 순서 등)가 쌓이지 않게 매일 정리
+Artisan::command('cache:prune-database', function () {
+    $store = config('cache.stores.'.config('cache.default'));
+    if (($store['driver'] ?? null) !== 'database') { $this->info('database 캐시가 아님'); return 0; }
+    $db = \Illuminate\Support\Facades\DB::connection($store['connection'] ?? null);
+    $total = 0;
+    foreach ([$store['table'] ?? 'cache', $store['lock_table'] ?? 'cache_locks'] as $table) {
+        do {
+            $n = $db->table($table)->where('expiration', '<', time())->limit(5000)->delete();
+            $total += $n;
+        } while ($n === 5000);
+    }
+    $this->info("만료 캐시 {$total}줄 삭제");
+    return 0;
+})->purpose('Delete expired rows from the database cache store');
+\Illuminate\Support\Facades\Schedule::command('cache:prune-database')->dailyAt('04:40');
 require __DIR__.'/starttoo_console.php';
 require __DIR__.'/starttoo_push_console.php';
 require __DIR__.'/starttoo_admin_console.php';
