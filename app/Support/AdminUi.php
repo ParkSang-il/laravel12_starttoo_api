@@ -155,7 +155,7 @@ final class AdminUi
                 // 미처리 신고가 걸린 댓글 수(게시물 · 작품 → 「댓글」 탭 배지)
                 'comments' => $db->table('starttoo_reports')->where('status', 'pending')
                     ->whereIn('target_type', ['comment', 'post_comment', 'community_comment'])
-                    ->selectRaw("count(distinct target_type, target_id) as n")->value('n') ?? 0,
+                    ->count(\Illuminate\Support\Facades\DB::raw('distinct target_type, target_id')),
                 // 작가 광고 심사 대기: 새 신청 + 변경 요청(작가 광고 심사 목록과 같은 기준)
                 'adReview' => $db->table('starttoo_ads')->whereNotNull('product')
                     ->where(fn ($q) => $q->where('status', 'reviewing')->orWhereNotNull('pending'))->count(),
