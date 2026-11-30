@@ -143,13 +143,23 @@ class FeedRanking
                 + ($taste['region'] !== null && $c['region'] === $taste['region'] ? 0.2 : 0);
             $fresh = 0.5 ** ($hours / self::HALF_LIFE_HOURS);
             if (($authors[$c['user']] ?? 0) <= self::NEW_AUTHOR_ITEMS) $fresh *= 2;
+            // 이미 본 글은 크게 낮춘다(2026-11-30 강화): 1번 0.25 · 2번 0.12 · 3번 이상 0.05,
+            // 좋아요 · 저장 · 댓글로 이미 반응한 글 0.1. 안 본 글이 먼저 나오고, 본 글은 뒤쪽으로 밀린다
             $views = $seen[$key] ?? 0;
             $engaged = isset($taste['engaged'][$key]);
-            $seenFactor = $engaged ? ($views > 0 ? 0.4 : 0.6) : ($views >= 3 ? 0.15 : 0.7 ** $views);
+            $seenAny = $views > 0 || $engaged;
+            $seenFactor = match (true) {
+                $views >= 3 => 0.05,
+                $views === 2 => 0.12,
+                $engaged => 0.1,
+                $views === 1 => 0.25,
+                default => 1.0,
+            };
             if ($viewer !== null && $c['user'] === $viewer) $seenFactor *= 0.3; // 내 글은 덜 보여준다
             $c['score'] = $eng * $aff * $fresh * $seenFactor;
-            $c['explore'] = $hours < self::EXPLORE_HOURS && $s['views'] < self::EXPLORE_VIEWS;
-            $c['off'] = $c['styles'] && $style === 0.0;
+            // 「새 글 · 안 보던 스타일」 자리(10개마다)는 이 회원이 아직 안 본 글로만 채운다(본 글을 다시 앞에 끌어오지 않게)
+            $c['explore'] = !$seenAny && $hours < self::EXPLORE_HOURS && $s['views'] < self::EXPLORE_VIEWS;
+            $c['off'] = !$seenAny && $c['styles'] && $style === 0.0;
             $scored[] = $c;
         }
         // 점수가 같으면 최신 글 먼저(후보가 이미 최신순이므로 안정 정렬)
