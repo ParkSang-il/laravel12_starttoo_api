@@ -295,9 +295,17 @@
             <div style="display: flex; flex-wrap: wrap; gap: 10px">
               <label style="flex: 1 1 260px; display: flex; flex-direction: column; gap: 6px"><span style="font-size: 12px; font-weight: 700; color: #3A3731">Android 광고 단위 ID</span><input name="slots[{{ $slot }}][android]" value="{{ old("slots.$slot.android", $s['android']) }}" placeholder="ca-app-pub-0000000000000000/0000000000" @disabled(! $canManage) style="height: 40px; border-radius: 10px; border: 1px solid #D9D4CB; padding: 0 12px; font-size: 13px; font-family: ui-monospace, Menlo, monospace; color: #141413; background: #FFFFFF; box-sizing: border-box; width: 100%"></label>
               <label style="flex: 1 1 260px; display: flex; flex-direction: column; gap: 6px"><span style="font-size: 12px; font-weight: 700; color: #3A3731">iOS 광고 단위 ID</span><input name="slots[{{ $slot }}][ios]" value="{{ old("slots.$slot.ios", $s['ios']) }}" placeholder="ca-app-pub-0000000000000000/0000000000" @disabled(! $canManage) style="height: 40px; border-radius: 10px; border: 1px solid #D9D4CB; padding: 0 12px; font-size: 13px; font-family: ui-monospace, Menlo, monospace; color: #141413; background: #FFFFFF; box-sizing: border-box; width: 100%"></label>
-              <label style="flex: 0 0 140px; display: flex; flex-direction: column; gap: 6px"><span style="font-size: 12px; font-weight: 700; color: #3A3731">구글 광고 비율(%)</span><input type="number" name="slots[{{ $slot }}][share]" value="{{ old("slots.$slot.share", $s['share']) }}" min="0" max="100" step="5" @disabled(! $canManage) style="height: 40px; border-radius: 10px; border: 1px solid #D9D4CB; padding: 0 12px; font-size: 13px; color: #141413; background: #FFFFFF; box-sizing: border-box; width: 100%"></label>
+              @if ($slot !== 'community_top')
+                <label style="flex: 0 0 140px; display: flex; flex-direction: column; gap: 6px"><span style="font-size: 12px; font-weight: 700; color: #3A3731">구글 광고 비율(%)</span><input type="number" name="slots[{{ $slot }}][share]" value="{{ old("slots.$slot.share", $s['share']) }}" min="0" max="100" step="5" @disabled(! $canManage) style="height: 40px; border-radius: 10px; border: 1px solid #D9D4CB; padding: 0 12px; font-size: 13px; color: #141413; background: #FFFFFF; box-sizing: border-box; width: 100%"></label>
+              @else
+                <input type="hidden" name="slots[{{ $slot }}][share]" value="{{ $s['share'] }}">
+              @endif
             </div>
-            <span style="font-size: 12px; color: #66625B">광고 칸마다 이 비율만큼 구글 광고, 나머지는 자체 광고를 무작위로 보여 줘요. 자체 광고가 없으면 항상 구글 광고예요(0 = 자체 광고 우선, 100 = 구글 광고만).</span>
+            @if ($slot === 'community_top')
+              <span style="font-size: 12px; color: #66625B">내부 광고(운영자 · 작가) · 외부 광고(광고 문의 계약) · 구글 광고를 같은 확률로 무작위로 보여 줘요(없는 종류는 빼고). 구글 광고는 이미지 광고만 나오도록 AdMob 에서 이 광고 단위의 동영상을 꺼 주세요.</span>
+            @else
+              <span style="font-size: 12px; color: #66625B">광고 칸마다 이 비율만큼 구글 광고, 나머지는 자체 광고를 무작위로 보여 줘요. 자체 광고가 없으면 항상 구글 광고예요(0 = 자체 광고 우선, 100 = 구글 광고만). 구글 광고는 동영상 광고 위주로 나오도록 AdMob 에서 이 광고 단위를 동영상으로 설정해 주세요.</span>
+            @endif
           </div>
         @endforeach
         <div style="display: flex; gap: 8px; align-items: center">

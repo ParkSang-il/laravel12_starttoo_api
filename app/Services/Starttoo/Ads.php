@@ -66,6 +66,19 @@ class Ads
     public function pick(string $slot, int $viewer, ?string $platform = null, array $context = []): array
     {
         $unit = in_array($slot, self::ADMOB_SLOTS, true) ? $this->admobUnit($slot, $platform) : null;
+        // 커뮤니티 맨 위(2026-11-30): 내부 광고(운영자 · 작가) · 외부 광고(광고 문의 계약) · 구글 광고를 같은 확률로 섞는다.
+        // 세 종류를 무작위 순서로 시도해 있는 것 중 먼저 나온 것을 준다(없는 종류는 건너뜀)
+        if ($slot === 'community_top') {
+            $kinds = ['internal', 'external'];
+            if ($unit !== null) $kinds[] = 'google';
+            shuffle($kinds);
+            foreach ($kinds as $kind) {
+                if ($kind === 'google') return ['ad' => null, 'admob_unit' => $unit];
+                $result = $this->pickOwn($slot, $viewer, $context + ['kind' => $kind]);
+                if ($result['ad'] !== null) return $result + ['admob_unit' => null];
+            }
+            return ['ad' => null, 'admob_unit' => $unit];
+        }
         // 구글 광고 차례면 자체 광고를 고르지 않는다(자체 광고 노출 수도 세지 않는다)
         if ($unit !== null && random_int(1, 100) <= $this->admobConfig()['slots'][$slot]['share']) {
             return ['ad' => null, 'admob_unit' => $unit];
@@ -98,6 +111,9 @@ class Ads
             ->where(fn ($w) => $w->whereNull('impression_cap')->orWhereColumn('impressions', '<', 'impression_cap'))
             // 운영자 · 외부 광고 영상(AdClips): 변환이 끝난 것만(변환 중 · 실패는 건너뛴다)
             ->where(fn ($w) => $w->whereNull('clip_status')->orWhere('clip_status', 'ready'))
+            // 종류(커뮤니티 맨 위 섞기): external = 광고 문의 계약 광고, internal = 그 밖(운영자 · 작가 광고)
+            ->when(($context['kind'] ?? null) === 'external', fn ($w) => $w->whereNotNull('contract_id'))
+            ->when(($context['kind'] ?? null) === 'internal', fn ($w) => $w->whereNull('contract_id'))
             ->when($exclude, fn ($w) => $w->whereNotIn('id', $exclude))
             ->inRandomOrder()->limit(in_array($slot, ['search_top', 'region_top'], true) ? 50 : 10)->get();
         foreach ($rows as $ad) {
