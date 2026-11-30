@@ -112,13 +112,16 @@ class FeedRanking
         }
         // 무빙은 기존 조건 유지: 홈 피드 상세 체류(reads · detail)는 쓰지 않는다
         foreach ($stats as $k => $s) $stats[$k]['reads'] = 0;
-        $ordered = $this->order($viewer, $candidates, $stats, $seen, false);
+        $ordered = $this->order($viewer, $candidates, $stats, $seen, false, softSeen: true);
         $last = end($candidates);
         return ['keys' => array_column($ordered, 'vid'), 'floor' => $more ? ['at' => $last['at'], 'id' => $last['vid']] : null];
     }
 
-    /** 점수 매기기 → 섞기(홈 피드 · 무빙 피드 공통). $stats · $seen 키는 'type:id' */
-    private function order(?int $viewer, array $candidates, array $stats, array $seen, bool $detail = true): array
+    /**
+     * 점수 매기기 → 섞기(홈 피드 · 무빙 피드 공통). $stats · $seen 키는 'type:id'
+     * $softSeen: 무빙 피드 — 이미 본 영상은 「조금」만 낮춘다(홈 피드는 크게)
+     */
+    private function order(?int $viewer, array $candidates, array $stats, array $seen, bool $detail = true, bool $softSeen = false): array
     {
         $taste = $this->taste($viewer, $detail);
         $authors = $this->authorCounts(array_values(array_unique(array_column($candidates, 'user'))));
@@ -148,13 +151,22 @@ class FeedRanking
             $views = $seen[$key] ?? 0;
             $engaged = isset($taste['engaged'][$key]);
             $seenAny = $views > 0 || $engaged;
-            $seenFactor = match (true) {
-                $views >= 3 => 0.05,
-                $views === 2 => 0.12,
-                $engaged => 0.1,
-                $views === 1 => 0.25,
-                default => 1.0,
-            };
+            $seenFactor = $softSeen
+                // 무빙(2026-11-30): 1번 본 영상 0.7 · 2번 0.5 · 3번 이상 0.3, 반응한 영상 0.5
+                ? match (true) {
+                    $views >= 3 => 0.3,
+                    $views === 2 => 0.5,
+                    $engaged => 0.5,
+                    $views === 1 => 0.7,
+                    default => 1.0,
+                }
+                : match (true) {
+                    $views >= 3 => 0.05,
+                    $views === 2 => 0.12,
+                    $engaged => 0.1,
+                    $views === 1 => 0.25,
+                    default => 1.0,
+                };
             if ($viewer !== null && $c['user'] === $viewer) $seenFactor *= 0.3; // 내 글은 덜 보여준다
             $c['score'] = $eng * $aff * $fresh * $seenFactor;
             // 「새 글 · 안 보던 스타일」 자리(10개마다)는 이 회원이 아직 안 본 글로만 채운다(본 글을 다시 앞에 끌어오지 않게)
