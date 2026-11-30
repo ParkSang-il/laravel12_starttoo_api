@@ -89,6 +89,14 @@ Artisan::command('starttoo:search-logs-prune', function () {
 });
 \Illuminate\Support\Facades\Schedule::command('starttoo:search-logs-prune')->dailyAt('04:40')->withoutOverlapping(30);
 
+// 특집: 답 없는 제안 → 빠짐, 예약 → 게시(작가에게 알림), 기간 끝 → 종료
+Artisan::command('starttoo:features-tick', function () {
+    $out = app(ProjectDatabase::class)->run('starttoo', fn () => app(\App\Services\Starttoo\Features::class)->tick());
+    $this->info(json_encode($out));
+    return 0;
+});
+\Illuminate\Support\Facades\Schedule::command('starttoo:features-tick')->everyTenMinutes()->withoutOverlapping(10);
+
 // database 캐시는 만료된 줄을 읽을 때만 지운다: 다시 안 읽는 키(추천 세션 순서 등)가 쌓이지 않게 매일 정리
 Artisan::command('cache:prune-database', function () {
     $store = config('cache.stores.'.config('cache.default'));

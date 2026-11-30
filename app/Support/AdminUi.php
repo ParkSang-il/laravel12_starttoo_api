@@ -173,7 +173,11 @@ final class AdminUi
                     ->where(fn ($w) => $w->whereExists(fn ($q) => $q->selectRaw('1')->from('starttoo_artworks as a')->where('v.published_type', 'artwork')->whereColumn('a.id', 'v.published_id')->where('a.moderation_hidden', true)->whereNull('a.moderation_removed_at'))
                         ->orWhereExists(fn ($q) => $q->selectRaw('1')->from('starttoo_posts as p')->where('v.published_type', 'post')->whereColumn('p.id', 'v.published_id')->where('p.moderation_hidden', true)->whereNull('p.moderation_removed_at')))
                     ->count(),
-            ] : ['videoFailed' => 0, 'videoHeld' => 0]);
+            ] : ['videoFailed' => 0, 'videoHeld' => 0]) + [
+                // 특집: 게시 중 · 예약 특집 가운데 블록 최소 개수가 모자란 특집(작가가 빼거나 원본이 숨겨짐)
+                'features' => \Illuminate\Support\Facades\Schema::connection($db->getName())->hasTable('starttoo_features')
+                    ? app(\App\Services\Starttoo\Features::class)->alerts() : 0,
+            ];
         });
     }
 

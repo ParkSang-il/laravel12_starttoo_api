@@ -8,6 +8,7 @@ use App\Http\Controllers\Admin\AdminAuthController;
 use App\Http\Controllers\Admin\AdminCommentsController;
 use App\Http\Controllers\Admin\AdminCommsController;
 use App\Http\Controllers\Admin\AdminController;
+use App\Http\Controllers\Admin\AdminFeaturesController;
 use App\Http\Controllers\Admin\AdminInquiryController;
 use App\Http\Controllers\Admin\AdminModerationController;
 use App\Http\Controllers\Admin\AdminSearchTagsController;
@@ -121,6 +122,21 @@ Route::prefix('admin')->name('admin.')->group(function () {
         Route::post('notices', [AdminCommsController::class, 'storeNotice'])->name('notices.store');
         Route::post('notices/{id}', [AdminCommsController::class, 'saveNotice'])->whereNumber('id')->name('notices.save');
         Route::post('notices/{id}/toggle', [AdminCommsController::class, 'toggleNotice'])->whereNumber('id')->name('notices.toggle');
+
+        // M-23 특집 관리(?id= 특집 · ?tab=edit|artists|stats · ?block= 편집 블록 · ?q= 담을 항목 검색)
+        Route::get('features', [AdminFeaturesController::class, 'index'])->name('features');
+        Route::post('features', [AdminFeaturesController::class, 'store'])->name('features.store');
+        Route::post('features/{id}/meta', [AdminFeaturesController::class, 'meta'])->whereNumber('id')->name('features.meta');
+        Route::post('features/{id}/blocks', [AdminFeaturesController::class, 'addBlock'])->whereNumber('id')->name('features.blocks.add');
+        Route::post('features/{id}/drop-pending', [AdminFeaturesController::class, 'dropPending'])->whereNumber('id')->name('features.drop');
+        Route::post('features/{id}/publish', [AdminFeaturesController::class, 'publish'])->whereNumber('id')->name('features.publish');
+        Route::post('features/{id}/unpublish', [AdminFeaturesController::class, 'unpublish'])->whereNumber('id')->name('features.unpublish');
+        Route::post('features/{id}/order/{dir}', [AdminFeaturesController::class, 'order'])->whereNumber('id')->whereIn('dir', ['up', 'down'])->name('features.order');
+        Route::post('features/blocks/{block}/items', [AdminFeaturesController::class, 'addItem'])->whereNumber('block')->name('features.items.add');
+        Route::post('features/blocks/{block}/{action}', [AdminFeaturesController::class, 'block'])->whereNumber('block')
+            ->whereIn('action', ['up', 'down', 'toggle', 'delete', 'save'])->name('features.block');
+        Route::post('features/items/{item}/{action}', [AdminFeaturesController::class, 'item'])->whereNumber('item')->whereIn('action', ['up', 'remove'])->name('features.item');
+        Route::post('features/invites/{invite}/resend', [AdminFeaturesController::class, 'resend'])->whereNumber('invite')->name('features.resend');
 
         // M-18 검색 · 태그(단어는 쿼리 ?word= 로: 띄어쓰기 · 한글 그대로)
         Route::get('search-tags', [AdminSearchTagsController::class, 'show'])->name('search-tags');

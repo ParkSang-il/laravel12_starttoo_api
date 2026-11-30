@@ -39,7 +39,7 @@ class StarttooShareController extends Controller
     }
 
     /** 앱이 여는 공유 경로(앱 라우터 경로와 같다) */
-    public const PATHS = ['/artwork', '/post', '/shop', '/user', '/community/post'];
+    public const PATHS = ['/artwork', '/post', '/shop', '/user', '/community/post', '/feature'];
 
     public function show(Request $request)
     {
@@ -50,6 +50,8 @@ class StarttooShareController extends Controller
             '/post' => $this->post($id),
             '/shop', '/user' => $this->member((int) $id, $path === '/shop'),
             '/community/post' => $this->community((int) $id),
+            // 특집: id = 주소(slug). 게시 중 · 지난 특집만
+            '/feature' => preg_match('/^[a-z0-9-]{1,60}$/', $id) ? app(\App\Services\Starttoo\Features::class)->shareCard($id) : null,
             default => null,
         });
         return response()->view('starttoo.share', [
