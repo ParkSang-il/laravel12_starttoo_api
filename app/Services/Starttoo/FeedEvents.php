@@ -15,6 +15,9 @@ class FeedEvents
     public const MAX_MS = 60000;
     /** 1초 넘게 보여야 노출로 센다 */
     public const VIEW_MS = 1000;
+    /** 상세 화면 체류(event = detail): 최대 10분, 10초 넘게 머물면 「읽음」 */
+    public const MAX_DETAIL_MS = 600000;
+    public const READ_MS = 10000;
     /** 같은 회원이 같은 카드를 다시 봐도 30분 안에는 노출을 한 번만 센다 */
     private const REPEAT_MINUTES = 30;
     private const EVENTS_DAYS = 90;
@@ -22,16 +25,20 @@ class FeedEvents
 
     private function db() { return app(ProjectDatabase::class)->database(); }
 
-    /** in: items[{target_type: artwork|post, target_id, event: view|open, ms, position}] */
+    /** in: items[{target_type: artwork|post, target_id, event: view|open|detail, ms, position}] */
     public function record(int $viewer, array $in): array
     {
         $rows = [];
         foreach (array_slice(array_values((array) ($in['items'] ?? [])), 0, self::MAX_ITEMS) as $it) {
             if (!is_array($it)) continue;
             $type = $it['target_type'] ?? null; $id = (string) ($it['target_id'] ?? ''); $event = $it['event'] ?? null;
-            if (!in_array($type, ['artwork', 'post'], true) || !Str::isUuid($id) || !in_array($event, ['view', 'open'], true)) continue;
-            $ms = $event === 'view' ? max(0, min(self::MAX_MS, (int) ($it['ms'] ?? 0))) : 0;
-            if ($event === 'view' && $ms < self::VIEW_MS) continue; // 1초 미만은 스쳐 지나간 카드
+            if (!in_array($type, ['artwork', 'post'], true) || !Str::isUuid($id) || !in_array($event, ['view', 'open', 'detail'], true)) continue;
+            $ms = match ($event) {
+                'view' => max(0, min(self::MAX_MS, (int) ($it['ms'] ?? 0))),
+                'detail' => max(0, min(self::MAX_DETAIL_MS, (int) ($it['ms'] ?? 0))),
+                default => 0,
+            };
+            if ($event !== 'open' && $ms < self::VIEW_MS) continue; // 1초 미만은 스쳐 지나간 카드 · 바로 닫은 상세
             $position = isset($it['position']) ? max(0, min(65535, (int) $it['position'])) : null;
             $rows[] = ['type' => $type, 'id' => strtolower($id), 'event' => $event, 'ms' => $ms, 'position' => $position];
         }
@@ -55,9 +62,12 @@ class FeedEvents
         $per = [];
         foreach ($rows as $r) {
             $k = $r['type'].':'.$r['id'];
-            $per[$k] ??= ['type' => $r['type'], 'id' => $r['id'], 'ms' => 0, 'opens' => 0, 'viewed' => false];
+            $per[$k] ??= ['type' => $r['type'], 'id' => $r['id'], 'ms' => 0, 'opens' => 0, 'viewed' => false, 'detail_ms' => 0, 'reads' => 0];
             if ($r['event'] === 'open') $per[$k]['opens']++;
-            else {
+            elseif ($r['event'] === 'detail') {
+                $per[$k]['detail_ms'] += $r['ms'];
+                if ($r['ms'] >= self::READ_MS) $per[$k]['reads']++;
+            } else {
                 $per[$k]['ms'] += $r['ms'];
                 if ($r['ms'] >= self::VIEW_MS) $per[$k]['viewed'] = true;
             }
@@ -82,6 +92,8 @@ class FeedEvents
                 'views' => $db->raw('views + '.$views),
                 'view_ms' => $db->raw('view_ms + '.(int) min($p['ms'], self::MAX_MS * self::MAX_ITEMS)),
                 'opens' => $db->raw('opens + '.(int) $p['opens']),
+                'detail_ms' => $db->raw('detail_ms + '.(int) $p['detail_ms']),
+                'reads' => $db->raw('reads + '.(int) $p['reads']),
                 'updated_at' => $now,
             ]);
         }

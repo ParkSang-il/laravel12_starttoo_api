@@ -110,15 +110,17 @@ class FeedRanking
                 if ($c) $seen[$c['t'].':'.$c['id']] = (int) $n;
             }
         }
-        $ordered = $this->order($viewer, $candidates, $stats, $seen);
+        // 무빙은 기존 조건 유지: 홈 피드 상세 체류(reads · detail)는 쓰지 않는다
+        foreach ($stats as $k => $s) $stats[$k]['reads'] = 0;
+        $ordered = $this->order($viewer, $candidates, $stats, $seen, false);
         $last = end($candidates);
         return ['keys' => array_column($ordered, 'vid'), 'floor' => $more ? ['at' => $last['at'], 'id' => $last['vid']] : null];
     }
 
     /** 점수 매기기 → 섞기(홈 피드 · 무빙 피드 공통). $stats · $seen 키는 'type:id' */
-    private function order(?int $viewer, array $candidates, array $stats, array $seen): array
+    private function order(?int $viewer, array $candidates, array $stats, array $seen, bool $detail = true): array
     {
-        $taste = $this->taste($viewer);
+        $taste = $this->taste($viewer, $detail);
         $authors = $this->authorCounts(array_values(array_unique(array_column($candidates, 'user'))));
         $now = now();
         $own = [];
@@ -128,7 +130,8 @@ class FeedRanking
             $hours = max(0, ($now->getTimestamp() - Carbon::parse($c['at'])->getTimestamp()) / 3600);
             if ($viewer !== null && $c['user'] === $viewer && $hours * 60 < self::OWN_MINUTES) { $own[] = $c; continue; }
             $s = $stats[$key] ?? ['views' => 0, 'opens' => 0, 'likes' => 0, 'saves' => 0, 'comments' => 0];
-            $eng = ($s['opens'] + 2 * $s['likes'] + 4 * $s['comments'] + 6 * $s['saves'] + self::PRIOR_VIEWS * self::PRIOR_RATE)
+            // 상세에 10초 넘게 머문 횟수(reads)는 좋아요와 댓글 사이 무게(홈 피드만, 무빙은 0)
+            $eng = ($s['opens'] + 2 * $s['likes'] + 3 * ($s['reads'] ?? 0) + 4 * $s['comments'] + 6 * $s['saves'] + self::PRIOR_VIEWS * self::PRIOR_RATE)
                 / ($s['views'] + self::PRIOR_VIEWS) / self::PRIOR_RATE;
             $eng = max(0.3, min(5.0, $eng));
             $style = 0.0;
@@ -183,7 +186,7 @@ class FeedRanking
     {
         $db = $this->db();
         $out = [];
-        $blank = ['views' => 0, 'opens' => 0, 'likes' => 0, 'saves' => 0, 'comments' => 0];
+        $blank = ['views' => 0, 'opens' => 0, 'reads' => 0, 'likes' => 0, 'saves' => 0, 'comments' => 0];
         $ids = ['artwork' => [], 'post' => []];
         foreach ($candidates as $c) { $ids[$c['t']][] = $c['id']; $out[$c['t'].':'.$c['id']] = $blank; }
         $add = function (string $type, $rows, string $field) use (&$out) {
@@ -193,7 +196,7 @@ class FeedRanking
             if (!$ids[$type]) continue;
             foreach ($db->table('starttoo_feed_stats')->where('target_type', $type)->whereIn('target_id', $ids[$type])->get() as $r) {
                 $k = $type.':'.$r->target_id;
-                if (isset($out[$k])) { $out[$k]['views'] += (int) $r->views; $out[$k]['opens'] += (int) $r->opens; }
+                if (isset($out[$k])) { $out[$k]['views'] += (int) $r->views; $out[$k]['opens'] += (int) $r->opens; $out[$k]['reads'] += (int) ($r->reads ?? 0); }
             }
         }
         if ($a = $ids['artwork']) {
@@ -246,7 +249,7 @@ class FeedRanking
      * 회원 취향: 최근 90일 저장 · 댓글 · 좋아요 · 열기 · 오래 본 카드의 스타일 · 태그 · 작가(14일마다 절반으로 줄어든다).
      * 가입 때 고른 관심 스타일은 기본값 0.5. 값은 0~1.
      */
-    private function taste(?int $viewer): array
+    private function taste(?int $viewer, bool $detail = true): array
     {
         $taste = ['styles' => [], 'tags' => [], 'authors' => [], 'follows' => [], 'engaged' => [], 'region' => null];
         if ($viewer === null) return $taste;
@@ -265,9 +268,12 @@ class FeedRanking
         }
         foreach ($signals as $s) $taste['engaged'][$s[0].':'.$s[1]] = true;
         foreach ($db->table('starttoo_feed_events')->where('user_id', $viewer)->where('created_at', '>=', now()->subDays(30))
-            ->where(fn ($q) => $q->where('event', 'open')->orWhere('ms', '>=', 3000))
+            ->where(fn ($q) => $q->where('event', 'open')
+                ->orWhere(fn ($q) => $q->where('event', 'view')->where('ms', '>=', 3000))
+                ->when($detail, fn ($q) => $q->orWhere(fn ($q) => $q->where('event', 'detail')->where('ms', '>=', FeedEvents::READ_MS))))
             ->orderByDesc('id')->limit(500)->get(['target_type', 'target_id', 'event', 'created_at']) as $r) {
-            $signals[] = [(string) $r->target_type, (string) $r->target_id, $r->event === 'open' ? 1 : 0.5, $r->created_at];
+            // 상세 10초 이상 2(좋아요급) · 열기 1 · 카드 3초 이상 0.5
+            $signals[] = [(string) $r->target_type, (string) $r->target_id, match ($r->event) { 'detail' => 2, 'open' => 1, default => 0.5 }, $r->created_at];
         }
         // 무빙 시청(최근 30일): 상담 · 피팅 버튼 3 · 끝까지 1 · 3초 이상 0.5 → 그 영상이 게시된 글의 스타일 · 태그 · 작가
         try {
