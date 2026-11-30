@@ -170,6 +170,8 @@ class Consultations
             'quote_id' => ['nullable', 'integer', 'min:1'],
         ]);
         if ($v->fails()) $this->fail(422, 'INVALID_MESSAGE', '메시지를 확인해주세요.');
+        // 검색 · 태그 관리: 금칙어가 든 메시지는 보내지 않는다
+        app(SearchWords::class)->assertClean(['메시지' => $input['body'] ?? null]);
         $in = $v->validated();
         $room = $this->room($viewer, $id);
         $done = $this->db()->table('starttoo_messages')->where('consultation_id', $room->id)->where('sender_id', $viewer)

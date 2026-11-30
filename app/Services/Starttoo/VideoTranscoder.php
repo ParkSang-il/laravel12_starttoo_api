@@ -174,13 +174,22 @@ class VideoTranscoder
         $font = (string) config('starttoo.video_cover_font', resource_path('fonts/NotoSansKR-Bold.otf'));
         $draw = null;
         if ($text !== '' && is_file($font)) {
-            File::put($work . '/cover.txt', $text);
-            $size = (int) max(16, min($w * 0.9 / max(1, mb_strlen($text)), $h / 14));
+            // 10자가 넘으면 두 줄(앱 coverTextLines 와 같은 규칙). 줄마다 drawtext 하나씩 — 줄마다 가로 자리를 맞춘다
+            $lines = self::coverLines($text);
+            $longest = max(array_map('mb_strlen', $lines));
+            $size = (int) max(16, min($w * 0.9 / max(1, $longest), $h / 14));
             $fx = max(0, min(100, $textX)) / 100;
             $fy = max(0, min(100, $textY)) / 100;
-            $draw = 'drawtext=fontfile=' . $font . ':textfile=' . $work . '/cover.txt:fontcolor=white:fontsize=' . $size
-                . sprintf(':x=w*0.05+(w*0.9-text_w)*%.3f:y=h*0.04+(h*0.92-text_h)*%.3f', $fx, $fy)
-                . ':shadowcolor=black@0.6:shadowx=2:shadowy=2';
+            $lineH = $size * 1.2;
+            $y0 = $h * 0.04 + ($h * 0.92 - $lineH * count($lines)) * $fy;
+            $parts = [];
+            foreach ($lines as $i => $line) {
+                File::put($work . "/cover{$i}.txt", $line);
+                $parts[] = 'drawtext=fontfile=' . $font . ':textfile=' . $work . "/cover{$i}.txt:fontcolor=white:fontsize=" . $size
+                    . sprintf(':x=w*0.05+(w*0.9-text_w)*%.3f:y=%d', $fx, (int) round($y0 + $i * $lineH + ($lineH - $size) / 2))
+                    . ':shadowcolor=black@0.6:shadowx=2:shadowy=2';
+            }
+            $draw = implode(',', $parts);
         } elseif ($text !== '') {
             Log::warning('Video cover text skipped: font missing', ['font' => $font]);
         }
@@ -217,6 +226,25 @@ class VideoTranscoder
             'duration_ms' => (int) round($seconds * 1000), 'width' => $w, 'height' => $h,
             'renditions' => array_map(fn ($s) => ['short' => $s, 'kbps' => self::LEVELS[$s] ?? null], $levels),
         ];
+    }
+
+    /**
+     * 커버 글자 줄 나누기(앱 coverTextLines 와 같은 규칙): 10자 이하는 한 줄,
+     * 넘으면 가운데에서 가장 가까운 띄어쓰기(앞뒤 4자 안)로, 없으면 가운데에서 나눈다.
+     * @return list<string>
+     */
+    public static function coverLines(string $text): array
+    {
+        $chars = mb_str_split(trim($text));
+        $n = count($chars);
+        if ($n <= 10) return [trim($text)];
+        $mid = intdiv($n, 2);
+        $cut = $mid;
+        for ($d = 0; $d <= 4; $d++) {
+            if ($mid - $d > 0 && $chars[$mid - $d] === ' ') { $cut = $mid - $d; break; }
+            if ($mid + $d < $n - 1 && $chars[$mid + $d] === ' ') { $cut = $mid + $d; break; }
+        }
+        return [trim(implode('', array_slice($chars, 0, $cut))), trim(implode('', array_slice($chars, $cut)))];
     }
 
     /** 작업이 강제로 끝났다(시간 · 메모리 초과) */

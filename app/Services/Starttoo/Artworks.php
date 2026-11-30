@@ -167,6 +167,9 @@ class Artworks
         foreach (['title', 'description'] as $field) {
             if (is_string($input[$field] ?? null)) $input[$field] = trim($input[$field]);
         }
+        // 검색 · 태그 관리: 금칙어(작품 · 도안 · 작품 무빙 모두 여기를 지난다)
+        app(SearchWords::class)->assertClean(['작품 설명' => [$input['title'] ?? null, $input['description'] ?? null],
+            '태그' => is_array($input['tags'] ?? null) ? $input['tags'] : []]);
         $validator = Validator::make($input, [
             'request_key' => ['required', 'uuid'],
             'kind' => ['required', Rule::in(['work', 'design'])],

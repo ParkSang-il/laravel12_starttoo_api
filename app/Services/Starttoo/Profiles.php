@@ -66,6 +66,8 @@ class Profiles
         $options = $this->options();
         if (is_string($input['nickname'] ?? null)) {
             $input['nickname'] = strtolower(trim($input['nickname']));
+            // 검색 · 태그 관리: 금칙어가 든 닉네임은 쓸 수 없다
+            app(SearchWords::class)->assertClean(['닉네임' => $input['nickname']]);
         }
         $validator = Validator::make($input, [
             'nickname' => ['required', 'string', 'min:2', 'max:'.self::NICKNAME_MAX_LATIN, 'regex:/^[가-힣a-z0-9]+$/uD',

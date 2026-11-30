@@ -35,14 +35,17 @@ class Discover
         $week = now()->subDays(7)->format('Y-m-d H:i:s');
         $twoWeeks = now()->subDays(14)->format('Y-m-d H:i:s');
         // 검색과 같은 공개·숨김·차단 조건으로 집계한다. 샘플 수치나 가짜 상승 표시를 만들지 않는다.
+        // 검색 · 태그 관리: 동의어는 대표 태그로 합쳐 세고, 숨긴 태그 · 금칙어 태그는 뺀다
+        $words = app(SearchWords::class);
         foreach ($this->artworks($f, $viewer)->select('a.id', 'a.styles', 'a.tags', 'a.created_at')
             ->orderByDesc('a.created_at')->orderByDesc('a.id')->cursor() as $row) {
             foreach (array_unique(json_decode($row->styles ?? '[]', true) ?: []) as $style) {
                 $counts[$style] = ($counts[$style] ?? 0) + 1;
                 $covers[$style] ??= $row->id;
             }
-            foreach (array_unique(json_decode($row->tags ?? '[]', true) ?: []) as $tag) {
-                if (mb_strlen((string) $tag) > 99) continue;
+            $rowTags = array_unique(array_map(fn ($t) => $words->canonical((string) $t), json_decode($row->tags ?? '[]', true) ?: []));
+            foreach ($rowTags as $tag) {
+                if ($tag === '' || mb_strlen($tag) > 99 || !$words->tagVisible($tag)) continue;
                 $tags[$tag] = ($tags[$tag] ?? 0) + 1;
                 if ($row->created_at >= $week) $recent[$tag] = ($recent[$tag] ?? 0) + 1;
                 elseif ($row->created_at >= $twoWeeks) $previous[$tag] = ($previous[$tag] ?? 0) + 1;
@@ -62,7 +65,10 @@ class Discover
             $tagRows[] = ['tag' => (string) $tag, 'count' => $count, 'mark' => $mark];
         }
         usort($tagRows, fn ($a, $b) => ($b['count'] <=> $a['count']) ?: strcmp($a['tag'], $b['tag']));
-        return ['styles' => $styles, 'tags' => array_slice($tagRows, 0, 20)];
+        return ['styles' => $styles, 'tags' => array_slice($tagRows, 0, 20),
+            // 검색 · 태그 관리(M-18): 운영자 추천 검색어 · 인기 검색어(최근 24시간). 앱 표시는 2-01 디자인 후
+            'recommended' => $words->words('rec'),
+            'popular_searches' => array_map(fn ($p) => ['word' => $p['word'], 'rank' => $p['rank'], 'move' => $p['move']], $words->popular(10))];
     }
 
     private function filters(array $input): array
@@ -121,6 +127,14 @@ class Discover
         }
         $art = $this->artworks($f, $viewer)->where('a.created_at', '<=', $at);
         $people = $this->people($f, $viewer)->where('shop.created_at', '<=', $at);
+        // 검색 · 태그 관리: 금칙어가 든 검색은 결과 없음. 첫 페이지 검색어는 인기 검색어용으로 기록(회원 구분 없이 단어만)
+        $words = app(SearchWords::class);
+        if ($f['q'] !== '' && $words->findBanned($f['q']) !== null) {
+            $art->whereRaw('0 = 1');
+            $people->whereRaw('0 = 1');
+        } elseif ($f['q'] !== '' && empty($input['cursor']) && empty($input['count_only'])) {
+            $words->log($f['q']);
+        }
         $counts = ['work' => (clone $art)->where('a.kind', 'work')->count(), 'design' => (clone $art)->where('a.kind', 'design')->count(),
             'artist' => (clone $people)->count(), 'shop' => (clone $people)->count()];
         $result = ['artworks' => [], 'artists' => [], 'shops' => [], 'counts' => $counts, 'next_cursor' => null];
@@ -230,17 +244,29 @@ class Discover
         $q = app(Artworks::class)->feedQuery($viewer, 'public')->leftJoin('starttoo_shops as search_shop',
             fn ($j) => $j->on('search_shop.user_id', '=', 'u.id')->where('u.artist_status', 'approved'));
         $options = $this->options();
+        // 태그 사전(검색 · 태그 관리): 동의어로 묶인 말은 하나로 찾는다(‘미니멀’ → ‘파인라인’ 작품도)
+        $words = app(SearchWords::class);
         foreach (preg_split('/\s+/u', $f['q'], -1, PREG_SPLIT_NO_EMPTY) ?: [] as $word) {
             if (str_starts_with($word, '#')) {
-                $q->whereJsonContains('a.tags', mb_strtolower(mb_substr($word, 1), 'UTF-8'));
+                $variants = $words->variants(mb_substr($word, 1));
+                $q->where(function ($any) use ($variants) {
+                    foreach ($variants as $v) $any->orWhereJsonContains('a.tags', $v);
+                });
                 continue;
             }
-            $like = '%'.addcslashes($word, '\\%_').'%';
-            $q->where(function ($w) use ($like, $word, $options) {
-                $w->where('a.title', 'like', $like)->orWhere('a.description', 'like', $like)
-                    ->orWhere('u.nickname', 'like', $like)->orWhere('search_shop.studio_name', 'like', $like);
-                foreach ($options['styles'] as $style) if (mb_stripos($style['label'], $word) !== false) $w->orWhereJsonContains('a.styles', $style['id']);
-                foreach ($options['parts'] as $part) if (mb_stripos($part['label'], $word) !== false) $w->orWhere('a.body_part', $part['id']);
+            $variants = $words->variants($word);
+            $q->where(function ($any) use ($variants, $options) {
+                foreach ($variants as $one) {
+                    $like = '%'.addcslashes($one, '\\%_').'%';
+                    $any->orWhere(function ($w) use ($like, $one, $options, $variants) {
+                        $w->where('a.title', 'like', $like)->orWhere('a.description', 'like', $like)
+                            ->orWhere('u.nickname', 'like', $like)->orWhere('search_shop.studio_name', 'like', $like);
+                        // 사전에 있는 말이면 그 태그가 붙은 작품도
+                        if (count($variants) > 1) $w->orWhereJsonContains('a.tags', $one);
+                        foreach ($options['styles'] as $style) if (mb_stripos($style['label'], $one) !== false) $w->orWhereJsonContains('a.styles', $style['id']);
+                        foreach ($options['parts'] as $part) if (mb_stripos($part['label'], $one) !== false) $w->orWhere('a.body_part', $part['id']);
+                    });
+                }
             });
         }
         if ($f['regions']) $q->whereIn($this->db()->raw('COALESCE(search_shop.region, u.interest_region)'), $f['regions']);

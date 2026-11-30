@@ -81,6 +81,14 @@ Artisan::command('starttoo:feed-events-prune', function () {
 });
 \Illuminate\Support\Facades\Schedule::command('starttoo:feed-events-prune')->dailyAt('04:30')->withoutOverlapping(60);
 
+// 검색 · 태그 관리: 30일 지난 검색어 기록 정리(인기 검색어는 최근 24시간만 쓴다)
+Artisan::command('starttoo:search-logs-prune', function () {
+    $n = app(ProjectDatabase::class)->run('starttoo', fn () => app(\App\Services\Starttoo\SearchWords::class)->prune());
+    $this->info("deleted {$n}");
+    return 0;
+});
+\Illuminate\Support\Facades\Schedule::command('starttoo:search-logs-prune')->dailyAt('04:40')->withoutOverlapping(30);
+
 // database 캐시는 만료된 줄을 읽을 때만 지운다: 다시 안 읽는 키(추천 세션 순서 등)가 쌓이지 않게 매일 정리
 Artisan::command('cache:prune-database', function () {
     $store = config('cache.stores.'.config('cache.default'));

@@ -72,31 +72,45 @@ class FeedEvents
                 if ($r['ms'] >= self::VIEW_MS) $per[$k]['viewed'] = true;
             }
         }
-        $recent = $now->copy()->subMinutes(self::REPEAT_MINUTES);
-        foreach ($per as $p) {
-            $views = 0;
-            if ($p['viewed']) {
-                $key = ['user_id' => $viewer, 'target_type' => $p['type'], 'target_id' => $p['id']];
-                $seen = $db->table('starttoo_feed_seen')->where($key)->first();
-                if (!$seen) {
-                    $db->table('starttoo_feed_seen')->insertOrIgnore([...$key, 'views' => 1, 'last_at' => $now]);
-                    $views = 1;
-                } elseif ($seen->last_at < $recent->format('Y-m-d H:i:s')) {
-                    $db->table('starttoo_feed_seen')->where($key)->update(['views' => min(65535, (int) $seen->views + 1), 'last_at' => $now]);
-                    $views = 1;
-                }
+        // 한 번에 모아 쓴다(카드마다 3~4번씩 쓰던 것을: 본 기록 조회 1번 + 본 기록 upsert 1번 + 집계 upsert 1번)
+        $recent = $now->copy()->subMinutes(self::REPEAT_MINUTES)->format('Y-m-d H:i:s');
+        $viewed = array_filter($per, fn ($p) => $p['viewed']);
+        $seen = [];
+        foreach (['artwork', 'post'] as $type) {
+            $ids = array_column(array_filter($viewed, fn ($p) => $p['type'] === $type), 'id');
+            if (!$ids) continue;
+            foreach ($db->table('starttoo_feed_seen')->where('user_id', $viewer)->where('target_type', $type)
+                ->whereIn('target_id', $ids)->get(['target_id', 'views', 'last_at']) as $s) {
+                $seen[$type.':'.strtolower((string) $s->target_id)] = $s;
             }
-            $key = ['target_type' => $p['type'], 'target_id' => $p['id']];
-            $db->table('starttoo_feed_stats')->insertOrIgnore([...$key, 'updated_at' => $now]);
-            $db->table('starttoo_feed_stats')->where($key)->update([
-                'views' => $db->raw('views + '.$views),
-                'view_ms' => $db->raw('view_ms + '.(int) min($p['ms'], self::MAX_MS * self::MAX_ITEMS)),
-                'opens' => $db->raw('opens + '.(int) $p['opens']),
-                'detail_ms' => $db->raw('detail_ms + '.(int) $p['detail_ms']),
-                'reads' => $db->raw('reads + '.(int) $p['reads']),
-                'updated_at' => $now,
-            ]);
         }
+        $seenRows = [];
+        $counted = [];
+        foreach ($viewed as $k => $p) {
+            $s = $seen[$k] ?? null;
+            // 같은 회원은 30분에 한 번만 노출로 센다
+            if ($s && (string) $s->last_at >= $recent) continue;
+            $counted[$k] = true;
+            $seenRows[] = ['user_id' => $viewer, 'target_type' => $p['type'], 'target_id' => $p['id'],
+                'views' => $s ? min(65535, (int) $s->views + 1) : 1, 'last_at' => $now];
+        }
+        if ($seenRows) {
+            $db->table('starttoo_feed_seen')->upsert($seenRows, ['user_id', 'target_type', 'target_id'], ['views', 'last_at']);
+        }
+        $statRows = [];
+        foreach ($per as $k => $p) {
+            $statRows[] = ['target_type' => $p['type'], 'target_id' => $p['id'],
+                'views' => isset($counted[$k]) ? 1 : 0,
+                'view_ms' => (int) min($p['ms'], self::MAX_MS * self::MAX_ITEMS),
+                'opens' => (int) $p['opens'], 'detail_ms' => (int) $p['detail_ms'], 'reads' => (int) $p['reads'],
+                'updated_at' => $now];
+        }
+        // 이미 있으면 더한다(MySQL ON DUPLICATE KEY UPDATE)
+        $add = fn (string $c) => $db->raw("`{$c}` + VALUES(`{$c}`)");
+        $db->table('starttoo_feed_stats')->upsert($statRows, ['target_type', 'target_id'], [
+            'views' => $add('views'), 'view_ms' => $add('view_ms'), 'opens' => $add('opens'),
+            'detail_ms' => $add('detail_ms'), 'reads' => $add('reads'), 'updated_at' => $now,
+        ]);
         return ['ok' => true];
     }
 

@@ -76,6 +76,7 @@ class Community
 
     public function create(int $viewer, array $input): array
     {
+        app(SearchWords::class)->assertClean(['글' => [$input['title'] ?? null, $input['content'] ?? null]]);
         $in = $this->validate($input, true);
         $db = $this->db();
         if ($done = $db->table('starttoo_community_posts')->where('user_id', $viewer)->where('request_key', $in['request_key'])->first()) {
@@ -102,6 +103,7 @@ class Community
     /** 수정: keep = 남길 기존 사진 순번, media_ids = 새 사진 */
     public function update(int $viewer, int $id, array $input): array
     {
+        app(SearchWords::class)->assertClean(['글' => [$input['title'] ?? null, $input['content'] ?? null]]);
         $in = $this->validate($input, false);
         $p = $this->own($viewer, $id);
         $old = json_decode((string) $p->images, true) ?: [];
@@ -167,6 +169,7 @@ class Community
     {
         $post = $this->visible($id, $viewer);
         $content = trim((string) ($input['content'] ?? ''));
+        app(SearchWords::class)->assertClean(['댓글' => $content]);
         $key = (string) ($input['request_key'] ?? '');
         if ($content === '' || mb_strlen($content) > 1000 || Validator::make(['k' => $key], ['k' => ['required', 'uuid']])->fails()) {
             $this->fail(422, 'INVALID_COMMUNITY', '댓글은 1~1000자로 적어주세요.');

@@ -50,11 +50,12 @@ class VideoStats
             $names = ['일', '월', '화', '수', '목', '금', '토'];
             for ($d = $start; $d <= $end; $d = $d->addDay()) $bars[] = ['label' => $names[$d->dayOfWeek], 'value' => $daily[$d->toDateString()] ?? 0];
         } elseif ($days === 30) {
-            $cuts = [[0, 6, '1주'], [7, 13, '2주'], [14, 20, '3주'], [21, 27, '4주'], [28, 29, '이번']];
-            foreach ($cuts as [$a, $b, $label]) {
+            // 6일씩 5칸(칸마다 길이가 같아야 막대를 비교할 수 있다), 이름은 칸 첫날(11/1)
+            for ($c = 0; $c < 5; $c++) {
                 $n = 0;
-                for ($i = $a; $i <= $b; $i++) $n += $daily[$start->addDays($i)->toDateString()] ?? 0;
-                $bars[] = ['label' => $label, 'value' => $n];
+                for ($i = $c * 6; $i < ($c + 1) * 6; $i++) $n += $daily[$start->addDays($i)->toDateString()] ?? 0;
+                $first = $start->addDays($c * 6);
+                $bars[] = ['label' => $first->month . '/' . $first->day, 'value' => $n];
             }
         } else {
             $months = [];
@@ -79,8 +80,8 @@ class VideoStats
         $rows = [];
         $len = ['long' => ['plays' => 0, 'done' => 0], 'short' => ['plays' => 0, 'done' => 0]];
         foreach ($videos as $v) {
-            $p = $per[$v->id] ?? null;
-            if (!$p) continue;
+            // 이 기간에 재생이 없던 무빙도 0 으로 보여 준다(올렸는데 목록에 없으면 어색하다)
+            $p = $per[$v->id] ?? (object) ['plays' => 0, 'done' => 0, 'cta' => 0];
             $payload = json_decode((string) $v->payload, true) ?: [];
             $type = $v->published_type === 'post' ? 'post' : (($kinds[$v->published_id] ?? 'work') === 'design' ? 'flash' : 'work');
             $caption = trim((string) ($v->target === 'post' ? ($payload['content'] ?? '') : ($payload['description'] ?? '')));

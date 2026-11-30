@@ -10,6 +10,7 @@ use App\Http\Controllers\Admin\AdminCommsController;
 use App\Http\Controllers\Admin\AdminController;
 use App\Http\Controllers\Admin\AdminInquiryController;
 use App\Http\Controllers\Admin\AdminModerationController;
+use App\Http\Controllers\Admin\AdminSearchTagsController;
 use Illuminate\Support\Facades\Route;
 
 /*
@@ -120,6 +121,15 @@ Route::prefix('admin')->name('admin.')->group(function () {
         Route::post('notices', [AdminCommsController::class, 'storeNotice'])->name('notices.store');
         Route::post('notices/{id}', [AdminCommsController::class, 'saveNotice'])->whereNumber('id')->name('notices.save');
         Route::post('notices/{id}/toggle', [AdminCommsController::class, 'toggleNotice'])->whereNumber('id')->name('notices.toggle');
+
+        // M-18 검색 · 태그(단어는 쿼리 ?word= 로: 띄어쓰기 · 한글 그대로)
+        Route::get('search-tags', [AdminSearchTagsController::class, 'show'])->name('search-tags');
+        Route::post('search-tags/popular', [AdminSearchTagsController::class, 'togglePopular'])->name('search-tags.popular');
+        Route::post('search-tags/words/{kind}', [AdminSearchTagsController::class, 'addWord'])->whereIn('kind', ['rec', 'ban'])->name('search-tags.word.add');
+        Route::post('search-tags/words/{kind}/remove', [AdminSearchTagsController::class, 'removeWord'])->whereIn('kind', ['rec', 'ban'])->name('search-tags.word.remove');
+        Route::post('search-tags/tags/{id?}', [AdminSearchTagsController::class, 'saveTag'])->whereNumber('id')->name('search-tags.tag.save');
+        Route::post('search-tags/tags/{id}/toggle', [AdminSearchTagsController::class, 'toggleTag'])->whereNumber('id')->name('search-tags.tag.toggle');
+        Route::post('search-tags/tags/{id}/delete', [AdminSearchTagsController::class, 'deleteTag'])->whereNumber('id')->name('search-tags.tag.delete');
 
         // M-19 앱 버전
         Route::get('app-version', [AdminAppVersionController::class, 'show'])->name('app-version');

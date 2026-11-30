@@ -660,6 +660,7 @@ class Videos
         }
         $content = is_string($payload['content'] ?? null) ? trim($payload['content']) : '';
         if (mb_strlen($content) > 2000) $this->fail(422, 'INVALID_POST', '본문은 2000자 이하로 입력해주세요.');
+        app(SearchWords::class)->assertClean(['내용' => $content]);
         return ['content' => $content];
     }
 

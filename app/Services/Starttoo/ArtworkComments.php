@@ -119,6 +119,7 @@ class ArtworkComments
         $artworks = $this->contentService();
         $viewer = (int) $artworks->ready($token, $sessions)['account']['id'];
         $input['content'] = is_string($input['content'] ?? null) ? preg_replace('/^\s+|\s+$/u', '', $input['content']) : ($input['content'] ?? null);
+        if ($action === 'create') app(SearchWords::class)->assertClean(['댓글' => $input['content']]);
         $rules = ['request_key' => ['required', 'uuid']];
         if ($action === 'create') $rules += ['content' => ['required', 'string', 'max:1000'], 'parent_id' => ['nullable', 'integer', 'min:1'],
             'mentions' => ['sometimes', 'array', 'max:20'], 'mentions.*.user_id' => ['required', 'integer', 'min:1'], 'mentions.*.nickname' => ['required', 'string', 'max:20']];

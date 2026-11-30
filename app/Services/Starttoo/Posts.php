@@ -127,6 +127,7 @@ class Posts
     {
         $userId = (int) $this->ready($token, $sessions)['account']['id'];
         $input['content'] = is_string($input['content'] ?? null) ? trim($input['content']) : ($input['content'] ?? null);
+        app(SearchWords::class)->assertClean(['내용' => $input['content']]);
         $rules = ['request_key' => ['required', 'uuid'], 'content' => ['present', 'string', 'max:2000']];
         if ($id === null) {
             $rules += ['media_ids' => ['required', 'array', 'min:1', 'max:10'], 'media_ids.*' => ['required', 'uuid', 'distinct']];
