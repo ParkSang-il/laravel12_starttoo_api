@@ -8,7 +8,8 @@ use Carbon\CarbonImmutable;
 /**
  * 스튜디오 「매출 · 활동 통계 → 무빙」(디자인 StudioStatsMoving).
  * 기록: starttoo_video_views(영상 × 본 회원 × 날짜 한 줄) — 같은 사람이 하루에 여러 번 본 건 1회로 센다.
- * 기간은 어제까지(오늘은 아직 쌓이는 중).
+ * 기간은 오늘까지(2026-11-30: 어제까지였을 때 오늘 본 기록이 다음 날에야 보여 「안 센다」로 보였다).
+ * 아티스트 본인이 본 재생은 세지 않는다.
  */
 class VideoStats
 {
@@ -20,7 +21,7 @@ class VideoStats
     {
         $days = in_array($days, self::PERIODS, true) ? $days : 30;
         $db = $this->db();
-        $end = CarbonImmutable::today()->subDay();
+        $end = CarbonImmutable::today();
         $start = $end->subDays($days - 1);
         $prevEnd = $start->subDay();
         $prevStart = $prevEnd->subDays($days - 1);
