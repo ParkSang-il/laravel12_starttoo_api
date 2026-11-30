@@ -80,8 +80,10 @@ class AdminFeaturesController extends AdminBaseController
             $all = $this->db()->table('starttoo_feature_items')->where('feature_id', $f->id)->groupBy('block_id')->selectRaw('block_id, count(*) as n')->pluck('n', 'block_id');
             $selId = (int) $request->query('block', $blocks->first()->id ?? 0);
             $data['blocks'] = $blocks->map(function ($b) use ($counts, $all, $selId, $f) {
-                [$name, $min] = Features::BLOCKS[$b->type];
-                $n = $counts[$b->id] ?? null;
+                [$name, $min, , $itemType] = Features::BLOCKS[$b->type];
+                // 항목 블록(작가 · 작품 · 도안 · 무빙)은 게시할 항목이 0개면 공개 목록에서 빠져 개수가 없다 → 0으로 본다
+                // (이전엔 「설정 · 부족」으로 떠서 글 · 버튼 블록처럼 보였다)
+                $n = $counts[$b->id] ?? ($itemType !== null ? 0 : null);
                 $total = (int) ($all[$b->id] ?? 0);
                 $short = $min > 0 && (int) $n < $min && !$b->is_hidden;
                 $sub = match (true) {
