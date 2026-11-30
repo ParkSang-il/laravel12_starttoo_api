@@ -31,7 +31,7 @@ class FeedEvents
             $type = $it['target_type'] ?? null; $id = (string) ($it['target_id'] ?? ''); $event = $it['event'] ?? null;
             if (!in_array($type, ['artwork', 'post'], true) || !Str::isUuid($id) || !in_array($event, ['view', 'open'], true)) continue;
             $ms = $event === 'view' ? max(0, min(self::MAX_MS, (int) ($it['ms'] ?? 0))) : 0;
-            if ($event === 'view' && $ms < 300) continue; // 스쳐 지나간 카드
+            if ($event === 'view' && $ms < self::VIEW_MS) continue; // 1초 미만은 스쳐 지나간 카드
             $position = isset($it['position']) ? max(0, min(65535, (int) $it['position'])) : null;
             $rows[] = ['type' => $type, 'id' => strtolower($id), 'event' => $event, 'ms' => $ms, 'position' => $position];
         }
