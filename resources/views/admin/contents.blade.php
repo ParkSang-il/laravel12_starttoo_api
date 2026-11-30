@@ -19,6 +19,8 @@
         @foreach ($tabs as $t)
           <a href="{{ $t['href'] }}" class="btn-a" style="{{ $t['style'] }}">{{ $t['label'] }}</a>
         @endforeach
+        @php $commentBadge = \App\Support\AdminUi::navBadges()['comments'] ?? 0; @endphp
+        <a href="{{ route('admin.contents.comments') }}" class="btn-a" style="{{ \App\Support\AdminUi::tab(false) }}; display: inline-flex; align-items: center; gap: 6px">댓글@if ($commentBadge > 0)<span style="min-width: 20px; height: 18px; padding: 0 5px; box-sizing: border-box; border-radius: 9px; background: #FF5A36; color: #0E0E0F; font-size: 11px; display: inline-flex; align-items: center; justify-content: center">{{ $commentBadge > 99 ? '99+' : $commentBadge }}</span>@endif</a>
       </div>
       <div style="display: flex; gap: 6px">
         <a href="{{ $stateHref }}" class="btn-a" style="height: 36px; padding: 0 12px; border-radius: 10px; border: 1px solid #E4E0D8; background: #FFFFFF; font-size: 13px; font-weight: 500; color: #141413">{{ $stateLabel }}</a>

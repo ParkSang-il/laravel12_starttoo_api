@@ -200,6 +200,8 @@ class Reports
                 if (property_exists($target, 'updated_at')) $values['updated_at'] = now();
                 if (in_array($record->target_type, ['artwork', 'post'], true)) $values['version'] = $target->version + 1;
                 $db->table($table)->where('id', $record->target_id)->update($values);
+                // 커뮤니티 글의 댓글 수는 저장된 칸이라 숨김이 바뀌면 다시 센다
+                if ($record->target_type === 'community_comment') Moderation::recountCommunity((int) $target->post_id);
             }
             $status = $action === 'dismiss' ? 'dismissed' : 'resolved';
             $db->table('starttoo_reports')->where('id', $id)->update(['status' => $status, 'open_key' => null, 'updated_at' => now()]);

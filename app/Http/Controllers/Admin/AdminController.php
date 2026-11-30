@@ -188,10 +188,15 @@ class AdminController extends AdminBaseController
         $filtered = (clone $query)->count();
         $rows = $query->orderByDesc('u.id')->offset(($page - 1) * self::PER_PAGE)->limit(self::PER_PAGE)->get();
         $kind = ['활성' => 'green', '정지' => 'red', '휴면' => 'gray', '탈퇴' => 'gray'];
-        $rows = $rows->map(function ($r) use ($kind) {
+        // 운영자가 숨긴 댓글 누적(기준 이상이면 「경고 대상」 · 댓글 탭에서 이 회원 댓글로)
+        $hiddenComments = AdminCommentsController::hiddenCounts($rows->pluck('id')->map(fn ($v) => (int) $v)->all());
+        $rows = $rows->map(function ($r) use ($kind, $hiddenComments) {
             $row = $this->memberRow($r);
             $id = (int) $r->id;
+            $hidden = $hiddenComments[$id] ?? 0;
             return $row + ['statePill' => Ui::pill($kind[$row['state']]), 'typePill' => Ui::pill($row['type'] === '아티스트' ? 'ink' : 'gray'),
+                'commentWarn' => $hidden >= AdminCommentsController::WARN_HIDDEN ? "경고 대상 · 댓글 숨김 {$hidden}회" : null,
+                'commentWarnHref' => route('admin.contents.comments', ['author' => $id]),
                 // 이 회원으로 이어지는 링크
                 'profileHref' => $r->status === 'active' ? Ui::publicUrl($r->artist_status === 'approved' ? 'shop' : 'user', $id) : null,
                 'contentsHref' => Ui::memberContentsUrl($id),

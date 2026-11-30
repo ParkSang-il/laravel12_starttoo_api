@@ -240,7 +240,7 @@ class Notifications
     {
         if (Validator::make($input, ['filter' => ['nullable', 'in:all,reservation,social,notice'], 'cursor' => ['nullable', 'string', 'max:512'],
             // 5: 운영 제재 안내(sanction)까지 처리하는 앱
-            'notices' => ['nullable', 'in:0,1,2,3,4,5,6,7,8']])->fails()) $this->fail(422, 'INVALID_NOTIFICATIONS', '알림 조회 조건을 확인해주세요.');
+            'notices' => ['nullable', 'in:0,1,2,3,4,5,6,7,8,9']])->fails()) $this->fail(422, 'INVALID_NOTIFICATIONS', '알림 조회 조건을 확인해주세요.');
         $filter = $input['filter'] ?? 'all';
         // 안내 알림을 모르는 이전 앱은 목록 전체를 버리므로 notices=1을 보낸 앱에만 준다.
         // AI 결과 알림(fit_result)은 notices=2 를 보낸 앱에만 준다.
@@ -260,6 +260,8 @@ class Notifications
         if ($level < 7) $q->where('n.kind', '<>', 'inquiry_answer');
         // 무빙(동영상) 상태 알림(video)은 notices=8 을 보낸 앱에만 준다.
         if ($level < 8) $q->where('n.kind', '<>', 'video');
+        // 운영자 댓글 삭제 안내(sanction · comment_removed)는 notices=9 를 보낸 앱에만 준다(이전 앱은 모르는 변형을 「정지」로 보여 준다).
+        if ($level < 9) $q->whereRaw("not (n.kind = 'sanction' and coalesce(n.variant, '') = 'comment_removed')");
         if ($filter === 'reservation') $q->whereIn('n.kind', self::BOOKING_KINDS);
         elseif ($filter === 'notice') $notices ? $q->whereIn('n.kind', self::NOTICE_KINDS) : $q->whereRaw('1 = 0');
         elseif ($filter === 'social') $q->whereNotIn('n.kind', $notices ? [...self::NOTICE_KINDS, ...self::BOOKING_KINDS] : self::NEW_KINDS);

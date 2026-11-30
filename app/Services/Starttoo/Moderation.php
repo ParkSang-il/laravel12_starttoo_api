@@ -19,7 +19,12 @@ class Moderation
         'post' => ['table' => 'starttoo_posts', 'uuid' => true, 'versioned' => true],
         'review' => ['table' => 'starttoo_reviews', 'uuid' => false, 'versioned' => false],
         'community' => ['table' => 'starttoo_community_posts', 'uuid' => false, 'versioned' => false],
+        // 댓글(콘솔 「댓글」 탭): 숨김 · 다시 노출 · 삭제만. 신고 대상 종류 이름과 같다
+        'comment' => ['table' => 'starttoo_artwork_comments', 'uuid' => false, 'versioned' => false],
+        'post_comment' => ['table' => 'starttoo_post_comments', 'uuid' => false, 'versioned' => false],
+        'community_comment' => ['table' => 'starttoo_community_comments', 'uuid' => false, 'versioned' => false],
     ];
+    public const COMMENT_TYPES = ['comment', 'post_comment', 'community_comment'];
     public const ACTIONS = ['hide', 'show', 'delete', 'unrecommend', 'recommend', 'fit_block', 'fit_allow'];
 
     private function db() { return app(ProjectDatabase::class)->database(); }
@@ -47,6 +52,8 @@ class Moderation
         return $db->transaction(function () use ($db, $def, $type, $id, $action, $operator, $canRestore) {
             $row = $db->table($def['table'])->where('id', $id)->lockForUpdate()->first();
             if (!$row) return false;
+            // 회원이 직접 지운 댓글은 운영 처리 대상이 아니다
+            if (in_array($type, self::COMMENT_TYPES, true) && ($row->deleted_at ?? null) !== null) return false;
             if (in_array($action, ['fit_block', 'fit_allow'], true) && $row->kind !== 'design') return false;
             $removed = $row->moderation_removed_at !== null;
             $values = match ($action) {
@@ -67,7 +74,18 @@ class Moderation
                 'action' => 'console_'.$action, 'reason' => '운영 콘솔 콘텐츠 처리',
                 'changes' => json_encode(['before' => $before, 'after' => $values], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
             ]);
+            // 커뮤니티 글의 댓글 수는 저장된 칸이라 숨김 · 노출이 바뀌면 다시 센다(앱 Community::recount 와 같은 기준)
+            if ($type === 'community_comment') self::recountCommunity((int) $row->post_id);
             return true;
         }, 3);
+    }
+
+    /** 커뮤니티 글 댓글 수(숨김 제외). 신고 처리 · 콘솔 처리 뒤에 부른다 */
+    public static function recountCommunity(int $postId): void
+    {
+        $db = app(ProjectDatabase::class)->database();
+        $db->table('starttoo_community_posts')->where('id', $postId)->update([
+            'comment_count' => $db->table('starttoo_community_comments')->where('post_id', $postId)->where('moderation_hidden', false)->count(),
+        ]);
     }
 }

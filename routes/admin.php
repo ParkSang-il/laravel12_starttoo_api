@@ -5,6 +5,7 @@ use App\Http\Controllers\Admin\AdminAiController;
 use App\Http\Controllers\Admin\AdminAppVersionController;
 use App\Http\Controllers\Admin\AdminArtistAdsController;
 use App\Http\Controllers\Admin\AdminAuthController;
+use App\Http\Controllers\Admin\AdminCommentsController;
 use App\Http\Controllers\Admin\AdminCommsController;
 use App\Http\Controllers\Admin\AdminController;
 use App\Http\Controllers\Admin\AdminInquiryController;
@@ -38,6 +39,9 @@ Route::prefix('admin')->name('admin.')->group(function () {
 
         Route::get('contents', [AdminModerationController::class, 'contents'])->name('contents');
         Route::post('contents/bulk', [AdminModerationController::class, 'bulkContents'])->name('contents.bulk');
+        // 게시물 · 작품 → 댓글 탭(작품 · 게시물 · 무빙 · 커뮤니티 댓글 숨김 · 복구 · 삭제)
+        Route::get('contents/comments', [AdminCommentsController::class, 'index'])->name('contents.comments');
+        Route::post('contents/comments/bulk', [AdminCommentsController::class, 'bulk'])->name('contents.comments.bulk');
 
         Route::get('reports', [AdminModerationController::class, 'reports'])->name('reports');
         Route::post('reports/{id}/resolve', [AdminModerationController::class, 'resolveReport'])->whereNumber('id')->name('reports.resolve');

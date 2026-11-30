@@ -42,7 +42,7 @@
                 <td style="padding: 14px 16px; font-size: 14px; border-bottom: 1px solid #F0EDE7; white-space: nowrap; color: #66625B">{{ $r['joined'] }}</td>
                 <td style="padding: 14px 16px; font-size: 14px; border-bottom: 1px solid #F0EDE7; white-space: nowrap; color: #66625B">{{ $r['last'] }}</td>
                 <td style="padding: 14px 16px; font-size: 14px; border-bottom: 1px solid #F0EDE7; white-space: nowrap">@if ($r['reportsHref'])<a href="{{ $r['reportsHref'] }}" style="color: #A3301A; font-weight: 700; text-decoration: underline; text-underline-offset: 3px">{{ $r['reports'] }}</a>@else{{ $r['reports'] }}@endif</td>
-                <td style="padding: 14px 16px; font-size: 14px; border-bottom: 1px solid #F0EDE7; white-space: nowrap"><span style="{{ $r['statePill'] }}">{{ $r['state'] }}</span></td>
+                <td style="padding: 14px 16px; font-size: 14px; border-bottom: 1px solid #F0EDE7; white-space: nowrap"><span style="{{ $r['statePill'] }}">{{ $r['state'] }}</span>@if ($r['commentWarn'])<a href="{{ $r['commentWarnHref'] }}" style="display: block; margin-top: 4px; font-size: 12px; font-weight: 700; color: #A3301A">{{ $r['commentWarn'] }}</a>@endif</td>
               </tr>
             @empty
               <tr><td colspan="8" style="padding: 32px 16px; font-size: 14px; color: #66625B; text-align: center">조건에 맞는 회원이 없어요.</td></tr>

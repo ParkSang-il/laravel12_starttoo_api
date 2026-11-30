@@ -52,6 +52,25 @@ class Sanctions
         }, 3);
     }
 
+    /**
+     * 운영자가 댓글을 삭제했을 때 작성자에게 안내(콘솔 「댓글」 탭 「삭제 (작성자에게 알림)」).
+     * 제재 이력에 kind removal 로 남기고(정지 · 경고가 아님), 알림은 sanction · 변형 comment_removed(앱 notices=9 부터).
+     * 탈퇴 · 정지 회원은 이력만 남긴다(정지 회원은 기기 연결이 끊겨 있다).
+     */
+    public function noticeRemoval(int $userId, string $reason, ?int $adminId): void
+    {
+        $db = $this->db();
+        $status = $db->table('starttoo_users')->where('id', $userId)->value('status');
+        if ($status === null) return;
+        $sanctionId = $db->table('starttoo_user_sanctions')->insertGetId([
+            'user_id' => $userId, 'kind' => 'removal', 'days' => null, 'until' => null,
+            'reason' => mb_substr(trim($reason), 0, 1000), 'report_id' => null, 'admin_id' => $adminId, 'created_at' => now(),
+        ]);
+        if ($status === 'active') {
+            app(Notifications::class)->notice($userId, 'sanction', 'sanction', (string) $sanctionId, 'comment_removed');
+        }
+    }
+
     /** 기간이 끝난 정지를 푼다(로그인 시 해당 회원, 매시간 전체). */
     public function liftExpired(?int $userId = null): int
     {

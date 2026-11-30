@@ -152,6 +152,10 @@ final class AdminUi
                 // 숨김 처리 후 재검토를 기다리는 콘텐츠(삭제 확정 전 · 대시보드 「숨김 처리 콘텐츠 재검토」와 같은 기준)
                 'contents' => collect(['starttoo_artworks', 'starttoo_posts', 'starttoo_reviews', 'starttoo_community_posts'])
                     ->sum(fn ($t) => $db->table($t)->where('moderation_hidden', true)->whereNull('moderation_removed_at')->count()),
+                // 미처리 신고가 걸린 댓글 수(게시물 · 작품 → 「댓글」 탭 배지)
+                'comments' => $db->table('starttoo_reports')->where('status', 'pending')
+                    ->whereIn('target_type', ['comment', 'post_comment', 'community_comment'])
+                    ->selectRaw("count(distinct target_type, target_id) as n")->value('n') ?? 0,
                 // 작가 광고 심사 대기: 새 신청 + 변경 요청(작가 광고 심사 목록과 같은 기준)
                 'adReview' => $db->table('starttoo_ads')->whereNotNull('product')
                     ->where(fn ($q) => $q->where('status', 'reviewing')->orWhereNotNull('pending'))->count(),
@@ -206,6 +210,10 @@ final class AdminUi
     /** 콘텐츠 화면에서 이 콘텐츠만(작품 · 게시물 · 리뷰 · 커뮤니티) */
     public static function contentUrl(string $type, string|int $id): ?string
     {
+        // 댓글(작품 · 게시물 · 커뮤니티) → 게시물 · 작품의 「댓글」 탭에서 그 댓글만
+        if (in_array($type, ['comment', 'post_comment', 'community_comment'], true)) {
+            return route('admin.contents.comments', ['target' => "{$type}:{$id}"]);
+        }
         $tab = ['artwork' => '전체', 'post' => '게시물', 'review' => '리뷰', 'community' => '커뮤니티'][$type] ?? null;
         return $tab ? route('admin.contents', ['tab' => $tab, 'q' => (string) $id]) : null;
     }

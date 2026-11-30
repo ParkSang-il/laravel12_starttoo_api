@@ -363,7 +363,7 @@ class AdminModerationController extends AdminBaseController
     private const REPORT_STATE = ['pending' => ['미처리', 'red'], 'resolved' => ['처리 완료', 'green'], 'dismissed' => ['반려', 'gray']];
     private const TYPE_LABEL = ['user' => '회원', 'artwork' => '작품', 'post' => '게시물', 'comment' => '작품 댓글', 'post_comment' => '게시물 댓글',
         'message' => '채팅', 'consultation' => '상담', 'review' => '리뷰', 'community' => '커뮤니티', 'community_comment' => '커뮤니티 댓글'];
-    private const REASON_LABEL = ['spam' => '스팸 · 광고', 'harassment' => '욕설 · 혐오 · 괴롭힘', 'sexual' => '음란 · 불쾌한 콘텐츠', 'violence' => '폭력적인 내용',
+    public const REASON_LABEL = ['spam' => '스팸 · 광고', 'harassment' => '욕설 · 혐오 · 괴롭힘', 'sexual' => '음란 · 불쾌한 콘텐츠', 'violence' => '폭력적인 내용',
         'illegal' => '불법 정보', 'rights' => '저작권 침해', 'fraud' => '사기 · 외부 거래 유도', 'privacy' => '개인정보 노출', 'other' => '기타'];
 
     /** 신고 대상으로 가는 콘솔 링크: 콘텐츠는 게시물 · 작품 화면, 회원은 회원 관리 */
