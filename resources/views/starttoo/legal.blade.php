@@ -58,7 +58,7 @@
   </header>
 
   @if ($legalMissing)
-    <div class="card warn" role="note">운영자 · 문의처 정보가 아직 등록되지 않았어요. 문의는 앱 「설정 → 고객센터」로 남겨 주세요.</div>
+    <div class="card warn" role="note">운영자 · 문의처 정보가 아직 등록되지 않았어요. 문의는 앱 「MY → 1:1 문의」로 남겨 주세요.</div>
   @endif
 
   @yield('content')

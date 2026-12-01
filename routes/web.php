@@ -13,6 +13,8 @@ Route::get('.well-known/assetlinks.json', [StarttooShareController::class, 'asse
 Route::get('privacy', fn () => view('starttoo.privacy', ['p' => config('starttoo.privacy')]))->name('starttoo.privacy');
 // 서비스 이용약관(같은 운영자 정보 · 시행일을 쓴다)
 Route::get('terms', fn () => view('starttoo.terms', ['p' => config('starttoo.privacy')]))->name('starttoo.terms');
+// 아동 안전 표준(Google Play CSAE 정책 — Play Console 「안전 표준 URL」)
+Route::get('child-safety', fn () => view('starttoo.child-safety', ['p' => config('starttoo.privacy')]))->name('starttoo.child-safety');
 Route::middleware('throttle:120,1,share-page')->group(function () {
     foreach (StarttooShareController::PATHS as $path) {
         Route::get(ltrim($path, '/'), [StarttooShareController::class, 'show']);

@@ -171,7 +171,7 @@ class AdminCommsController extends AdminBaseController
         return back()->with('status', "{$name}님에게 경고를 보냈어요");
     }
 
-    private const REPORT_REASON = ['spam' => '스팸 · 광고', 'harassment' => '욕설 · 혐오 · 괴롭힘', 'sexual' => '음란 · 불쾌한 콘텐츠', 'violence' => '폭력적인 내용',
+    private const REPORT_REASON = ['child' => '아동 · 청소년 안전', 'spam' => '스팸 · 광고', 'harassment' => '욕설 · 혐오 · 괴롭힘', 'sexual' => '음란 · 불쾌한 콘텐츠', 'violence' => '폭력적인 내용',
         'illegal' => '불법 정보', 'rights' => '저작권 침해', 'fraud' => '사기 · 외부 거래 유도', 'privacy' => '개인정보 노출', 'other' => '기타'];
 
     // ================================================================ M-17 공지사항

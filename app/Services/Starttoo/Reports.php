@@ -15,7 +15,8 @@ class Reports
         if (is_string($input['details'] ?? null)) $input['details'] = trim($input['details']);
         $validator = Validator::make($input, [
             'target_type' => ['required', Rule::in(['user', 'artwork', 'post', 'comment', 'post_comment', 'message', 'consultation', 'review', 'community', 'community_comment'])], 'target_id' => ['required', 'string', 'max:36'],
-            'reason' => ['required', Rule::in(['spam', 'harassment', 'sexual', 'violence', 'illegal', 'rights', 'fraud', 'privacy', 'other'])],
+            // child: 아동 · 청소년 안전(미성년자 성적 콘텐츠 · 착취 · 미성년자 시술 등) — Google Play 아동 안전 표준(CSAE)
+            'reason' => ['required', Rule::in(['spam', 'harassment', 'sexual', 'child', 'violence', 'illegal', 'rights', 'fraud', 'privacy', 'other'])],
             'details' => ['required_if:reason,other', 'nullable', 'string', 'max:1000'], 'request_key' => ['required', 'uuid'],
         ]);
         if ($validator->fails()) $this->fail(422, 'INVALID_REPORT', '신고 대상·사유와 내용을 확인해주세요.');

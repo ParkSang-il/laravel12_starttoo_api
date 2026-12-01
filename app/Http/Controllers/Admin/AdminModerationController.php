@@ -363,7 +363,7 @@ class AdminModerationController extends AdminBaseController
     private const REPORT_STATE = ['pending' => ['미처리', 'red'], 'resolved' => ['처리 완료', 'green'], 'dismissed' => ['반려', 'gray']];
     private const TYPE_LABEL = ['user' => '회원', 'artwork' => '작품', 'post' => '게시물', 'comment' => '작품 댓글', 'post_comment' => '게시물 댓글',
         'message' => '채팅', 'consultation' => '상담', 'review' => '리뷰', 'community' => '커뮤니티', 'community_comment' => '커뮤니티 댓글'];
-    public const REASON_LABEL = ['spam' => '스팸 · 광고', 'harassment' => '욕설 · 혐오 · 괴롭힘', 'sexual' => '음란 · 불쾌한 콘텐츠', 'violence' => '폭력적인 내용',
+    public const REASON_LABEL = ['child' => '아동 · 청소년 안전(우선 처리)', 'spam' => '스팸 · 광고', 'harassment' => '욕설 · 혐오 · 괴롭힘', 'sexual' => '음란 · 불쾌한 콘텐츠', 'violence' => '폭력적인 내용',
         'illegal' => '불법 정보', 'rights' => '저작권 침해', 'fraud' => '사기 · 외부 거래 유도', 'privacy' => '개인정보 노출', 'other' => '기타'];
 
     /** 신고 대상으로 가는 콘솔 링크: 콘텐츠는 게시물 · 작품 화면, 회원은 회원 관리 */
@@ -406,7 +406,8 @@ class AdminModerationController extends AdminBaseController
         // 회원 관리 「신고 누적」에서 오면: 그 회원이 받은 신고만
         if (ctype_digit((string) $request->query('subject', ''))) $q->where('r.subject_user_id', (int) $request->query('subject'));
         $total = (clone $q)->count();
-        $list = $q->orderByDesc('r.id')->offset(($page - 1) * self::PER_PAGE)->limit(self::PER_PAGE)->get();
+        // 아동 · 청소년 안전 신고(미처리)는 맨 위에(Google Play 아동 안전 표준 — 우선 처리)
+        $list = $q->orderByRaw("(r.reason = 'child' and r.status = 'pending') desc")->orderByDesc('r.id')->offset(($page - 1) * self::PER_PAGE)->limit(self::PER_PAGE)->get();
 
         $selId = (int) $request->query('sel', 0);
         $selRow = $selId ? $this->db()->table('starttoo_reports as r')->select('r.*')->selectRaw("$sameTarget as same_count")->where('r.id', $selId)->first() : null;
