@@ -29,6 +29,10 @@
 <meta property="og:image" content="{{ $img('01_home_feed') }}">
 <meta property="og:type" content="website">
 <meta name="theme-color" content="#0E0E0F">
+{{-- 효과를 쓸 수 있으면 첫 화면 그리기 전에 표시(내용이 잠깐 보였다 사라지지 않게) --}}
+<script>
+  if (!matchMedia('(prefers-reduced-motion: reduce)').matches && 'IntersectionObserver' in window) document.documentElement.classList.add('fx');
+</script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;900&family=Unbounded:wght@700;800&display=swap">
 <style>
@@ -118,7 +122,33 @@
     .phones .phone { width: 150px; max-height: 330px; }
     .phones .phone:nth-child(2) { width: 175px; }
   }
-  @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+  /* ── 효과(JS가 html.fx 를 붙였을 때만 · 동작 줄이기면 붙이지 않음) ── */
+  nav { transition: box-shadow .3s, background .3s; }
+  nav.scrolled { box-shadow: 0 8px 30px rgba(0, 0, 0, .45); background: rgba(14, 14, 15, .94); }
+  .fx .reveal { opacity: 0; transform: translateY(40px); transition: opacity .9s cubic-bezier(.2, .7, .2, 1), transform .9s cubic-bezier(.2, .7, .2, 1); transition-delay: var(--d, 0s); }
+  .fx .reveal.in { opacity: 1; transform: none; }
+  .fx .shot .phone, .fx .artist .phone { transition: transform .9s cubic-bezier(.2, .7, .2, 1), opacity .9s; }
+  .fx .feature:not(.in) .shot .phone { transform: translateY(60px) scale(.94); opacity: 0; }
+  .fx .artist:not(.in) .phone { transform: translateY(60px) scale(.94); opacity: 0; }
+  .fx .feature.in .shot .phone, .fx .artist.in .phone { transform: translate3d(0, var(--py, 0px), 0) rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg)); }
+  .shot, .artist .wrap > :first-child { perspective: 1200px; }
+  .fx .phones .phone { animation: rise 1.1s cubic-bezier(.2, .7, .2, 1) both; }
+  .fx .phones .phone:nth-child(1) { animation-delay: .25s; }
+  .fx .phones .phone:nth-child(2) { animation-delay: .1s; }
+  .fx .phones .phone:nth-child(3) { animation-delay: .4s; }
+  @keyframes rise { from { opacity: 0; translate: 0 80px; } to { opacity: 1; translate: 0 0; } }
+  .phones { will-change: transform; }
+  .fx .hero h1 .line { display: block; overflow: hidden; }
+  .fx .hero h1 .line > span { display: inline-block; animation: up .9s cubic-bezier(.2, .7, .2, 1) both; animation-delay: var(--d); }
+  @keyframes up { from { transform: translateY(105%); } to { transform: none; } }
+  .glow { position: fixed; z-index: 0; width: 520px; height: 520px; border-radius: 50%; pointer-events: none; background: radial-gradient(circle, rgba(255, 90, 54, .12), transparent 65%); transform: translate(-50%, -50%); opacity: 0; transition: opacity .4s; }
+  .fx .glow.on { opacity: 1; }
+  .hero, main, .cta, footer { position: relative; z-index: 1; }
+  .store { transition: transform .2s, border-color .2s, box-shadow .2s; }
+  a.store:hover { transform: translateY(-2px); box-shadow: 0 10px 30px rgba(255, 90, 54, .3); }
+  .progress { position: fixed; left: 0; top: 0; height: 2px; width: 100%; background: var(--accent); transform-origin: 0 50%; transform: scaleX(0); z-index: 20; }
+  @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } .progress, .glow { display: none; } }
+  @media (hover: none) { .glow { display: none; } }
 </style>
 </head>
 <body>
@@ -138,6 +168,8 @@
   };
 @endphp
 
+<div class="progress" aria-hidden="true"></div>
+<div class="glow" aria-hidden="true"></div>
 <nav>
   <div class="wrap">
     <a class="logo" href="{{ url('/') }}">STARTTOO<i>.</i></a>
@@ -153,15 +185,16 @@
   <div class="wrap">
     <div>
       <div class="eyebrow"><b>STARTTOO.</b> TATTOO APP</div>
-      <h1>타투 보고,<br>입혀보고,<br><em>예약까지</em></h1>
-      <p class="lead">마음에 드는 타투를 발견하고, AI로 내 몸에 미리 입혀보고, 인증 작가에게 바로 상담 · 예약하세요.</p>
-      <div class="stores">{!! $storeButtons(true) !!}</div>
-      <div class="pills"><span>타투 소셜 피드</span><span>AI 가상 피팅</span><span>작가 상담 · 예약</span></div>
+      <h1><span class="line"><span style="--d:.05s">타투 보고,</span></span><span class="line"><span style="--d:.18s">입혀보고,</span></span><span class="line"><span style="--d:.31s"><em>예약까지</em></span></span></h1>
+      <p class="lead reveal" style="--d:.45s">마음에 드는 타투를 발견하고, AI로 내 몸에 미리 입혀보고, 인증 작가에게 바로 상담 · 예약하세요.</p>
+      <div class="stores reveal" style="--d:.55s">{!! $storeButtons(true) !!}</div>
+      <div class="pills reveal" style="--d:.65s"><span>타투 소셜 피드</span><span>AI 가상 피팅</span><span>작가 상담 · 예약</span></div>
     </div>
     <div class="phones" aria-hidden="true">
-      <div class="phone"><img src="{{ $img('02_fitting') }}" alt="" loading="eager"></div>
-      <div class="phone"><img src="{{ $img('01_home_feed') }}" alt="" loading="eager"></div>
-      <div class="phone"><img src="{{ $img('05_design_detail') }}" alt="" loading="eager"></div>
+      {{-- 아래 기능 소개와 겹치지 않는 화면만(무빙 · 작가 상점 · 검색) --}}
+      <div class="phone"><img src="{{ $img('04_artist_shop') }}" alt="" loading="eager"></div>
+      <div class="phone"><img src="{{ $img('03_moving') }}" alt="" loading="eager"></div>
+      <div class="phone"><img src="{{ $img('08_discover') }}" alt="" loading="eager"></div>
     </div>
   </div>
 </header>
@@ -171,9 +204,9 @@
     <section class="feature">
       <div class="wrap">
         <div class="text">
-          <div class="eyebrow">{{ $eyebrow }}</div>
-          <h2>{!! $title !!}</h2>
-          <p>{{ $body }}</p>
+          <div class="eyebrow reveal">{{ $eyebrow }}</div>
+          <h2 class="reveal" style="--d:.1s">{!! $title !!}</h2>
+          <p class="reveal" style="--d:.2s">{{ $body }}</p>
         </div>
         <div class="shot"><div class="phone"><img src="{{ $img($file) }}" alt="{{ strip_tags($title) }} 화면" loading="lazy"></div></div>
       </div>
@@ -184,13 +217,13 @@
     <div class="wrap">
       <div class="phone"><img src="{{ $img('10_studio') }}" alt="작가 스튜디오 화면" loading="lazy"></div>
       <div>
-        <div class="eyebrow">FOR ARTISTS</div>
-        <h2>작가라면,<br>스튜디오로 관리하세요</h2>
+        <div class="eyebrow reveal">FOR ARTISTS</div>
+        <h2 class="reveal" style="--d:.1s">작가라면,<br>스튜디오로 관리하세요</h2>
         <ul>
-          <li><b>포트폴리오 · 도안</b><span>작품과 예약 가능 도안을 올리고 피드로 새 고객을 만나요.</span></li>
-          <li><b>상담 · 견적</b><span>요청서를 받고 채팅 안에서 견적서를 보내요.</span></li>
-          <li><b>예약 관리</b><span>들어온 예약을 확인하고 확정하면 일정이 잡혀요.</span></li>
-          <li><b>광고</b><span>피드와 무빙에 내 작품을 노출해 더 많은 사람에게 알려요.</span></li>
+          <li class="reveal" style="--d:.2s"><b>포트폴리오 · 도안</b><span>작품과 예약 가능 도안을 올리고 피드로 새 고객을 만나요.</span></li>
+          <li class="reveal" style="--d:.3s"><b>상담 · 견적</b><span>요청서를 받고 채팅 안에서 견적서를 보내요.</span></li>
+          <li class="reveal" style="--d:.4s"><b>예약 관리</b><span>들어온 예약을 확인하고 확정하면 일정이 잡혀요.</span></li>
+          <li class="reveal" style="--d:.5s"><b>광고</b><span>피드와 무빙에 내 작품을 노출해 더 많은 사람에게 알려요.</span></li>
         </ul>
       </div>
     </div>
@@ -199,9 +232,9 @@
 
 <section class="cta">
   <div class="wrap">
-    <div class="eyebrow">GET STARTTOO</div>
-    <h2 style="margin-top: 14px">당신의 다음 타투,<br>스타투에서 찾아보세요</h2>
-    <div class="stores" style="margin-top: 32px">{!! $storeButtons(true) !!}</div>
+    <div class="eyebrow reveal">GET STARTTOO</div>
+    <h2 class="reveal" style="margin-top: 14px; --d:.1s">당신의 다음 타투,<br>스타투에서 찾아보세요</h2>
+    <div class="stores reveal" style="margin-top: 32px; --d:.2s">{!! $storeButtons(true) !!}</div>
   </div>
 </section>
 
@@ -219,5 +252,73 @@
     </div>
   </div>
 </footer>
+<script>
+  // 스크롤 · 마우스 효과. JS가 꺼져 있거나 「동작 줄이기」면 모든 내용이 처음부터 그대로 보인다.
+  (() => {
+    const nav = document.querySelector('nav');
+    const progress = document.querySelector('.progress');
+    const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const onScroll = () => {
+      const y = scrollY;
+      nav.classList.toggle('scrolled', y > 8);
+      const max = document.documentElement.scrollHeight - innerHeight;
+      if (progress) progress.style.transform = `scaleX(${max > 0 ? y / max : 0})`;
+    };
+    addEventListener('scroll', onScroll, { passive: true });
+    onScroll();
+    if (reduce || !document.documentElement.classList.contains('fx')) return;
+
+    // 나타나기: 글 · 섹션이 화면에 들어오면 한 번만
+    const io = new IntersectionObserver((entries) => {
+      for (const e of entries) {
+        if (!e.isIntersecting) continue;
+        e.target.classList.add('in');
+        io.unobserve(e.target);
+      }
+    }, { threshold: 0.18, rootMargin: '0px 0px -40px 0px' });
+    document.querySelectorAll('.reveal, section.feature, .artist').forEach((el) => io.observe(el));
+
+    // 첫 화면 휴대폰: 스크롤하면 천천히 올라가고, 마우스를 따라 살짝 기운다
+    const phones = document.querySelector('.phones');
+    const hero = document.querySelector('.hero');
+    let mx = 0, my = 0, ticking = false;
+    const shots = [...document.querySelectorAll('section.feature .shot .phone, .artist .phone')];
+    const frame = () => {
+      ticking = false;
+      const y = scrollY;
+      if (phones && y < hero.offsetHeight) {
+        phones.style.transform = `translate3d(${mx * 14}px, ${y * -0.12 + my * 10}px, 0)`;
+      }
+      // 기능 화면: 화면 가운데에서 멀수록 조금씩 떠 있고, 마우스 쪽으로 살짝 기운다
+      const mid = innerHeight / 2;
+      for (const el of shots) {
+        const r = el.getBoundingClientRect();
+        if (r.bottom < -100 || r.top > innerHeight + 100) continue;
+        const off = (r.top + r.height / 2 - mid) / innerHeight;
+        el.style.setProperty('--py', `${(off * -40).toFixed(1)}px`);
+        el.style.setProperty('--rx', `${(my * -4).toFixed(2)}deg`);
+        el.style.setProperty('--ry', `${(mx * 6).toFixed(2)}deg`);
+      }
+    };
+    const request = () => { if (!ticking) { ticking = true; requestAnimationFrame(frame); } };
+    addEventListener('scroll', request, { passive: true });
+    addEventListener('resize', request);
+
+    // 마우스 주변 은은한 주홍빛(마우스가 있는 기기만)
+    const glow = document.querySelector('.glow');
+    if (matchMedia('(hover: hover)').matches) {
+      addEventListener('pointermove', (e) => {
+        mx = e.clientX / innerWidth - 0.5;
+        my = e.clientY / innerHeight - 0.5;
+        glow.style.left = `${e.clientX}px`;
+        glow.style.top = `${e.clientY}px`;
+        glow.classList.add('on');
+        request();
+      }, { passive: true });
+      document.addEventListener('pointerleave', () => glow.classList.remove('on'));
+    }
+    request();
+  })();
+</script>
 </body>
 </html>
