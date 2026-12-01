@@ -24,6 +24,17 @@ class AdvertiserWebController extends Controller
 {
     private function sales(): AdSales { return app(AdSales::class); }
 
+    /** 기기별 주소 검사: https:// 주소 또는 앱 주소(myapp://…). 광고주는 스타투 앱 안 주소(/…)는 못 쓴다 */
+    private function appLinkRule(string $name): \Closure
+    {
+        return function (string $attr, $value, \Closure $fail) use ($name) {
+            if (!is_string($value) || trim($value) === '') return;
+            if (str_starts_with(trim($value), '/')) { $fail("{$name}는 https:// 로 시작하는 주소나 앱 주소(myapp://…)로 적어주세요."); return; }
+            try { \App\Services\Starttoo\Ads::checkLink($value, $name, true); }
+            catch (\InvalidArgumentException) { $fail("{$name}는 https:// 로 시작하는 주소나 앱 주소(myapp://…)로 적어주세요."); }
+        };
+    }
+
     // ── 상품 소개 ──────────────────────────────
 
     public function products(): View
@@ -77,6 +88,9 @@ class AdvertiserWebController extends Controller
             'duration' => ['nullable', Rule::in(config('advertiser.durations'))],
             'budget' => ['nullable', Rule::in(config('advertiser.budgets'))],
             'landing_url' => ['nullable', 'url:https', 'max:500'],
+            // 앱 광고: 아이폰 · 안드로이드에서 각각 열 주소(앱스토어 · 플레이스토어 · 앱 링크). 비우면 연결 주소
+            'landing_ios' => ['nullable', 'string', 'max:500', $this->appLinkRule('아이폰 주소')],
+            'landing_android' => ['nullable', 'string', 'max:500', $this->appLinkRule('안드로이드 주소')],
             'files' => ['nullable', 'array', 'max:5'],
             // 영상(MP4 · MOV) 50MB · 이미지(JPG · PNG · WEBP · GIF) 20MB.
             // mimes 규칙은 파일 내용으로 확장자를 추정해, 폰 · 화면녹화 MP4(내용은 QuickTime · M4V)를 거절했다.
@@ -111,7 +125,8 @@ class AdvertiserWebController extends Controller
             'files.*.file' => '파일을 올리지 못했어요. 다시 골라 보내주세요.',
             'files.*.mimes' => 'JPG · PNG · WEBP · GIF · MP4 · MOV 파일만 올릴 수 있어요.',
             'wish_start.after_or_equal' => '시작일은 오늘 이후로 골라주세요.',
-        ], ['company' => '회사명', 'contact_name' => '담당자', 'email' => '이메일', 'phone' => '연락처', 'landing_url' => '연결 주소']);
+        ], ['company' => '회사명', 'contact_name' => '담당자', 'email' => '이메일', 'phone' => '연락처', 'landing_url' => '연결 주소',
+            'landing_ios' => '아이폰 주소', 'landing_android' => '안드로이드 주소']);
 
         $me = $request->attributes->get('advertiser');
         $inq = $this->sales()->createInquiry($data, $request->file('files', []), $request->ip(), $me?->id ? (int) $me->id : null);

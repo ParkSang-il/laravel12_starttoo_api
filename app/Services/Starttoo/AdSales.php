@@ -147,7 +147,9 @@ class AdSales
                     'industry' => $d['industry'] ?? null,
                     'slots' => json_encode(array_values(array_unique($d['slots']))),
                     'wish_start' => $d['wish_start'] ?? null, 'duration' => $d['duration'] ?? null, 'budget' => $d['budget'] ?? null,
-                    'landing_url' => $d['landing_url'] ?? null, 'files' => json_encode($stored), 'memo' => $d['memo'] ?? null,
+                    'landing_url' => $d['landing_url'] ?? null,
+                    'landing_ios' => ($d['landing_ios'] ?? null) ?: null, 'landing_android' => ($d['landing_android'] ?? null) ?: null,
+                    'files' => json_encode($stored), 'memo' => $d['memo'] ?? null,
                     'privacy_agreed_at' => now(), 'ip' => $ip, 'created_at' => now(), 'updated_at' => now(),
                 ]);
             } catch (\Illuminate\Database\UniqueConstraintViolationException) {
@@ -160,7 +162,8 @@ class AdSales
             "회사: {$inq->company} / 담당: {$inq->contact_name} / {$inq->email} / {$inq->phone}",
             '자리: ' . implode(', ', $this->slotNames($inq->slots)),
             "기간: {$inq->duration} / 시작: " . ($inq->wish_start ?? '-') . " / 예산: {$inq->budget}",
-            "연결 주소: {$inq->landing_url}",
+            "연결 주소: {$inq->landing_url}"
+                . ($inq->landing_ios ? " / 아이폰: {$inq->landing_ios}" : '') . ($inq->landing_android ? " / 안드로이드: {$inq->landing_android}" : ''),
             '첨부: ' . count($inq->files) . '개',
             '', (string) $inq->memo, '',
             '운영 콘솔: ' . self::link('admin.ad-sales', ['sel' => 'i' . $inq->id]),
@@ -311,6 +314,9 @@ class AdSales
         if ($company === '' || $contact === '') throw new \InvalidArgumentException('회사명과 담당자를 적어주세요.');
         $landing = trim((string) ($in['landing_url'] ?? $inq?->landing_url ?? '')) ?: null;
         if ($landing !== null && !preg_match('#^https://#i', $landing)) throw new \InvalidArgumentException('연결 주소는 https:// 로 시작해야 앱에서 열 수 있어요.');
+        // 기기별 주소(아이폰 · 안드로이드). 비우면 연결 주소를 쓴다
+        $landingIos = Ads::checkLink(array_key_exists('landing_ios', $in) ? $in['landing_ios'] : $inq?->landing_ios, '아이폰 주소', true);
+        $landingAndroid = Ads::checkLink(array_key_exists('landing_android', $in) ? $in['landing_android'] : $inq?->landing_android, '안드로이드 주소', true);
         // u 플래그 필수: 없으면 \R 이 바이트 0x85(NEL)도 줄바꿈으로 보고 한글 글자 중간을 잘라 json_encode 가 실패한다
         $terms = array_values(array_filter(array_map('trim', preg_split('/\R/u', (string) ($in['terms'] ?? '')) ?: [])));
 
@@ -326,6 +332,7 @@ class AdSales
                     'title' => mb_substr(trim((string) $in['title']), 0, 120),
                     'company' => mb_substr($company, 0, 100), 'contact_name' => mb_substr($contact, 0, 60), 'email' => $email,
                     'manager' => ($in['manager'] ?? null) ?: null, 'landing_url' => $landing,
+                    'landing_ios' => $landingIos, 'landing_android' => $landingAndroid,
                     'lines' => json_encode($lines), 'discount_label' => ($in['discount_label'] ?? null) ?: null, 'discount' => $discount,
                     'supply' => $supply, 'vat' => $vat, 'total' => $supply + $vat,
                     'terms' => json_encode($terms, JSON_UNESCAPED_UNICODE),
@@ -471,7 +478,11 @@ class AdSales
         if ($clip && !in_array($l['slot'], AdClips::SLOTS, true)) throw new \InvalidArgumentException('영상 광고는 무빙 피드 자리만 만들 수 있어요.');
         $adId = app(Ads::class)->add([
             'slot' => $l['slot'], 'advertiser' => mb_substr($c->company, 0, 60), 'title' => $in['title'],
-            'link' => $in['link'] ?: $c->landing_url, 'image_bytes' => $clip ? '' : ($in['image_bytes'] ?? ''),
+            'link' => $in['link'] ?: $c->landing_url,
+            // 기기별 주소: 이 소재에 따로 적은 것 → 없으면 계약의 기기별 주소
+            'link_ios' => ($in['link_ios'] ?? null) ?: ($c->landing_ios ?? null),
+            'link_android' => ($in['link_android'] ?? null) ?: ($c->landing_android ?? null),
+            'image_bytes' => $clip ? '' : ($in['image_bytes'] ?? ''),
             'clip' => (bool) $clip,
             'from' => $c->starts_at->toDateString(), 'until' => $c->ends_at->toDateString(),
         ]);

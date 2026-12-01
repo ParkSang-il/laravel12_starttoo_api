@@ -104,6 +104,16 @@
 
       <label style="display: flex; flex-direction: column; gap: 6px"><span class="adv-label">광고를 누르면 열릴 주소</span><input type="url" name="landing_url" inputmode="url" placeholder="https://" value="{{ old('landing_url') }}" class="adv-input @error('landing_url') is-invalid @enderror"><span style="font-size: 12px; color: #77736B">https:// 로 시작하는 주소만 앱에서 열 수 있어요</span>@error('landing_url')<span class="adv-err">{{ $message }}</span>@enderror</label>
 
+      {{-- 앱 광고: 아이폰 · 안드로이드에서 각각 다른 곳(앱스토어 · 플레이스토어)을 열 때만 --}}
+      <details @if (old('landing_ios') || old('landing_android') || $errors->hasAny(['landing_ios', 'landing_android'])) open @endif>
+        <summary style="cursor: pointer; font-size: 14px; font-weight: 700; color: #3A3731">앱 광고라면 · 기기별 주소 따로 넣기</summary>
+        <div style="display: flex; flex-direction: column; gap: 12px; margin-top: 10px">
+          <label style="display: flex; flex-direction: column; gap: 6px"><span class="adv-label">아이폰에서 열릴 주소</span><input type="text" name="landing_ios" inputmode="url" placeholder="https://apps.apple.com/kr/app/…" value="{{ old('landing_ios') }}" class="adv-input @error('landing_ios') is-invalid @enderror">@error('landing_ios')<span class="adv-err">{{ $message }}</span>@enderror</label>
+          <label style="display: flex; flex-direction: column; gap: 6px"><span class="adv-label">안드로이드에서 열릴 주소</span><input type="text" name="landing_android" inputmode="url" placeholder="https://play.google.com/store/apps/details?id=…" value="{{ old('landing_android') }}" class="adv-input @error('landing_android') is-invalid @enderror">@error('landing_android')<span class="adv-err">{{ $message }}</span>@enderror</label>
+          <span style="font-size: 12px; color: #77736B">비워 둔 기기는 위 주소로 열려요 · 스토어 주소(https://)나 앱 주소(myapp://…)를 넣을 수 있어요</span>
+        </div>
+      </details>
+
       <div style="display: flex; flex-direction: column; gap: 6px">
         <span class="adv-label" id="files-label">광고 소재</span>
         <label class="adv-drop">

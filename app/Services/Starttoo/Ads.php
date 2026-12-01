@@ -66,6 +66,8 @@ class Ads
     public function pick(string $slot, int $viewer, ?string $platform = null, array $context = []): array
     {
         $unit = in_array($slot, self::ADMOB_SLOTS, true) ? $this->admobUnit($slot, $platform) : null;
+        // 기기별 연결 주소(아이폰 · 안드로이드)를 고를 때 쓴다
+        $context['platform'] = $platform;
         // 커뮤니티 맨 위(2026-11-30): 내부 광고(운영자 · 작가) · 외부 광고(광고 문의 계약) · 구글 광고를 같은 확률로 섞는다.
         // 세 종류를 무작위 순서로 시도해 있는 것 중 먼저 나온 것을 준다(없는 종류는 건너뜀)
         if ($slot === 'community_top') {
@@ -147,7 +149,8 @@ class Ads
                 // 홈 피드 카드의 동그란 프로필(작가 광고만)
                 'avatar_url' => $u ? app(MediaUrls::class)->url($u->avatar_path, 300) : null,
                 'artist_id' => $ad->artist_id === null ? null : (int) $ad->artist_id,
-                'link' => $ad->link,
+                // 기기별 주소가 있으면 그 기기 주소, 없으면 공통 주소
+                'link' => self::linkFor($ad, $context['platform'] ?? null),
                 'product' => $ad->product,
                 'artwork_id' => $extra['artwork_id'] ?? null,
                 'rating' => $extra['rating'] ?? null,
@@ -211,14 +214,15 @@ class Ads
         if ($artist && !$this->db()->table('starttoo_users')->where('id', $artist)->where('artist_status', 'approved')->exists()) {
             throw new \InvalidArgumentException('승인된 작가 회원 번호가 아니에요.');
         }
-        $link = ($in['link'] ?? null) ? trim((string) $in['link']) : null;
-        // 앱 안 주소(/로 시작) 또는 앱 밖 웹 주소(https://)
-        $inApp = $link !== null && str_starts_with($link, '/') && !str_starts_with($link, '//');
-        $web = $link !== null && str_starts_with($link, 'https://') && filter_var($link, FILTER_VALIDATE_URL);
-        if ($link !== null && ((!$inApp && !$web) || mb_strlen($link) > 200)) {
-            throw new \InvalidArgumentException('link는 앱 안 주소(/community/post?id=3)나 https:// 웹 주소여야 해요(200자까지).');
+        $link = self::checkLink($in['link'] ?? null, '링크');
+        // 기기별 주소(앱스토어 · 플레이스토어 · 앱 링크). 비우면 공통 링크를 쓴다
+        $ios = self::checkLink($in['link_ios'] ?? null, '아이폰 링크', true);
+        $android = self::checkLink($in['link_android'] ?? null, '안드로이드 링크', true);
+        if (!$artist && $link === null && ($ios === null || $android === null)) {
+            throw new \InvalidArgumentException($ios !== null || $android !== null
+                ? '공통 링크가 없으면 아이폰 · 안드로이드 링크를 둘 다 넣어주세요(한쪽 기기에서 누를 곳이 없어요).'
+                : '이동할 작가 회원 번호나 링크 중 하나는 꼭 넣어주세요.');
         }
-        if (!$artist && $link === null) throw new \InvalidArgumentException('이동할 작가 회원 번호나 링크 중 하나는 꼭 넣어주세요.');
         $from = ($in['from'] ?? null) ? Carbon::parse($in['from'])->startOfDay() : null;
         $until = ($in['until'] ?? null) ? Carbon::parse($in['until'])->endOfDay() : null;
         if ($from && $until && $until->lt($from)) throw new \InvalidArgumentException('종료일이 시작일보다 빨라요.');
@@ -237,8 +241,42 @@ class Ads
         return [
             'slot' => $slot, 'advertiser' => $advertiser, 'title' => $title, 'image_path' => $path,
             'artist_id' => $artist, 'link' => $artist ? null : $link,
+            'link_ios' => $artist ? null : $ios, 'link_android' => $artist ? null : $android,
             'starts_at' => $from, 'ends_at' => $until,
         ];
+    }
+
+    /**
+     * 연결 주소 검사 → 저장할 값(비면 null).
+     * 앱 안 주소(/로 시작) · https:// 웹 주소. 기기별 주소($app)는 앱 주소(예: myapp://open, market://details?id=…, itms-apps://…)도 된다.
+     */
+    public static function checkLink(mixed $value, string $name, bool $app = false): ?string
+    {
+        $link = trim((string) ($value ?? ''));
+        if ($link === '') return null;
+        $inApp = str_starts_with($link, '/') && !str_starts_with($link, '//');
+        $web = str_starts_with($link, 'https://') && filter_var($link, FILTER_VALIDATE_URL);
+        $scheme = strtolower((string) strstr($link, ':', true));
+        $appUrl = $app && preg_match('#^[a-z][a-z0-9+.\-]*://\S+$#i', $link)
+            && !in_array($scheme, ['http', 'https', 'javascript', 'file', 'data', 'content', 'intent'], true);
+        $max = $app ? 500 : 200;
+        if ((!$inApp && !$web && !$appUrl) || mb_strlen($link) > $max) {
+            throw new \InvalidArgumentException($app
+                ? "{$name}는 https:// 주소 · 앱 주소(myapp://…) · 앱 안 주소(/로 시작)여야 해요({$max}자까지)."
+                : "{$name}는 앱 안 주소(/community/post?id=3)나 https:// 웹 주소여야 해요({$max}자까지).");
+        }
+        return $link;
+    }
+
+    /** 이 기기(ios · android)에서 열 주소: 기기별 주소가 있으면 그것, 없으면 공통 주소 */
+    public static function linkFor(object $ad, ?string $platform): ?string
+    {
+        $own = match ($platform) {
+            'ios' => $ad->link_ios ?? null,
+            'android' => $ad->link_android ?? null,
+            default => null,
+        };
+        return $own ?: ($ad->link ?? null);
     }
 
     public function setActive(int $id, bool $active): bool

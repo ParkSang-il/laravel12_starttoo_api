@@ -461,13 +461,14 @@ class AdminController extends AdminBaseController
                 'title' => "광고 #{$edit->id} 수정", 'action' => route('admin.ads.update', $edit->id), 'save' => '저장',
                 'slot' => $edit->slot, 'advertiser' => $edit->advertiser, 'text' => $edit->title,
                 'artist' => $edit->artist_id ? (string) $edit->artist_id : '', 'link' => (string) $edit->link,
+                'linkIos' => (string) ($edit->link_ios ?? ''), 'linkAndroid' => (string) ($edit->link_android ?? ''),
                 'from' => $fmt($edit->starts_at), 'until' => $fmt($edit->ends_at),
                 'image' => $edit->image_path ? app(\App\Services\Starttoo\MediaUrls::class)->url($edit->image_path, 600) : null,
                 // 무빙 피드 영상 광고: 상태 문구(변환 중 · 영상 · 실패)
                 'clip' => \App\Services\Starttoo\AdClips::label($edit->clip_status ?? null, $edit->clip_error ?? null),
             ] : [
                 'title' => '새 광고', 'action' => route('admin.ads.store'), 'save' => '등록',
-                'slot' => array_key_first(self::SLOT_LABELS), 'advertiser' => '', 'text' => '', 'artist' => '', 'link' => '', 'from' => '', 'until' => '', 'image' => null, 'clip' => null,
+                'slot' => array_key_first(self::SLOT_LABELS), 'advertiser' => '', 'text' => '', 'artist' => '', 'link' => '', 'linkIos' => '', 'linkAndroid' => '', 'from' => '', 'until' => '', 'image' => null, 'clip' => null,
             ],
         ]);
     }
@@ -506,6 +507,9 @@ class AdminController extends AdminBaseController
             'title' => ['required', 'string', 'max:80'],
             'artist' => ['nullable', 'string', 'regex:/^(U-?)?\d{1,12}$/i'],
             'link' => ['nullable', 'string', 'max:200'],
+            // 기기별 연결 주소(비우면 공통 링크)
+            'link_ios' => ['nullable', 'string', 'max:500'],
+            'link_android' => ['nullable', 'string', 'max:500'],
             'from' => ['nullable', 'date'],
             'until' => ['nullable', 'date'],
             'image' => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:8192'],
@@ -528,6 +532,8 @@ class AdminController extends AdminBaseController
             'slot' => $data['slot'], 'advertiser' => $data['advertiser'], 'title' => $data['title'],
             'artist' => ($data['artist'] ?? '') !== '' ? (int) preg_replace('/\D/', '', $data['artist']) : null,
             'link' => ($data['link'] ?? '') !== '' ? $data['link'] : null,
+            'link_ios' => ($data['link_ios'] ?? '') !== '' ? $data['link_ios'] : null,
+            'link_android' => ($data['link_android'] ?? '') !== '' ? $data['link_android'] : null,
             'from' => $data['from'] ?? null, 'until' => $data['until'] ?? null,
             'image_bytes' => $request->hasFile('image') ? (string) file_get_contents($request->file('image')->getRealPath()) : '',
             'remove_image' => (bool) ($data['remove_image'] ?? false),
@@ -576,7 +582,8 @@ class AdminController extends AdminBaseController
             return back()->withErrors(['ad' => '이미지를 처리하지 못했어요. 다른 이미지로 다시 시도해주세요.'])->withInput();
         }
         $this->audit($request, '설정', '광고 수정', "광고 #{$id} · {$in['advertiser']} · {$in['title']}",
-            ['title' => [$before->title, $in['title']], 'artist' => [$before->artist_id, $in['artist']], 'link' => [$before->link, $in['link']]]);
+            ['title' => [$before->title, $in['title']], 'artist' => [$before->artist_id, $in['artist']], 'link' => [$before->link, $in['link']],
+                'link_ios' => [$before->link_ios ?? null, $in['link_ios']], 'link_android' => [$before->link_android ?? null, $in['link_android']]]);
 
         return back()->with('status', '광고를 저장했어요');
     }

@@ -137,6 +137,9 @@
                 <dt style="color: #66625B">시작 · 기간</dt><dd style="margin: 0">{{ $inquiry->wish_start ?? '미정' }} · {{ $inquiry->duration ?? '-' }}</dd>
                 <dt style="color: #66625B">예산</dt><dd style="margin: 0">{{ $inquiry->budget ?? '-' }} (부가세 별도)</dd>
                 <dt style="color: #66625B">연결 주소</dt><dd style="margin: 0; overflow-wrap: anywhere">@if ($inquiry->landing_url)<a href="{{ $inquiry->landing_url }}" target="_blank" rel="noopener noreferrer" style="color: #141413">{{ $inquiry->landing_url }}</a>@else-@endif</dd>
+                @if (($inquiry->landing_ios ?? null) || ($inquiry->landing_android ?? null))
+                  <dt style="color: #66625B">기기별 주소</dt><dd style="margin: 0; overflow-wrap: anywhere; display: flex; flex-direction: column; gap: 2px"><span>아이폰 · {{ $inquiry->landing_ios ?: '연결 주소' }}</span><span>안드로이드 · {{ $inquiry->landing_android ?: '연결 주소' }}</span></dd>
+                @endif
                 <dt style="color: #66625B">소재</dt><dd style="margin: 0; display: flex; flex-direction: column; gap: 2px">
                   @forelse ($inquiry->files as $n => $f)
                     <a href="{{ route('admin.ad-sales.file', [$inquiry->id, $n]) }}" style="color: #141413">{{ $f['name'] }} <span style="color: #66625B">· {{ number_format($f['size'] / 1048576, 1) }}MB</span></a>
@@ -212,6 +215,9 @@
                 <dt style="color: #66625B">노출 기간</dt><dd style="margin: 0">{{ $c->starts_at->format('Y.m.d') }} ~ {{ $c->ends_at->format('Y.m.d') }} (보장 노출을 채우면 먼저 끝)</dd>
                 <dt style="color: #66625B">유효 기한</dt><dd style="margin: 0">{{ $c->valid_until->format('Y.m.d') }}</dd>
                 <dt style="color: #66625B">연결 주소</dt><dd style="margin: 0; overflow-wrap: anywhere">{{ $c->landing_url ?? '-' }}</dd>
+                @if (($c->landing_ios ?? null) || ($c->landing_android ?? null))
+                  <dt style="color: #66625B">기기별 주소</dt><dd style="margin: 0; overflow-wrap: anywhere; display: flex; flex-direction: column; gap: 2px"><span>아이폰 · {{ $c->landing_ios ?: '연결 주소' }}</span><span>안드로이드 · {{ $c->landing_android ?: '연결 주소' }}</span></dd>
+                @endif
                 <dt style="color: #66625B">진행</dt><dd style="margin: 0">수락 {{ $c->accepted_at?->format('m.d H:i') ?? '-' }} · 입금 알림 {{ $c->payment_reported_at?->format('m.d H:i') ?? '-' }} · 입금 확인 {{ $c->paid_at?->format('m.d H:i') ?? '-' }}</dd>
                 <dt style="color: #66625B">광고주 계정</dt><dd style="margin: 0">{{ $owner ? ($owner->password ? '계정 있음 · 마지막 로그인 ' . ($owner->last_login_at ? \App\Support\AdminUi::ago($owner->last_login_at) : '-') : '비밀번호 없음(견적서 화면에서 만들 수 있어요)') : '-' }}</dd>
                 @if ($c->biz_no)
@@ -323,6 +329,10 @@
                             @endif
                             <span data-one-of-note style="display: none; font-size: 12px; color: #C2410C">사진과 영상은 하나만 쓸 수 있어 먼저 고른 파일을 뺐어요.</span>
                             <label style="display: flex; flex-direction: column; gap: 4px"><span style="{{ $label }}">누르면 열 주소 <span style="font-weight: 400; color: #66625B">· 비우면 계약 연결 주소</span></span><input name="link" maxlength="200" placeholder="{{ $c->landing_url ?? 'https://' }}" value="{{ old('link') }}" style="{{ $input }}"></label>
+                            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr)); gap: 8px">
+                              <label style="display: flex; flex-direction: column; gap: 4px"><span style="{{ $label }}">아이폰 주소 <span style="font-weight: 400; color: #66625B">· 비우면 계약 아이폰 주소 → 위 주소</span></span><input name="link_ios" maxlength="500" placeholder="{{ ($c->landing_ios ?? null) ?: 'https://apps.apple.com/…' }}" value="{{ old('link_ios') }}" style="{{ $input }}"></label>
+                              <label style="display: flex; flex-direction: column; gap: 4px"><span style="{{ $label }}">안드로이드 주소 <span style="font-weight: 400; color: #66625B">· 비우면 계약 안드로이드 주소 → 위 주소</span></span><input name="link_android" maxlength="500" placeholder="{{ ($c->landing_android ?? null) ?: 'https://play.google.com/…' }}" value="{{ old('link_android') }}" style="{{ $input }}"></label>
+                            </div>
                             <span style="{{ $muted }}">노출 기간은 계약 기간({{ $c->starts_at->format('m.d') }} ~ {{ $c->ends_at->format('m.d') }})이고, 보장 노출을 채우면 그만 나가요. 문구 · 사진은 「광고 · 프리미엄」에서 고칠 수 있어요.</span>
                             <div><button type="submit" style="{{ $btn }}">광고 만들기</button></div>
                           </form>

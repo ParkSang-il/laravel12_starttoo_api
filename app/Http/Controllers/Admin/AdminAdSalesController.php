@@ -132,6 +132,7 @@ class AdminAdSalesController extends AdminBaseController
             'title' => $inq ? $inq->company . ' 광고' : '',
             'company' => $inq?->company ?? '', 'contact_name' => $inq?->contact_name ?? '', 'email' => $inq?->email ?? '',
             'landing_url' => $inq?->landing_url ?? '',
+            'landing_ios' => $inq?->landing_ios ?? '', 'landing_android' => $inq?->landing_android ?? '',
             'lines' => $lines ?: [['slot' => array_key_first($rates), 'imps' => reset($rates)['min'], 'cpm' => reset($rates)['cpm']]],
             'valid_until' => today()->addDays((int) config('advertiser.quote_valid_days', 7))->toDateString(),
             'starts_at' => $start->toDateString(), 'ends_at' => $start->copy()->addDays($days - 1)->toDateString(),
@@ -155,6 +156,8 @@ class AdminAdSalesController extends AdminBaseController
             'email' => ['required', 'email:rfc', 'max:150'],
             'manager' => ['nullable', 'string', 'max:60'],
             'landing_url' => ['nullable', 'string', 'max:500'],
+            'landing_ios' => ['nullable', 'string', 'max:500'],
+            'landing_android' => ['nullable', 'string', 'max:500'],
             'lines' => ['required', 'array', 'max:' . AdSales::MAX_LINES],
             'lines.*.slot' => ['nullable', 'string'],
             'lines.*.imps' => ['nullable', 'integer', 'min:0', 'max:100000000'],
@@ -322,6 +325,8 @@ class AdminAdSalesController extends AdminBaseController
             'line' => ['required', 'integer', 'min:0'],
             'title' => ['required', 'string', 'max:80'],
             'link' => ['nullable', 'string', 'max:200'],
+            'link_ios' => ['nullable', 'string', 'max:500'],
+            'link_android' => ['nullable', 'string', 'max:500'],
             'cap' => ['nullable', 'integer', 'min:1000', 'max:100000000'],
             'image' => ['nullable', 'image', 'max:10240'],
             // 무빙 피드: 사진 대신 영상(MP4 · MOV 50MB) — 사진과 영상 중 하나만
@@ -349,6 +354,7 @@ class AdminAdSalesController extends AdminBaseController
         try {
             $adId = $this->sales()->createAd($id, (int) $data['line'], [
                 'title' => $data['title'], 'link' => $data['link'] ?? null, 'cap' => $data['cap'] ?? null,
+                'link_ios' => $data['link_ios'] ?? null, 'link_android' => $data['link_android'] ?? null,
                 'image_bytes' => $bytes, 'clip' => $clip,
             ]);
         } catch (\InvalidArgumentException $e) {

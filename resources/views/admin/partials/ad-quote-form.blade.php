@@ -20,6 +20,11 @@
     <label style="display: flex; flex-direction: column; gap: 4px"><span style="{{ $label }}">운영 담당 <span style="font-weight: 400; color: #66625B">· 선택</span></span><input name="manager" maxlength="60" value="{{ old('manager') }}" style="{{ $input }}"></label>
   </div>
   <label style="display: flex; flex-direction: column; gap: 4px"><span style="{{ $label }}">연결 주소 <span style="font-weight: 400; color: #66625B">· https:// · 광고를 누르면 열려요</span></span><input name="landing_url" maxlength="500" value="{{ old('landing_url', $d['landing_url']) }}" placeholder="https://" style="{{ $input }}"></label>
+  {{-- 앱 광고: 기기별로 다른 주소(앱스토어 · 플레이스토어 · 앱 링크). 비우면 위 연결 주소 --}}
+  <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr)); gap: 8px">
+    <label style="display: flex; flex-direction: column; gap: 4px"><span style="{{ $label }}">아이폰 주소 <span style="font-weight: 400; color: #66625B">· 선택 · 비우면 연결 주소</span></span><input name="landing_ios" maxlength="500" value="{{ old('landing_ios', $d['landing_ios'] ?? '') }}" placeholder="https://apps.apple.com/…" style="{{ $input }}"></label>
+    <label style="display: flex; flex-direction: column; gap: 4px"><span style="{{ $label }}">안드로이드 주소 <span style="font-weight: 400; color: #66625B">· 선택 · 비우면 연결 주소</span></span><input name="landing_android" maxlength="500" value="{{ old('landing_android', $d['landing_android'] ?? '') }}" placeholder="https://play.google.com/store/apps/details?id=…" style="{{ $input }}"></label>
+  </div>
 
   <fieldset style="border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px">
     <legend style="{{ $label }}; margin-bottom: 6px">자리 · 보장 노출 · CPM <span style="font-weight: 400; color: #66625B">· 금액 = 보장 노출 ÷ 1,000 × CPM (부가세 별도)</span></legend>
