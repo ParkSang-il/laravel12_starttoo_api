@@ -99,4 +99,17 @@ return [
     'video_daily_limit' => (int) env('STARTTOO_VIDEO_DAILY_LIMIT', 20),
     'video_auto_hold_reports' => (int) env('STARTTOO_VIDEO_AUTO_HOLD_REPORTS', 3),
     'video_source_keep_days' => (int) env('STARTTOO_VIDEO_SOURCE_KEEP_DAYS', 30),
+
+    // 개인정보 처리방침 웹페이지(www.starttoo.com/privacy) — 운영자 · 보호책임자 정보. 비어 있으면 페이지에 「등록 전」으로 보인다
+    'privacy' => [
+        'operator' => env('STARTTOO_PRIVACY_OPERATOR', ''),          // 개인정보처리자(상호)
+        'ceo' => env('STARTTOO_PRIVACY_CEO', ''),                    // 대표자
+        'address' => env('STARTTOO_PRIVACY_ADDRESS', ''),            // 주소
+        'officer' => env('STARTTOO_PRIVACY_OFFICER', ''),            // 개인정보 보호책임자(이름 · 직책)
+        'email' => env('STARTTOO_PRIVACY_EMAIL', ''),                // 개인정보 문의 이메일
+        'phone' => env('STARTTOO_PRIVACY_PHONE', ''),                // 문의 전화(선택)
+        'effective' => env('STARTTOO_PRIVACY_EFFECTIVE', '2026-12-01'), // 시행일
+        // 탈퇴한 회원 정보 보관 일수(부정 이용 · 분쟁 대응). 지난 뒤 파기
+        'withdrawn_keep_days' => (int) env('STARTTOO_PRIVACY_WITHDRAWN_KEEP_DAYS', 30),
+    ],
 ];

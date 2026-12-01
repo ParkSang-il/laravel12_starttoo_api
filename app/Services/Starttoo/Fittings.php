@@ -1287,9 +1287,14 @@ class Fittings
         // AI 잉크가 놓은 자리와 겹치는 정도를 재서, 크게 어긋나면(옮김 · 키움 · 줄임) 한 번 더 시도하고
         // 그래도 어긋나면 실패로 끝낸다(횟수 차감 없음). 엉뚱한 자리의 결과를 보여 주지 않는다.
         $bytes = null;
+        // AI 비율에 정확히 맞게 여백을 붙여 보낸다(비율이 달라 AI가 장면을 다시 잡으면 도안 크기가 바뀌었다)
+        $padded = $this->padToAspect($aiComposite);
+        $send = $padded[0] ?? $aiComposite;
+        if ($padded) $prompt .= "\nNOTE: image 1 has plain stretched borders added on its edges only to fit the frame. Leave those borders exactly as they are, and keep the photo inside them at exactly the same position and scale (no zoom, no re-framing).";
         for ($attempt = 0; $attempt < 2 && $bytes === null; $attempt++) {
-            $try = app(NanoBanana::class)->generate($prompt, [[$aiComposite, $this->mime($aiComposite)], [$aiStencil, $this->mime($aiStencil)]],
-                $this->aspectOf($aiComposite), config('starttoo.gemini_blend_model') ?: null);
+            $try = app(NanoBanana::class)->generate($prompt, [[$send, $this->mime($send)], [$aiStencil, $this->mime($aiStencil)]],
+                $this->aspectOf($send), config('starttoo.gemini_blend_model') ?: null);
+            if ($padded) $try = $this->unpad($try, $padded[1]);
             // 돌려 보낸 사진이면 결과를 원래 방향으로 되돌린다(AI 결과 크기를 돌린 입력에 맞춘 뒤 되돌림)
             if ($turned) $try = $this->orient($this->matchSize($try, $aiComposite), $quarter, $flip, true);
             // 전후 비교가 맞도록 결과를 입력 사진과 같은 크기로 맞춘다(AI는 정해진 비율로만 돌려줌)
@@ -1512,12 +1517,72 @@ class Fittings
             .'Keep the new design faithful (do not redesign it). Follow the skin\'s curvature, lighting and texture. '
             .'Ink exists only on bare skin: cut off any part of the design that falls on clothing, hair, the background or past the body\'s edge. '
             .'Do not change anything else: same skin, background, framing and aspect ratio. No text, no watermark.';
-        $images = [[$composite, $this->mime($composite)]];
+        // 가상 피팅과 같이 AI 비율에 맞게 여백을 붙여 보내고 받은 뒤 잘라낸다(도안 크기 · 위치 유지)
+        $padded = $this->padToAspect($composite);
+        $send = $padded[0] ?? $composite;
+        $images = [[$send, $this->mime($send)]];
         if ($stencilBytes !== '') $images[] = [$stencilBytes, $this->mime($stencilBytes)];
-        $bytes = app(NanoBanana::class)->generate($prompt, $images, $this->aspectOf($composite));
+        $bytes = app(NanoBanana::class)->generate($prompt, $images, $this->aspectOf($send));
+        if ($padded) $bytes = $this->unpad($bytes, $padded[1]);
         // 새 도안 자리 밖은 원본 사진으로 되돌린다(변조 방지)
         $bytes = $this->protectOriginal($r->before_path, $composite, $this->matchSize($bytes, $composite));
         return ['result_path' => app(ArtworkPhotos::class)->storeBytes($bytes)];
+    }
+
+    /**
+     * 사진을 Gemini 지원 비율에 「정확히」 맞게 여백을 붙인다(사진은 그대로, 가장자리 줄을 늘려 채움).
+     * 비율이 조금이라도 다르면 AI가 장면을 다시 잡아(확대 · 축소 · 이동) 돌려주고, 그걸 사진 크기로 늘리면
+     * 도안 크기 · 위치가 바뀌었다. 여백을 붙여 보내면 결과가 입력과 1:1로 맞고, 받은 뒤 여백만 잘라낸다.
+     * @return array{0: string, 1: array{x: int, y: int, w: int, h: int, pw: int, ph: int}}|null  비율이 이미 맞으면 null
+     */
+    private function padToAspect(string $bytes): ?array
+    {
+        $info = @getimagesizefromstring($bytes);
+        $aspect = $this->aspectOf($bytes);
+        if (!$info || !$aspect || !$info[0] || !$info[1]) return null;
+        [$w, $h] = $info;
+        [$aw, $ah] = array_map('intval', explode(':', $aspect));
+        $target = $aw / $ah;
+        if (abs(log(($w / $h) / $target)) < 0.005) return null;
+        if ($w / $h > $target) { $pw = $w; $ph = (int) round($w / $target); } else { $ph = $h; $pw = (int) round($h * $target); }
+        $x = intdiv($pw - $w, 2);
+        $y = intdiv($ph - $h, 2);
+        $src = @imagecreatefromstring($bytes);
+        if (!$src) return null;
+        $out = imagecreatetruecolor($pw, $ph);
+        // 여백: 사진 맨 끝 줄을 늘려 채운다(회색 띠보다 AI가 새로 그리려 하지 않는다)
+        if ($y > 0) {
+            imagecopyresampled($out, $src, $x, 0, 0, 0, $w, $y, $w, 1);
+            imagecopyresampled($out, $src, $x, $y + $h, 0, $h - 1, $w, $ph - $y - $h, $w, 1);
+        }
+        if ($x > 0) {
+            imagecopyresampled($out, $src, 0, $y, 0, 0, $x, $h, 1, $h);
+            imagecopyresampled($out, $src, $x + $w, $y, $w - 1, 0, $pw - $x - $w, $h, 1, $h);
+        }
+        imagecopy($out, $src, $x, $y, 0, 0, $w, $h);
+        imagedestroy($src);
+        ob_start();
+        imagepng($out);
+        imagedestroy($out);
+        return [(string) ob_get_clean(), ['x' => $x, 'y' => $y, 'w' => $w, 'h' => $h, 'pw' => $pw, 'ph' => $ph]];
+    }
+
+    /** padToAspect 로 보낸 사진의 AI 결과에서 여백을 잘라 원래 사진 크기로 */
+    private function unpad(string $generated, array $box): string
+    {
+        $gen = @imagecreatefromstring($generated);
+        if (!$gen) return $generated;
+        // 결과는 같은 비율이므로 여백 붙인 크기 기준으로 환산해 잘라낸다
+        $sx = imagesx($gen) / $box['pw'];
+        $sy = imagesy($gen) / $box['ph'];
+        $out = imagecreatetruecolor($box['w'], $box['h']);
+        imagecopyresampled($out, $gen, 0, 0, (int) round($box['x'] * $sx), (int) round($box['y'] * $sy), $box['w'], $box['h'],
+            (int) round($box['w'] * $sx), (int) round($box['h'] * $sy));
+        imagedestroy($gen);
+        ob_start();
+        imagepng($out);
+        imagedestroy($out);
+        return (string) ob_get_clean();
     }
 
     /** 입력 사진과 가장 가까운 Gemini 지원 비율 */
@@ -1635,6 +1700,37 @@ class Fittings
             }
             return false;
         };
+        // 크기 검사: AI 잉크의 테두리 상자가 놓은 도안보다 크게 넓어졌거나(키움),
+        // 가로 · 세로가 모두 크게 줄었으면(줄임) 어긋난 결과로 본다. 피부 경계에서 잘린 것은 보통 한쪽만 줄어 통과한다.
+        // 테두리 상자: 흩어진 점 몇 개에 흔들리지 않게 2% ~ 98% 범위로
+        $box = function (array $set) use ($w): array {
+            $xs = $ys = [];
+            foreach (array_keys($set) as $p) { $xs[] = $p % $w; $ys[] = intdiv($p, $w); }
+            sort($xs);
+            sort($ys);
+            $n = count($xs);
+            $lo = (int) floor(($n - 1) * 0.02);
+            $hi = (int) ceil(($n - 1) * 0.98);
+            return [$xs[$lo], $ys[$lo], $xs[$hi], $ys[$hi]];
+        };
+        [$px0, $py0, $px1, $py1] = $box($placed);
+        $pw = $px1 - $px0 + 1;
+        $ph = $py1 - $py0 + 1;
+        // 사진 다른 곳의 작은 변화(조명 · 노이즈)는 빼고, 놓은 도안 둘레(가로 · 세로 35%) 안의 잉크만 본다
+        $mx = (int) ceil($pw * 0.35);
+        $my = (int) ceil($ph * 0.35);
+        $around = array_filter($drawn, function ($_, $p) use ($w, $px0, $py0, $px1, $py1, $mx, $my) {
+            $x = $p % $w; $y = intdiv($p, $w);
+            return $x >= $px0 - $mx && $x <= $px1 + $mx && $y >= $py0 - $my && $y <= $py1 + $my;
+        }, ARRAY_FILTER_USE_BOTH);
+        if (count($around) < 30) return 0.0;
+        [$dx0, $dy0, $dx1, $dy1] = $box($around);
+        $rw = ($dx1 - $dx0 + 1) / max(1, $pw);
+        $rh = ($dy1 - $dy0 + 1) / max(1, $ph);
+        if ($rw > 1.15 || $rh > 1.15 || ($rw < 0.85 && $rh < 0.85)) {
+            report(new \RuntimeException('Fit blend resized the design: '.round($rw, 2).' x '.round($rh, 2)));
+            return 0.0;
+        }
         $kept = 0;
         foreach (array_keys($placed) as $p) if ($near($drawn, $p)) $kept++;
         $inPlace = 0;

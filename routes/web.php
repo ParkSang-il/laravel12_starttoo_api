@@ -9,6 +9,8 @@ use Illuminate\Support\Facades\Route;
 Route::get('.well-known/apple-app-site-association', [StarttooShareController::class, 'appleAssociation']);
 Route::get('apple-app-site-association', [StarttooShareController::class, 'appleAssociation']);
 Route::get('.well-known/assetlinks.json', [StarttooShareController::class, 'assetLinks']);
+// 개인정보 처리방침(앱 설정 · 스토어 등록 · 광고 문의 화면에서 연결)
+Route::get('privacy', fn () => view('starttoo.privacy', ['p' => config('starttoo.privacy')]))->name('starttoo.privacy');
 Route::middleware('throttle:120,1,share-page')->group(function () {
     foreach (StarttooShareController::PATHS as $path) {
         Route::get(ltrim($path, '/'), [StarttooShareController::class, 'show']);
