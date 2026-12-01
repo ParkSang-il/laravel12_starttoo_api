@@ -43,7 +43,8 @@ class AdminFeaturesController extends AdminBaseController
         $f = $id ? $this->db()->table('starttoo_features')->where('id', $id)->first() : null;
         $tab = $f ? (in_array($request->query('tab'), ['edit', 'artists', 'stats'], true) ? $request->query('tab') : 'edit') : 'list';
         $can = $this->can($request, 'feature.manage');
-        $pendingBy = $this->db()->table('starttoo_feature_invites')->where('status', 'pending')->groupBy('feature_id')->selectRaw('feature_id, count(*) as n')->pluck('n', 'feature_id');
+        // 답을 기다리는 제안(보낸 것만. 보내기 전 제안은 「최종 보내기」 대기)
+        $pendingBy = $this->db()->table('starttoo_feature_invites')->where('status', 'pending')->whereNotNull('sent_at')->groupBy('feature_id')->selectRaw('feature_id, count(*) as n')->pluck('n', 'feature_id');
         $data = ['tab' => $tab, 'can' => $can, 'f' => $f, 'kinds' => Features::KINDS, 'blockTypes' => Features::BLOCKS, 'placementLabels' => Features::PLACEMENTS,
             'pill' => fn ($t) => self::pill($t)];
 
@@ -66,6 +67,9 @@ class AdminFeaturesController extends AdminBaseController
 
         [$label, $style] = $this->status($f, (int) ($pendingBy[$f->id] ?? 0));
         $data += ['statusLabel' => $label, 'statusStyle' => $style, 'pending' => (int) ($pendingBy[$f->id] ?? 0),
+            // 최종 보내기를 기다리는 작가 수(편집 · 작가 현황 탭의 「최종 보내기」 버튼)
+            'unsent' => $this->features()->unsentCount((int) $f->id), 'sendAction' => route('admin.features.send', $f->id),
+            'isSample' => str_starts_with((string) $f->slug, 'sample-'),
             'checks' => $this->features()->checks($f), 'cover' => app(MediaUrls::class)->url($f->cover_path, 600),
             'tags' => implode(' ', array_map(fn ($t) => '#'.$t, json_decode((string) $f->tags, true) ?: [])),
             'placements' => json_decode((string) $f->placements, true) ?: [],
@@ -103,7 +107,7 @@ class AdminFeaturesController extends AdminBaseController
                 $data['sel'] = [
                     'id' => $sel->id, 'type' => $sel->type, 'name' => Features::BLOCKS[$sel->type][0], 'settings' => $settings,
                     'rule' => match ($sel->type) {
-                        'artists' => '1~12명 · 1명이면 크게 소개 · 담으면 바로 특집 제안이 가요', 'works' => '1~30개 · 1개면 크게 소개', 'stencils' => '도안만 · 최소 2개', 'shorts' => '최소 2개',
+                        'artists' => '1~12명 · 1명이면 크게 소개 · 다 담은 뒤 「최종 보내기」를 눌러야 특집 제안이 가요', 'works' => '1~30개 · 1개면 크게 소개', 'stencils' => '도안만 · 최소 2개', 'shorts' => '최소 2개',
                         'hero' => '대표 이미지 필수', 'text' => '## 소제목 · > 인용 · 빈 줄로 문단', 'faq' => '한 줄에 「질문 | 답」', 'button' => '상담 요청 · 특집 목록',
                         'related' => '비우면 같은 종류 · 태그 자동', default => '',
                     },
@@ -129,12 +133,18 @@ class AdminFeaturesController extends AdminBaseController
                         if ($n) $parts[] = $t === 'artists' ? $l : "{$l} {$n}";
                     }
                     return ['id' => $v->id, 'name' => $v->nickname.($v->studio_name ? ' · '.$v->studio_name : ''), 'works' => implode(' · ', $parts) ?: '—',
-                        'sent' => $v->sent_at ? Ui::date($v->sent_at, 'm.d').' 보냄' : '—',
-                        'due' => $v->status === 'pending' && $v->due_at ? Ui::date($v->due_at, 'm.d H:i').'까지' : ($v->responded_at ? Ui::date($v->responded_at, 'm.d').' 답함' : ''),
-                        'consent' => Features::INVITE_LABELS[$v->status] ?? $v->status, 'consentStyle' => self::pill(self::CONSENT[$v->status] ?? 'gray'),
+                        'sent' => match (true) {
+                            !$v->sent_at => $v->status === 'pending' ? '보내기 전' : '—',
+                            (bool) $v->needs_send => Ui::date($v->sent_at, 'm.d').' 보냄 · 다시 보낼 예정',
+                            default => Ui::date($v->sent_at, 'm.d').' 보냄',
+                        },
+                        'due' => $v->status === 'pending' && $v->sent_at && $v->due_at ?Ui::date($v->due_at, 'm.d H:i').'까지' : ($v->responded_at ? Ui::date($v->responded_at, 'm.d').' 답함' : ''),
+                        'consent' => !$v->sent_at && $v->status === 'pending' ? '보내기 전' : (Features::INVITE_LABELS[$v->status] ?? $v->status),
+                        'consentStyle' => self::pill(!$v->sent_at && $v->status === 'pending' ? 'gray' : (self::CONSENT[$v->status] ?? 'gray')),
                         'reason' => ['expired' => '기한 지남', 'withdrawn' => '작가가 뺌', 'dropped' => '운영자가 뺌', 'declined' => ''][$v->status] ?? '',
                         'sns' => $v->status === 'accepted' ? ($v->sns ? '동의' : '안 함') : '—',
-                        'canResend' => $v->status !== 'accepted' && $v->status !== 'pending', 'resend' => route('admin.features.resend', $v->id)];
+                        // 다시 요청 = 다음 최종 보내기 목록에 넣기(이미 넣었으면 버튼 없음)
+                        'canResend' => $v->status !== 'accepted' && $v->status !== 'pending' && !$v->needs_send, 'resend' => route('admin.features.resend', $v->id)];
                 })->all();
         } else {
             $data['stats'] = $this->features()->stats($f);
@@ -153,12 +163,14 @@ class AdminFeaturesController extends AdminBaseController
             ->where('i.block_id', $block->id)->orderBy('i.position')->orderBy('i.id')->get(['i.*', 'u.nickname', 'v.status as consent']);
         return $rows->map(function ($r) use ($shown, $type) {
             $card = $shown->get((string) $r->item_id);
-            $consent = $r->consent ?? 'pending';
+            // 담기만 하고 아직 보내지 않은 항목은 「보내기 전」
+            $consent = $r->staged ? 'staged' : ($r->consent ?? 'pending');
             return ['id' => $r->id, 'round' => $type === 'artist',
                 'name' => $card ? (($card['title'] ?? $card['nickname'] ?? '') ?: ($type === 'artist' ? $r->nickname : '제목 없음')) : '볼 수 없는 원본(숨김 · 삭제 · 비공개)',
                 'sub' => $type === 'artist' ? ($card['place'] ?? '') : $r->nickname,
                 'image' => $card['image_url'] ?? $card['avatar_url'] ?? $card['poster_url'] ?? null, 'missing' => !$card,
-                'consent' => $consent === 'pending' ? '대기' : (Features::INVITE_LABELS[$consent] ?? $consent), 'consentStyle' => self::pill(self::CONSENT[$consent] ?? 'gray'),
+                'consent' => match ($consent) { 'pending' => '대기', 'staged' => '보내기 전', default => Features::INVITE_LABELS[$consent] ?? $consent },
+                'consentStyle' => self::pill(self::CONSENT[$consent] ?? 'gray'),
                 'up' => route('admin.features.item', [$r->id, 'up']), 'remove' => route('admin.features.item', [$r->id, 'remove']),
                 // 작가 카드 한마디(작가 목록 블록만)
                 'isArtist' => $type === 'artist', 'note' => (string) $r->note, 'noteAction' => route('admin.features.item', [$r->id, 'note'])];
@@ -242,7 +254,7 @@ class AdminFeaturesController extends AdminBaseController
             $this->features()->addItem($block, (string) $request->input('item'), $request->input('message'));
         })) return $r;
         $this->audit($request, '콘텐츠', '특집 항목 담기', "특집 #{$b->feature_id} · ".Features::BLOCKS[$b->type][0].' · '.$request->input('item'));
-        return $this->back($b->feature_id, ['block' => $block, 'q' => $request->input('q', '')])->with('status', '담았어요. 작가에게 특집 제안을 보냈어요(이미 보낸 작가는 그대로).');
+        return $this->back($b->feature_id, ['block' => $block, 'q' => $request->input('q', '')])->with('status', '담았어요. 다 담은 뒤 「최종 보내기」를 누르면 작가별로 모아 특집 제안이 가요.');
     }
 
     public function item(Request $request, int $item, string $action): RedirectResponse
@@ -272,8 +284,20 @@ class AdminFeaturesController extends AdminBaseController
         $this->need($request, 'feature.manage');
         $v = null;
         if ($r = $this->attempt(function () use ($invite, &$v) { $v = $this->features()->resend($invite); })) return $r;
-        $this->audit($request, '콘텐츠', '특집 제안 다시 보내기', "특집 #{$v->feature_id} · 회원 {$v->artist_id}");
-        return $this->back($v->feature_id, ['tab' => 'artists'])->with('status', '특집 제안을 다시 보냈어요.');
+        $this->audit($request, '콘텐츠', '특집 제안 다시 요청', "특집 #{$v->feature_id} · 회원 {$v->artist_id}");
+        return $this->back($v->feature_id, ['tab' => 'artists'])->with('status', '다시 보낼 목록에 넣었어요. 「최종 보내기」를 누르면 보내요.');
+    }
+
+    /** 최종 보내기: 담아 둔 항목을 작가별로 모아 특집 제안을 한 번에 보낸다 */
+    public function send(Request $request, int $id): RedirectResponse
+    {
+        $this->need($request, 'feature.manage');
+        $data = $request->validate(['message' => ['nullable', 'string', 'max:500']]);
+        $n = 0;
+        if ($r = $this->attempt(function () use ($id, $data, &$n) { $n = $this->features()->sendInvites($id, $data['message'] ?? null); })) return $r;
+        $this->audit($request, '콘텐츠', '특집 제안 최종 보내기', "특집 #{$id} · 작가 {$n}명");
+        return $this->back($id, array_filter(['tab' => $request->input('tab'), 'block' => $request->input('block')]))
+            ->with('status', "작가 {$n}명에게 특집 제안을 보냈어요. 작가 현황에서 답을 확인할 수 있어요.");
     }
 
     public function dropPending(Request $request, int $id): RedirectResponse

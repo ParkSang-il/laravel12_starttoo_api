@@ -36,6 +36,9 @@
     if (busy) return;
     const current = root();
     if (!current) { location.href = url; return; }
+    // 실패했을 때 갈 곳: POST 주소로 GET 이동하면 405 화면이 나오니 POST 는 지금 화면을 다시 연다
+    const post = ((init && init.method) || 'GET').toUpperCase() === 'POST';
+    const fallback = post ? location.href : url;
     busy = true;
     const content = current.firstElementChild || current;
     content.style.transition = 'opacity .12s';
@@ -50,13 +53,15 @@
       const finalUrl = res.url || url;
       const type = res.headers.get('content-type') || '';
       // 다른 화면으로 끝났거나 HTML 이 아니면(내려받기 등) 그 주소로 평소처럼 이동
+      // 리다이렉트 없이 POST 주소에서 끝난 응답(세션 만료 419 · 오류 화면 등)은 지금 화면을 다시 연다
+      const endedOnPost = post && !res.redirected;
       if (new URL(finalUrl, location.href).pathname !== location.pathname || !type.includes('text/html')) {
-        location.href = finalUrl;
+        location.href = endedOnPost ? fallback : finalUrl;
         return;
       }
       const doc = new DOMParser().parseFromString(await res.text(), 'text/html');
       const next = doc.querySelector(ROOT);
-      if (!next) { location.href = finalUrl; return; }
+      if (!next) { location.href = endedOnPost ? fallback : finalUrl; return; }
       const y = window.scrollY;
       const fresh = document.importNode(next, true);
       current.replaceWith(fresh);
@@ -68,7 +73,7 @@
       else if (mode === 'replace') history.replaceState({ async: true }, '', finalUrl);
       window.scrollTo(0, y);
     } catch (_) {
-      location.href = url;
+      location.href = fallback;
     } finally {
       busy = false;
       const r = root();

@@ -19,7 +19,7 @@
     <label style="display: flex; flex-direction: column; gap: 4px"><span style="{{ $label }}">받는 이메일</span><input type="email" name="email" required maxlength="150" value="{{ old('email', $d['email']) }}" style="{{ $input }}"></label>
     <label style="display: flex; flex-direction: column; gap: 4px"><span style="{{ $label }}">운영 담당 <span style="font-weight: 400; color: #66625B">· 선택</span></span><input name="manager" maxlength="60" value="{{ old('manager') }}" style="{{ $input }}"></label>
   </div>
-  <label style="display: flex; flex-direction: column; gap: 4px"><span style="{{ $label }}">연결 주소 <span style="font-weight: 400; color: #66625B">· https:// · 광고를 누르면 열려요</span></span><input name="landing_url" maxlength="500" value="{{ old('landing_url', $d['landing_url']) }}" placeholder="https://" style="{{ $input }}"></label>
+  <label style="display: flex; flex-direction: column; gap: 4px"><span style="{{ $label }}">연결 주소 <span style="font-weight: 400; color: #66625B">· https:// · 200자까지 · 광고를 누르면 열려요</span></span><input name="landing_url" maxlength="200" value="{{ old('landing_url', $d['landing_url']) }}" placeholder="https://" style="{{ $input }}"></label>
   {{-- 앱 광고: 기기별로 다른 주소(앱스토어 · 플레이스토어 · 앱 링크). 비우면 위 연결 주소 --}}
   <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr)); gap: 8px">
     <label style="display: flex; flex-direction: column; gap: 4px"><span style="{{ $label }}">아이폰 주소 <span style="font-weight: 400; color: #66625B">· 선택 · 비우면 연결 주소</span></span><input name="landing_ios" maxlength="500" value="{{ old('landing_ios', $d['landing_ios'] ?? '') }}" placeholder="https://apps.apple.com/…" style="{{ $input }}"></label>

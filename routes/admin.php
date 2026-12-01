@@ -128,6 +128,7 @@ Route::prefix('admin')->name('admin.')->group(function () {
         Route::post('features', [AdminFeaturesController::class, 'store'])->name('features.store');
         Route::post('features/{id}/meta', [AdminFeaturesController::class, 'meta'])->whereNumber('id')->name('features.meta');
         Route::post('features/{id}/blocks', [AdminFeaturesController::class, 'addBlock'])->whereNumber('id')->name('features.blocks.add');
+        Route::post('features/{id}/send', [AdminFeaturesController::class, 'send'])->whereNumber('id')->name('features.send');
         Route::post('features/{id}/drop-pending', [AdminFeaturesController::class, 'dropPending'])->whereNumber('id')->name('features.drop');
         Route::post('features/{id}/publish', [AdminFeaturesController::class, 'publish'])->whereNumber('id')->name('features.publish');
         Route::post('features/{id}/unpublish', [AdminFeaturesController::class, 'unpublish'])->whereNumber('id')->name('features.unpublish');

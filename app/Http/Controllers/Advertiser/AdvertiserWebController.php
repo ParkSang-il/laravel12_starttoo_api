@@ -87,7 +87,8 @@ class AdvertiserWebController extends Controller
             'wish_start' => ['nullable', 'date', 'after_or_equal:today'],
             'duration' => ['nullable', Rule::in(config('advertiser.durations'))],
             'budget' => ['nullable', Rule::in(config('advertiser.budgets'))],
-            'landing_url' => ['nullable', 'url:https', 'max:500'],
+            // 광고 연결 주소는 200자까지(광고 링크 칸 크기)
+            'landing_url' => ['nullable', 'url:https', 'max:200'],
             // 앱 광고: 아이폰 · 안드로이드에서 각각 열 주소(앱스토어 · 플레이스토어 · 앱 링크). 비우면 연결 주소
             'landing_ios' => ['nullable', 'string', 'max:500', $this->appLinkRule('아이폰 주소')],
             'landing_android' => ['nullable', 'string', 'max:500', $this->appLinkRule('안드로이드 주소')],
@@ -119,6 +120,7 @@ class AdvertiserWebController extends Controller
             'privacy.accepted' => '개인정보 수집 · 이용에 동의해야 문의를 보낼 수 있어요.',
             'phone.regex' => '연락처를 숫자로 적어주세요.',
             'landing_url.url' => '연결 주소는 https:// 로 시작하는 주소로 적어주세요.',
+            'landing_url.max' => '연결 주소는 200자까지 적을 수 있어요.',
             'files.*.max' => '영상은 50MB, 이미지는 20MB까지 올릴 수 있어요.',
             // PHP 가 파일을 받기 전에 거절(서버 업로드 한도 초과 · 전송 중 끊김)
             'files.*.uploaded' => '파일을 올리지 못했어요. 영상 50MB · 이미지 20MB 이하인지 확인하고 다시 보내주세요. 더 큰 영상은 나중에 메일로 보내도 돼요.',

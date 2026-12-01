@@ -71,6 +71,12 @@
         </div>
         @if ($can)
           <div style="display: flex; flex-wrap: wrap; gap: 8px">
+            {{-- 최종 보내기: 담아 둔 항목을 작가별로 모아 특집 제안을 한 번에 보낸다 --}}
+            @if ($unsent > 0 && $f->status !== 'ended' && !$isSample)
+              <form method="POST" action="{{ $sendAction }}">@csrf<input type="hidden" name="tab" value="{{ $tab === 'edit' ? '' : $tab }}"><input type="hidden" name="block" value="{{ $sel['id'] ?? '' }}">
+                <button type="submit" data-confirm="작가 {{ $unsent }}명에게 담아 둔 항목을 모아 특집 제안을 보낼까요? 작가 앱에 알림이 가요." style="height: 36px; padding: 0 14px; border-radius: 10px; font-size: 13px; font-weight: 700; border: 0; background: #141413; color: #FFFFFF; cursor: pointer">최종 보내기 · 작가 {{ $unsent }}명</button>
+              </form>
+            @endif
             @if (in_array($f->status, ['scheduled', 'live'], true))
               <form method="POST" action="{{ route('admin.features.unpublish', $f->id) }}">@csrf<button type="submit" data-confirm="{{ $f->status === 'live' ? '특집을 내릴까요? 앱 목록에서 빠지고 링크로만 볼 수 있어요.' : '예약을 취소하고 기획으로 돌릴까요?' }}" style="{{ $btn }}">{{ $f->status === 'live' ? '게시 내리기' : '예약 취소' }}</button></form>
             @endif
@@ -259,6 +265,16 @@
                 <div style="display: flex; align-items: flex-start; gap: 8px; font-size: 13px; line-height: 1.45">
                   <span style="width: 20px; height: 20px; border-radius: 50%; flex-shrink: 0; display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 900; {{ $c['ok'] ? 'background: #E3F4E9; color: #1D6B3A' : 'background: #FDE4DE; color: #A3301A' }}">{{ $c['ok'] ? '✓' : '!' }}</span>
                   <span style="flex: 1; display: flex; flex-direction: column; gap: 6px"><span>{{ $c['label'] }}</span>
+                    @if (($c['send'] ?? false) && $can && $f->status !== 'ended')
+                      @if ($isSample)
+                        <span style="font-size: 12px; color: #77736B">샘플 특집은 실제 작가에게 보내지 않아요.</span>
+                      @else
+                        <form method="POST" action="{{ $sendAction }}" style="display: flex; flex-direction: column; gap: 6px">@csrf<input type="hidden" name="block" value="{{ $sel['id'] ?? '' }}">
+                          <textarea name="message" rows="2" maxlength="500" placeholder="작가에게 보낼 한마디 (선택 · 비우면 기본 문구)" style="border-radius: 8px; border: 1px solid #D9D4CB; padding: 8px 10px; font-size: 12px; line-height: 1.5; resize: vertical; font-family: inherit; box-sizing: border-box; width: 100%"></textarea>
+                          <span><button type="submit" data-confirm="작가 {{ $unsent }}명에게 담아 둔 항목을 모아 특집 제안을 보낼까요? 작가 앱에 알림이 가요." style="height: 28px; padding: 0 10px; border-radius: 8px; border: 0; background: #141413; color: #FFFFFF; font-size: 12px; font-weight: 700; cursor: pointer">최종 보내기</button></span>
+                        </form>
+                      @endif
+                    @endif
                     @if ($c['fix'] && $can)
                       <span style="display: flex; flex-wrap: wrap; gap: 6px">
                         <form method="POST" action="{{ route('admin.features.drop', $f->id) }}">@csrf<input type="hidden" name="block" value="{{ $sel['id'] ?? '' }}"><button type="submit" data-confirm="답하지 않은 작가의 항목을 빼고 진행할까요? 그 작가 작품은 게시되지 않아요." style="height: 28px; padding: 0 10px; border-radius: 8px; border: 0; background: #141413; color: #FFFFFF; font-size: 12px; font-weight: 700; cursor: pointer">대기 항목 빼고 진행</button></form>
@@ -376,6 +392,11 @@
           </div>
         </div>
       @elseif ($tab === 'artists')
+        @if ($unsent > 0 && $f->status !== 'ended')
+          <div role="status" style="{{ $card }}; padding: 12px 16px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; background: #FFF7E6; border-color: #F1DDB0">
+            <span style="font-size: 13px; color: #6B4E12">아직 보내지 않은 특집 제안이 있어요 · 작가 {{ $unsent }}명. 다 담았으면 위의 「최종 보내기」를 눌러주세요.{{ $isSample ? ' (샘플 특집은 보내지 않아요)' : '' }}</span>
+          </div>
+        @endif
         <section style="{{ $card }}; overflow: hidden">
           <div style="overflow-x: auto">
             <table style="width: 100%; min-width: 720px; border-collapse: collapse">
@@ -395,7 +416,7 @@
                     </td>
                   </tr>
                 @empty
-                  <tr><td colspan="6" style="padding: 32px 16px; font-size: 14px; color: #66625B; text-align: center">아직 담은 작가가 없어요. 편집 탭에서 작가 · 작품을 담으면 특집 제안이 가요.</td></tr>
+                  <tr><td colspan="6" style="padding: 32px 16px; font-size: 14px; color: #66625B; text-align: center">아직 담은 작가가 없어요. 편집 탭에서 작가 · 작품을 담고 「최종 보내기」를 누르면 특집 제안이 가요.</td></tr>
                 @endforelse
               </tbody>
             </table>

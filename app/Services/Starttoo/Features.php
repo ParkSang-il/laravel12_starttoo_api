@@ -64,8 +64,10 @@ class Features
             $this->fail(422, 'INVALID_FEATURE_FILTER', '특집 조회 조건을 확인해주세요.');
         }
         $placement = $in['placement'] ?? null;
-        $q = $this->liveQuery()->select('f.*')
-            ->orderByRaw('f.discover_order is null')->orderBy('f.discover_order')->orderByDesc('f.starts_at')->orderByDesc('f.id');
+        $q = $this->liveQuery()->select('f.*');
+        // 홈 피드 카드는 앱이 「오늘 게시된 특집」만 쓴다 → 최근 게시 순(캐러셀 순서로 자르면 새 특집이 10개 밖으로 밀린다)
+        if ($placement === 'feed') $q->orderByDesc('f.published_at')->orderByDesc('f.id');
+        else $q->orderByRaw('f.discover_order is null')->orderBy('f.discover_order')->orderByDesc('f.starts_at')->orderByDesc('f.id');
         if ($placement) $q->whereJsonContains('f.placements', $placement)->limit($placement === 'discover' ? 5 : 10);
         $live = $q->get();
         $past = $placement ? collect() : $this->db()->table('starttoo_features as f')->where('f.status', 'ended')
@@ -137,9 +139,12 @@ class Features
             ->join('starttoo_users as u', 'u.id', '=', 'i.artist_id')
             ->leftJoin('starttoo_feature_invites as v', fn ($j) => $j->on('v.feature_id', '=', 'i.feature_id')->on('v.artist_id', '=', 'i.artist_id'))
             ->where('i.feature_id', $f->id)->where('u.status', 'active')->where('u.moderation_hidden', false)
-            ->when($public, fn ($q) => $q->where('v.status', 'accepted'))
+            // 앱: 작가가 수락했고, 최종 보내기로 작가에게 보낸 항목만(담기만 한 항목은 미리보기에만)
+            ->when($public, fn ($q) => $q->where('v.status', 'accepted')->where('i.staged', false))
             ->when(!$public, fn ($q) => $q->whereIn('v.status', ['pending', 'accepted']))
             ->orderBy('i.position')->orderBy('i.id')->get(['i.*', 'v.status as consent']);
+        // 미리보기: 아직 보내지 않은 항목은 「대기」처럼 흐리게
+        if (!$public) $items = $items->map(function ($i) { if ($i->staged) $i->consent = 'pending'; return $i; });
         if ($viewer !== null) {
             $blocked = app(Blocks::class)->filter($this->db()->table('starttoo_users as bu')->whereIn('bu.id', $items->pluck('artist_id')->unique()->all()), 'bu.id', $viewer)->pluck('bu.id')->all();
             $items = $items->whereIn('artist_id', $blocked)->values();
@@ -371,7 +376,8 @@ class Features
     private function inviteView(object $v): array
     {
         $items = $this->db()->table('starttoo_feature_items as i')->join('starttoo_feature_blocks as b', 'b.id', '=', 'i.block_id')
-            ->where('i.feature_id', $v->feature_id)->where('i.artist_id', $v->artist_id)->orderBy('b.position')->orderBy('i.position')
+            ->where('i.feature_id', $v->feature_id)->where('i.artist_id', $v->artist_id)->where('i.staged', false) // 보낸 항목만
+            ->orderBy('b.position')->orderBy('i.position')
             ->get(['i.item_type', 'i.item_id', 'b.type as block']);
         $artworks = $this->artworkCards($items->where('item_type', 'artwork')->pluck('item_id')->all(), null);
         $videos = $this->videoCards($items->where('item_type', 'video')->pluck('item_id')->all(), null);
@@ -434,7 +440,9 @@ class Features
     {
         $ids = array_values(array_unique($ids));
         $current = $this->db()->table('starttoo_feature_items as i')->join('starttoo_feature_blocks as b', 'b.id', '=', 'i.block_id')
-            ->where('i.feature_id', $v->feature_id)->where('i.artist_id', $v->artist_id)->where('i.item_type', 'artwork')->get(['i.id', 'i.item_id', 'i.block_id', 'b.type']);
+            ->where('i.feature_id', $v->feature_id)->where('i.artist_id', $v->artist_id)->where('i.item_type', 'artwork')
+            ->where('i.staged', false) // 작가에게 보낸 작품만 바꾼다(보내기 전 항목은 그대로)
+            ->get(['i.id', 'i.item_id', 'i.block_id', 'b.type']);
         if ($current->isEmpty()) return; // 작가 카드만 담긴 제안은 바꿀 작품이 없다
         if (!$ids) $this->fail(422, 'FEATURE_INVITE_EMPTY', '작품을 1개 이상 골라주세요.');
         $valid = app(Artworks::class)->feedQuery(null, 'public')->where('a.user_id', $v->artist_id)->whereIn('a.id', $ids)->get(['a.id', 'a.kind'])->keyBy('id');
@@ -664,7 +672,7 @@ class Features
             'sub' => $v->nickname.' · '.gmdate('i:s', intdiv((int) $v->duration_ms, 1000)), 'image' => $cards[$v->id]['poster_url'] ?? null, 'round' => false])->all();
     }
 
-    /** 블록에 담기. 작가에게 아직 보내지 않았거나 답한 제안이면 다시 대기로 바꾸고 특집 제안을 보낸다. */
+    /** 블록에 담기. 작가에게는 바로 보내지 않는다(「보내기 전」) — 다 담은 뒤 최종 보내기(sendInvites)로 작가별로 모아 보낸다. */
     public function addItem(int $blockId, string $itemId, ?string $message): void
     {
         $b = $this->block($blockId);
@@ -686,23 +694,75 @@ class Features
         if ($f->status === 'ended') throw new \InvalidArgumentException('끝난 특집에는 담을 수 없어요.');
         $this->db()->transaction(function () use ($b, $type, $itemId, $artist, $f, $message) {
             $this->db()->table('starttoo_feature_items')->insertOrIgnore(['feature_id' => $b->feature_id, 'block_id' => $b->id, 'item_type' => $type,
-                'item_id' => (string) $itemId, 'artist_id' => (int) $artist,
+                'item_id' => (string) $itemId, 'artist_id' => (int) $artist, 'staged' => true,
                 'position' => (int) $this->db()->table('starttoo_feature_items')->where('block_id', $b->id)->max('position') + 1,
                 'created_at' => now(), 'updated_at' => now()]);
-            $this->invite($f, (int) $artist, $message);
+            $this->stage($f, (int) $artist, $message);
         });
     }
 
-    /** 작가에게 특집 제안(대기). 이미 대기 중이면 그대로 둔다. */
-    private function invite(object $f, int $artist, ?string $message): void
+    /**
+     * 보낼 목록에 넣기(알림 없음). 처음 담는 작가는 보내기 전 제안(sent_at 없음)을 만들고,
+     * 이미 보낸 제안이면 다음 최종 보내기 때 다시 보내도록 표시한다(그때까지 지금 상태 · 앱 노출은 그대로).
+     */
+    private function stage(object $f, int $artist, ?string $message): void
     {
         $v = $this->db()->table('starttoo_feature_invites')->where('feature_id', $f->id)->where('artist_id', $artist)->lockForUpdate()->first();
-        if ($v && $v->status === 'pending' && $v->sent_at) return;
-        $values = ['status' => 'pending', 'due_at' => $this->dueAt($f), 'sent_at' => now(), 'responded_at' => null, 'updated_at' => now()];
+        $values = ['updated_at' => now()];
         if ($message !== null && trim($message) !== '') $values['message'] = mb_substr(trim($message), 0, 500);
-        if ($v) $this->db()->table('starttoo_feature_invites')->where('id', $v->id)->update($values);
-        else $v = (object) ['id' => $this->db()->table('starttoo_feature_invites')->insertGetId([...$values, 'feature_id' => $f->id, 'artist_id' => $artist, 'created_at' => now()])];
-        app(Notifications::class)->notice($artist, 'feature', 'feature_invite', (string) $v->id, 'invite');
+        if (!$v) {
+            $this->db()->table('starttoo_feature_invites')->insert([...$values, 'feature_id' => $f->id, 'artist_id' => $artist,
+                'status' => 'pending', 'sent_at' => null, 'due_at' => null, 'created_at' => now()]);
+            return;
+        }
+        // 빠졌던 작가(거절 · 기한 지남 · 운영자가 뺌)를 다시 담았는데 아직 보내기 전이면 보낼 대기로 돌린다
+        if (!$v->sent_at) $values['status'] = 'pending';
+        else $values['needs_send'] = true;
+        $this->db()->table('starttoo_feature_invites')->where('id', $v->id)->update($values);
+    }
+
+    /** 최종 보내기 대상: 처음 보낼 제안(보내기 전 · 대기) + 다시 보낼 제안 */
+    private function sendTargets(int $featureId)
+    {
+        return $this->db()->table('starttoo_feature_invites')->where('feature_id', $featureId)
+            ->where(fn ($w) => $w->where(fn ($x) => $x->whereNull('sent_at')->where('status', 'pending'))->orWhere('needs_send', true))
+            ->whereExists(fn ($e) => $e->selectRaw('1')->from('starttoo_feature_items as i')
+                ->whereColumn('i.feature_id', 'starttoo_feature_invites.feature_id')->whereColumn('i.artist_id', 'starttoo_feature_invites.artist_id'));
+    }
+
+    /** 최종 보내기를 기다리는 작가 수 */
+    public function unsentCount(int $featureId): int
+    {
+        return $this->sendTargets($featureId)->count();
+    }
+
+    /**
+     * 최종 보내기: 담아 둔 항목을 작가별로 모아 특집 제안 1건씩 보낸다(알림 1번).
+     * 보낸 제안은 대기 · 새 답변 기한, 담아 둔 항목은 작가 화면에 보인다. 이미 수락했던 작가도 새 항목이 생겼으면 다시 동의를 받는다.
+     * $message: 비우지 않으면 이번에 보내는 모든 작가의 제안 메시지로 쓴다.
+     * @return int 보낸 작가 수
+     */
+    public function sendInvites(int $featureId, ?string $message = null): int
+    {
+        $f = $this->find($featureId);
+        if ($f->status === 'ended') throw new \InvalidArgumentException('끝난 특집은 제안을 보낼 수 없어요.');
+        // 샘플 특집(starttoo:features-sample)은 실제 작가 계정을 쓰므로 알림을 보내지 않는다
+        if (str_starts_with((string) $f->slug, 'sample-')) throw new \InvalidArgumentException('샘플 특집은 작가에게 제안을 보내지 않아요.');
+        $sent =$this->db()->transaction(function () use ($f, $message) {
+            $targets = $this->sendTargets($f->id)->lockForUpdate()->get();
+            $values = ['status' => 'pending', 'due_at' => $this->dueAt($f), 'sent_at' => now(), 'needs_send' => false, 'responded_at' => null, 'updated_at' => now()];
+            if ($message !== null && trim($message) !== '') $values['message'] = mb_substr(trim($message), 0, 500);
+            foreach ($targets as $v) {
+                $this->db()->table('starttoo_feature_invites')->where('id', $v->id)->update($values);
+                $this->db()->table('starttoo_feature_items')->where('feature_id', $f->id)->where('artist_id', $v->artist_id)->update(['staged' => false]);
+            }
+            return $targets;
+        });
+        if ($sent->isEmpty()) throw new \InvalidArgumentException('보낼 제안이 없어요. 작가 · 작품을 먼저 담아주세요.');
+        // 알림은 저장이 끝난 뒤(실패해도 제안은 보낸 상태)
+        foreach ($sent as $v) app(Notifications::class)->notice((int) $v->artist_id, 'feature', 'feature_invite', (string) $v->id, 'invite');
+        Cache::forget('starttoo:admin:feature-alerts');
+        return $sent->count();
     }
 
     /** 답변 기한: 보낸 날 + 5일, 시작일이 더 빠르면 시작 전날 18시(최소 24시간) */
@@ -743,31 +803,39 @@ class Features
     private function cleanupInvites(int $featureId, array $artists): void
     {
         foreach ($artists as $artist) {
-            if ($this->db()->table('starttoo_feature_items')->where('feature_id', $featureId)->where('artist_id', $artist)->exists()) continue;
-            $this->db()->table('starttoo_feature_invites')->where('feature_id', $featureId)->where('artist_id', $artist)->delete();
+            $items = $this->db()->table('starttoo_feature_items')->where('feature_id', $featureId)->where('artist_id', $artist);
+            if (!(clone $items)->exists()) {
+                $this->db()->table('starttoo_feature_invites')->where('feature_id', $featureId)->where('artist_id', $artist)->delete();
+                continue;
+            }
+            // 새로 담았던 항목을 다 뺐으면 다시 보낼 필요가 없다(수락 · 대기 제안만. 거절 · 빠짐의 「다시 요청」은 그대로)
+            if (!(clone $items)->where('staged', true)->exists()) {
+                $this->db()->table('starttoo_feature_invites')->where('feature_id', $featureId)->where('artist_id', $artist)
+                    ->whereIn('status', ['accepted', 'pending'])->whereNotNull('sent_at')->update(['needs_send' => false]);
+            }
         }
     }
 
-    /** 작가 현황 「다시 요청」: 거절 · 빠짐도 다시 대기로 보내고 기한을 새로 준다 */
+    /** 작가 현황 「다시 요청」: 거절 · 빠짐 작가를 다음 최종 보내기 때 다시 보낼 목록에 넣는다(보낼 때 대기 · 새 기한) */
     public function resend(int $inviteId): object
     {
         $v = $this->db()->table('starttoo_feature_invites')->where('id', $inviteId)->first();
         if (!$v) throw new \InvalidArgumentException('제안을 찾지 못했어요.');
         if ($v->status === 'accepted') throw new \InvalidArgumentException('이미 수락한 작가예요.');
+        if ($v->status === 'pending') throw new \InvalidArgumentException('답을 기다리는 작가예요.');
         $f = $this->find($v->feature_id);
         if ($f->status === 'ended') throw new \InvalidArgumentException('끝난 특집이에요.');
-        $this->db()->transaction(function () use ($v, $f) {
-            $this->db()->table('starttoo_feature_invites')->where('id', $v->id)->update(['sent_at' => null, 'status' => 'declined']);
-            $this->invite($f, (int) $v->artist_id, null);
-        });
+        // 보낸 적 없는 제안(보내기 전에 운영자가 뺌)은 보낼 대기로, 보낸 제안은 다시 보낼 표시
+        $this->db()->table('starttoo_feature_invites')->where('id', $v->id)
+            ->update($v->sent_at ? ['needs_send' => true, 'updated_at' => now()] : ['status' => 'pending', 'updated_at' => now()]);
         return $v;
     }
 
-    /** 「대기 항목 빼고 진행」: 대기 중인 제안을 운영자가 뺀다(그 작가 항목은 게시되지 않는다) */
+    /** 「대기 항목 빼고 진행」: 답을 기다리는 제안(보낸 · 보내기 전 모두)을 운영자가 뺀다(그 작가 항목은 게시되지 않는다) */
     public function dropPending(int $featureId): int
     {
         return $this->db()->table('starttoo_feature_invites')->where('feature_id', $featureId)->where('status', 'pending')
-            ->update(['status' => 'dropped', 'updated_at' => now()]);
+            ->update(['status' => 'dropped', 'needs_send' => false, 'updated_at' => now()]);
     }
 
     /** 블록별 담긴 개수(게시 기준: 수락한 작가 항목 · 볼 수 있는 원본) */
@@ -781,10 +849,12 @@ class Features
     /** 게시 조건 검사: [label, ok, fix(대기 항목 빼기 버튼)] */
     public function checks(object $f): array
     {
-        $pending = $this->db()->table('starttoo_feature_invites')->where('feature_id', $f->id)->where('status', 'pending')->count();
+        // 보낸 뒤 답을 기다리는 제안(보내기 전 제안은 아래 「최종 보내기」 줄에서 따로)
+        $pending = $this->db()->table('starttoo_feature_invites')->where('feature_id', $f->id)->where('status', 'pending')->whereNotNull('sent_at')->count();
         $pendingItems = $pending ? $this->db()->table('starttoo_feature_items as i')
             ->join('starttoo_feature_invites as v', fn ($j) => $j->on('v.feature_id', '=', 'i.feature_id')->on('v.artist_id', '=', 'i.artist_id'))
-            ->where('i.feature_id', $f->id)->where('v.status', 'pending')->count() : 0;
+            ->where('i.feature_id', $f->id)->where('v.status', 'pending')->whereNotNull('v.sent_at')->count() : 0;
+        $unsent = $this->unsentCount((int) $f->id);
         $counts = $this->blockCounts($f);
         $short = [];
         foreach ($this->db()->table('starttoo_feature_blocks')->where('feature_id', $f->id)->where('is_hidden', false)->orderBy('position')->get() as $b) {
@@ -795,6 +865,8 @@ class Features
         return [
             ['label' => '대표 이미지 있음', 'ok' => (bool) $f->cover_path, 'fix' => false],
             ['label' => $short ? '블록 최소 개수 부족 · '.implode(' · ', $short) : '블록 최소 개수 충족', 'ok' => !$short, 'fix' => false],
+            // 담아 두고 아직 작가에게 보내지 않은 제안 → 「최종 보내기」 버튼(send)
+            ['label' => $unsent ? "아직 보내지 않은 특집 제안 · 작가 {$unsent}명" : '특집 제안 모두 보냄', 'ok' => $unsent === 0, 'fix' => false, 'send' => $unsent > 0],
             ['label' => $pending ? "동의 안 된 항목 {$pendingItems}개 (작가 {$pending}명)" : '동의 안 된 항목 없음', 'ok' => $pending === 0, 'fix' => $pending > 0],
             // 끝나는 날은 비워도 된다(상시). 빠진 것만 콕 집어 알려 준다
             ['label' => match (true) {

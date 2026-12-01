@@ -314,6 +314,8 @@ class AdSales
         if ($company === '' || $contact === '') throw new \InvalidArgumentException('회사명과 담당자를 적어주세요.');
         $landing = trim((string) ($in['landing_url'] ?? $inq?->landing_url ?? '')) ?: null;
         if ($landing !== null && !preg_match('#^https://#i', $landing)) throw new \InvalidArgumentException('연결 주소는 https:// 로 시작해야 앱에서 열 수 있어요.');
+        // 광고 링크 칸(200자)에 그대로 들어가야 「광고로 만들기」가 된다
+        if ($landing !== null && mb_strlen($landing) > 200) throw new \InvalidArgumentException('연결 주소는 200자까지 적을 수 있어요. 짧은 주소로 바꿔주세요.');
         // 기기별 주소(아이폰 · 안드로이드). 비우면 연결 주소를 쓴다
         $landingIos = Ads::checkLink(array_key_exists('landing_ios', $in) ? $in['landing_ios'] : $inq?->landing_ios, '아이폰 주소', true);
         $landingAndroid = Ads::checkLink(array_key_exists('landing_android', $in) ? $in['landing_android'] : $inq?->landing_android, '안드로이드 주소', true);

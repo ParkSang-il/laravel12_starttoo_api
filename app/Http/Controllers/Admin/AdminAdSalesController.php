@@ -155,7 +155,7 @@ class AdminAdSalesController extends AdminBaseController
             'contact_name' => ['required', 'string', 'max:60'],
             'email' => ['required', 'email:rfc', 'max:150'],
             'manager' => ['nullable', 'string', 'max:60'],
-            'landing_url' => ['nullable', 'string', 'max:500'],
+            'landing_url' => ['nullable', 'string', 'max:200'],
             'landing_ios' => ['nullable', 'string', 'max:500'],
             'landing_android' => ['nullable', 'string', 'max:500'],
             'lines' => ['required', 'array', 'max:' . AdSales::MAX_LINES],

@@ -102,7 +102,7 @@
         <div style="display: flex; flex-wrap: wrap; gap: 6px">@foreach ($budgets as $b)<label class="adv-choice"><input type="radio" name="budget" value="{{ $b }}" @checked(old('budget') === $b)><span class="adv-face">{{ $b }}</span></label>@endforeach</div>
       </fieldset>
 
-      <label style="display: flex; flex-direction: column; gap: 6px"><span class="adv-label">광고를 누르면 열릴 주소</span><input type="url" name="landing_url" inputmode="url" placeholder="https://" value="{{ old('landing_url') }}" class="adv-input @error('landing_url') is-invalid @enderror"><span style="font-size: 12px; color: #77736B">https:// 로 시작하는 주소만 앱에서 열 수 있어요</span>@error('landing_url')<span class="adv-err">{{ $message }}</span>@enderror</label>
+      <label style="display: flex; flex-direction: column; gap: 6px"><span class="adv-label">광고를 누르면 열릴 주소</span><input type="url" name="landing_url" inputmode="url" maxlength="200" placeholder="https://" value="{{ old('landing_url') }}" class="adv-input @error('landing_url') is-invalid @enderror"><span style="font-size: 12px; color: #77736B">https:// 로 시작하는 주소만 앱에서 열 수 있어요</span>@error('landing_url')<span class="adv-err">{{ $message }}</span>@enderror</label>
 
       {{-- 앱 광고: 아이폰 · 안드로이드에서 각각 다른 곳(앱스토어 · 플레이스토어)을 열 때만 --}}
       <details @if (old('landing_ios') || old('landing_android') || $errors->hasAny(['landing_ios', 'landing_android'])) open @endif>
