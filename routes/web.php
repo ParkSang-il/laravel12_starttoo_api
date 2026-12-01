@@ -9,6 +9,8 @@ use Illuminate\Support\Facades\Route;
 Route::get('.well-known/apple-app-site-association', [StarttooShareController::class, 'appleAssociation']);
 Route::get('apple-app-site-association', [StarttooShareController::class, 'appleAssociation']);
 Route::get('.well-known/assetlinks.json', [StarttooShareController::class, 'assetLinks']);
+// 소개(마케팅) 페이지(App Store Connect 「마케팅 URL」)
+Route::get('/', fn () => view('starttoo.home'))->name('starttoo.home');
 // 개인정보 처리방침(앱 설정 · 스토어 등록 · 광고 문의 화면에서 연결)
 Route::get('privacy', fn () => view('starttoo.privacy', ['p' => config('starttoo.privacy')]))->name('starttoo.privacy');
 // 서비스 이용약관(같은 운영자 정보 · 시행일을 쓴다)
