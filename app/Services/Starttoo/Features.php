@@ -97,6 +97,8 @@ class Features
             'cover_url' => app(MediaUrls::class)->url($f->cover_path, 1080),
             'starts_at' => $f->starts_at ? Carbon::parse($f->starts_at)->toIso8601String() : null,
             'ends_at' => $f->ends_at ? Carbon::parse($f->ends_at)->toIso8601String() : null,
+            // 실제로 게시된 시각(예약이면 시작 시각에 게시 중이 된 때). 홈 피드는 오늘 게시된 특집만 보여 준다
+            'published_at' => ($f->published_at ?? null) ? Carbon::parse($f->published_at)->toIso8601String() : null,
             'period' => self::period($f), 'ended' => $f->status === 'ended',
             'artist_count' => $c['artists'], 'work_count' => $c['works'],
             'tags' => json_decode((string) $f->tags, true) ?: [],
