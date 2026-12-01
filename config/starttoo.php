@@ -108,6 +108,8 @@ return [
         'officer' => env('STARTTOO_PRIVACY_OFFICER', ''),            // 개인정보 보호책임자(이름 · 직책)
         'email' => env('STARTTOO_PRIVACY_EMAIL', ''),                // 개인정보 문의 이메일
         'phone' => env('STARTTOO_PRIVACY_PHONE', ''),                // 문의 전화(선택)
+        // 고객 지원 페이지(www.starttoo.com/support · App Store 「지원 URL」) 문의 이메일
+        'support_email' => env('STARTTOO_SUPPORT_EMAIL', 'pju2251@gmail.com'),
         'effective' => env('STARTTOO_PRIVACY_EFFECTIVE', '2026-12-01'), // 시행일
         // 탈퇴한 회원 정보 보관 일수(부정 이용 · 분쟁 대응). 지난 뒤 파기
         'withdrawn_keep_days' => (int) env('STARTTOO_PRIVACY_WITHDRAWN_KEEP_DAYS', 30),

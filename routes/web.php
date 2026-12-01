@@ -15,6 +15,8 @@ Route::get('privacy', fn () => view('starttoo.privacy', ['p' => config('starttoo
 Route::get('terms', fn () => view('starttoo.terms', ['p' => config('starttoo.privacy')]))->name('starttoo.terms');
 // 아동 안전 표준(Google Play CSAE 정책 — Play Console 「안전 표준 URL」)
 Route::get('child-safety', fn () => view('starttoo.child-safety', ['p' => config('starttoo.privacy')]))->name('starttoo.child-safety');
+// 고객 지원(App Store Connect 「지원 URL」)
+Route::get('support', fn () => view('starttoo.support', ['p' => config('starttoo.privacy')]))->name('starttoo.support');
 Route::middleware('throttle:120,1,share-page')->group(function () {
     foreach (StarttooShareController::PATHS as $path) {
         Route::get(ltrim($path, '/'), [StarttooShareController::class, 'show']);
