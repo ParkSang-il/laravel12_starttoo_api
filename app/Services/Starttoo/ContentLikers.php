@@ -37,12 +37,19 @@ class ContentLikers
             'is_artist' => ($row->artist_status ?? null) === 'approved'];
     }
 
-    /** 콘텐츠별 최근 좋아요 회원 최대 3명. 피드 한 페이지를 한 번의 조회로 처리한다. */
-    public function recent(string $type, array $ids, ?int $viewer, int $limit = 3): array
+    /**
+     * 콘텐츠별 「좋아요 누른 팔로워」: 내가 팔로우하는 회원 중 최근에 좋아요한 최대 2명(홈 피드 G2).
+     * 비회원 · 팔로우가 없으면 빈 목록. 피드 한 페이지를 한 번의 조회로 처리한다.
+     */
+    public function recent(string $type, array $ids, ?int $viewer, int $limit = 2): array
     {
         if (!$ids) return [];
+        if ($viewer === null) return array_fill_keys($ids, []);
         $column = self::SOURCES[$type]['column'];
         $ranked = $this->visible($type, $viewer)->whereIn("l.$column", $ids)
+            ->where('l.user_id', '<>', $viewer)
+            ->whereExists(fn ($q) => $q->selectRaw('1')->from('starttoo_follows as f')
+                ->where('f.user_id', $viewer)->whereColumn('f.target_user_id', 'l.user_id'))
             ->selectRaw("l.$column as content_id, l.user_id, lu.nickname, lu.avatar_path, lu.artist_status, ROW_NUMBER() OVER (PARTITION BY l.$column ORDER BY l.id DESC) as rn");
         $rows = app(ProjectDatabase::class)->database()->query()->fromSub($ranked, 'r')
             ->where('r.rn', '<=', $limit)->orderBy('r.content_id')->orderBy('r.rn')->get();

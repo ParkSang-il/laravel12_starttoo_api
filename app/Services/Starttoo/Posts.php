@@ -43,7 +43,7 @@ class Posts
         foreach ($rows as $row) {
             $photos = $images->get($row->id, collect());
             if ($photos->isEmpty()) continue;
-            $items[] = ['kind' => 'post', 'id' => $row->id, 'content' => $row->content,
+            $items[] = ['kind' => 'post', 'id' => $row->id, 'content' => $row->content, 'ratio' => ($row->ratio ?? '4:5') === '4:3' ? '4:3' : '4:5',
                 'interaction' => $interactions[$row->id], 'comment_count' => (int) ($comments[$row->id] ?? 0),
                 'tags' => json_decode($row->tags, true, 512, JSON_THROW_ON_ERROR),
                 'version' => (int) $row->version, 'viewer_id' => $viewerId,
@@ -79,7 +79,7 @@ class Posts
             $this->fail(404, 'POST_NOT_FOUND', '게시물을 찾을 수 없어요.');
         }
         return [
-            'id' => $row->id, 'content' => $row->content,
+            'id' => $row->id, 'content' => $row->content, 'ratio' => ($row->ratio ?? '4:5') === '4:3' ? '4:3' : '4:5',
             'interaction' => app(PostLikes::class)->states([$id], $viewerId)[$id],
             'comment_count' => (int) (app(PostComments::class)->counts([$id], $viewerId)[$id] ?? 0),
             'tags' => json_decode($row->tags, true, 512, JSON_THROW_ON_ERROR),
@@ -128,7 +128,9 @@ class Posts
         $userId = (int) $this->ready($token, $sessions)['account']['id'];
         $input['content'] = is_string($input['content'] ?? null) ? trim($input['content']) : ($input['content'] ?? null);
         app(SearchWords::class)->assertClean(['내용' => $input['content']]);
-        $rules = ['request_key' => ['required', 'uuid'], 'content' => ['present', 'string', 'max:2000']];
+        // ratio: 피드 사진 칸 비율(G2, 4:5 · 4:3). 보내지 않으면 새 글은 4:5, 편집은 그대로
+        $rules = ['request_key' => ['required', 'uuid'], 'content' => ['present', 'string', 'max:2000'],
+            'ratio' => ['nullable', \Illuminate\Validation\Rule::in(['4:5', '4:3'])]];
         if ($id === null) {
             $rules += ['media_ids' => ['required', 'array', 'min:1', 'max:10'], 'media_ids.*' => ['required', 'uuid', 'distinct']];
         } else {
@@ -186,6 +188,7 @@ class Posts
             }
             $paths = app(ArtworkUploads::class)->claim($userId, $mediaIds);
             $values = ['content' => $valid['content'], 'tags' => json_encode(ArtworkHashtags::extract($valid['content']), JSON_THROW_ON_ERROR), 'updated_at' => now()];
+            if (isset($valid['ratio'])) $values['ratio'] = $valid['ratio'];
             $savedId = $id ?? (string) Str::uuid();
             if ($id === null) {
                 $db->table('starttoo_posts')->insert([...$values, 'id' => $savedId, 'user_id' => $userId,

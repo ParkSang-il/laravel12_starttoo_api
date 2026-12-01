@@ -31,6 +31,8 @@ class ArtworkEdits
             'price' => ['nullable', 'integer', 'min:0', 'max:100000000'],
             'show_in_shop' => ['required', 'boolean'], 'visibility' => ['required', Rule::in(['public', 'hidden'])],
             'image_order' => ['required', 'array', 'min:1', 'max:10'],
+            // 피드 사진 칸 비율(G2). 보내지 않으면(이전 앱) 그대로 둔다
+            'ratio' => ['nullable', Rule::in(['4:5', '4:3'])],
         ]);
         if ($validator->fails() || !array_is_list($input['styles'] ?? []) || !array_is_list($input['image_order'] ?? [])) {
             $this->fail(422, 'INVALID_ARTWORK', '작품 입력 정보를 확인해주세요.');
@@ -89,6 +91,7 @@ class ArtworkEdits
                     'styles' => json_encode($input['styles'], JSON_THROW_ON_ERROR), 'body_part' => $input['body_part'] ?? null, 'color' => $input['color'] ?? null,
                     'duration_minutes' => $input['kind'] === 'work' ? ($input['duration_minutes'] ?? null) : null,
                     'price' => $input['kind'] === 'design' ? ($input['price'] ?? null) : null, 'show_in_shop' => $input['show_in_shop'],
+                    'ratio' => $input['ratio'] ?? $row->ratio ?? '4:5',
                     'visibility' => $input['visibility'], 'version' => $row->version + 1, 'updated_at' => now(),
                 ]);
                 $db->table('starttoo_artwork_edits')->insert(['artwork_id' => $id, 'user_id' => $userId, 'request_key' => $input['request_key'], 'payload_hash' => $hash]);

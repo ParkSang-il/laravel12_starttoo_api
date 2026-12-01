@@ -184,6 +184,8 @@ class Artworks
             'duration_minutes' => ['nullable', 'integer', 'min:1', 'max:10080'],
             'price' => ['nullable', 'integer', 'min:0', 'max:100000000'],
             'show_in_shop' => ['required', 'boolean'],
+            // 피드 사진 칸 비율(G2). 보내지 않는 이전 앱 · 무빙은 4:5
+            'ratio' => ['nullable', Rule::in(['4:5', '4:3'])],
         ]);
         if ($validator->fails() || !array_is_list($input['styles'] ?? [])) {
             $this->fail(422, 'INVALID_ARTWORK', '스타일과 작품 입력 정보를 확인해주세요.');
@@ -196,7 +198,7 @@ class Artworks
             'color' => $valid['color'] ?? null,
             'duration_minutes' => $valid['kind'] === 'work' && isset($valid['duration_minutes']) ? (int) $valid['duration_minutes'] : null,
             'price' => $valid['kind'] === 'design' && isset($valid['price']) ? (int) $valid['price'] : null,
-            'show_in_shop' => (bool) $valid['show_in_shop']];
+            'show_in_shop' => (bool) $valid['show_in_shop'], 'ratio' => $valid['ratio'] ?? '4:5'];
         return [$valid, $values];
     }
 
@@ -308,7 +310,8 @@ class Artworks
     {
         $styles = json_decode($row->styles, true, 512, JSON_THROW_ON_ERROR);
         $label = fn ($list, $value) => collect($list)->firstWhere('id', $value)['label'] ?? null;
-        return ['id' => $row->id, 'kind' => $row->kind, 'title' => $row->title, 'description' => $row->description ?? '',
+        return ['id' => $row->id, 'kind' => $row->kind, 'ratio' => ($row->ratio ?? '4:5') === '4:3' ? '4:3' : '4:5',
+            'title' => $row->title, 'description' => $row->description ?? '',
             'tags' => isset($row->tags) ? json_decode($row->tags, true, 512, JSON_THROW_ON_ERROR) : ArtworkHashtags::extract($row->description ?? ''),
             'viewer_id' => $viewerId, 'interaction' => $state ?? app(ArtworkInteractions::class)->states([$row->id], $viewerId)[$row->id],
             'comment_count' => $commentCount ?? (int) (app(ArtworkComments::class)->counts([$row->id], $viewerId)[$row->id] ?? 0),
