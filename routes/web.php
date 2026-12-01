@@ -11,6 +11,8 @@ Route::get('apple-app-site-association', [StarttooShareController::class, 'apple
 Route::get('.well-known/assetlinks.json', [StarttooShareController::class, 'assetLinks']);
 // 개인정보 처리방침(앱 설정 · 스토어 등록 · 광고 문의 화면에서 연결)
 Route::get('privacy', fn () => view('starttoo.privacy', ['p' => config('starttoo.privacy')]))->name('starttoo.privacy');
+// 서비스 이용약관(같은 운영자 정보 · 시행일을 쓴다)
+Route::get('terms', fn () => view('starttoo.terms', ['p' => config('starttoo.privacy')]))->name('starttoo.terms');
 Route::middleware('throttle:120,1,share-page')->group(function () {
     foreach (StarttooShareController::PATHS as $path) {
         Route::get(ltrim($path, '/'), [StarttooShareController::class, 'show']);

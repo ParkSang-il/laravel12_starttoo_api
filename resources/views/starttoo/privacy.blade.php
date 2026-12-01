@@ -10,61 +10,11 @@
   $operator = $v('operator') !== '' ? $v('operator') : 'STARTTOO';
   $effective = \Illuminate\Support\Carbon::parse($v('effective') ?: '2026-12-01');
   $keep = (int) ($p['withdrawn_keep_days'] ?? 30);
-  $missing = collect(['operator', 'officer', 'email'])->contains(fn ($k) => $v($k) === '');
 @endphp
-<!doctype html>
-<html lang="ko">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>개인정보 처리방침 · STARTTOO</title>
-<meta name="description" content="STARTTOO(스타투) 앱 · 웹 서비스의 개인정보 처리방침">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;900&display=swap">
-<style>
-  :root { color-scheme: light; --bg: #F4F2EE; --card: #FFFFFF; --text: #141413; --sub: #55524C; --muted: #77736B; --line: #E4E0D8; --accent: #FF5A36; }
-  * { box-sizing: border-box; }
-  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.75 'Noto Sans KR', system-ui, -apple-system, sans-serif; word-break: keep-all; overflow-wrap: anywhere; }
-  .wrap { max-width: 860px; margin: 0 auto; padding: 32px 20px 64px; }
-  header { display: flex; flex-direction: column; gap: 6px; margin-bottom: 24px; }
-  .brand { font-weight: 900; letter-spacing: 1px; font-size: 13px; color: var(--accent); }
-  h1 { margin: 0; font-size: 28px; font-weight: 900; letter-spacing: -0.5px; line-height: 1.3; }
-  .meta { color: var(--muted); font-size: 13px; }
-  .card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 22px 22px; margin-bottom: 14px; }
-  .intro { font-size: 14px; color: var(--sub); }
-  nav.toc ol { margin: 0; padding-left: 20px; columns: 2; column-gap: 24px; font-size: 14px; }
-  nav.toc a { color: var(--text); text-decoration: none; }
-  nav.toc a:hover { text-decoration: underline; }
-  h2 { margin: 0 0 10px; font-size: 18px; font-weight: 900; scroll-margin-top: 16px; }
-  h3 { margin: 16px 0 6px; font-size: 15px; font-weight: 700; }
-  p { margin: 0 0 8px; }
-  ul, ol { margin: 0 0 8px; padding-left: 20px; }
-  li { margin: 2px 0; }
-  .tbl { overflow-x: auto; margin: 8px 0 4px; }
-  table { width: 100%; min-width: 560px; border-collapse: collapse; font-size: 13.5px; line-height: 1.6; }
-  th, td { border: 1px solid var(--line); padding: 8px 10px; vertical-align: top; text-align: left; }
-  th { background: #F8F6F2; font-weight: 700; white-space: nowrap; }
-  .note { font-size: 13px; color: var(--muted); }
-  .todo { display: inline-block; padding: 0 6px; border-radius: 6px; background: #FFF1D6; color: #8A5A00; font-size: 12px; font-weight: 700; }
-  .warn { background: #FFF7E6; border-color: #F1DDB0; color: #6B4E12; font-size: 13px; }
-  dl.contact { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 0; font-size: 14px; }
-  dl.contact dt { color: var(--muted); }
-  dl.contact dd { margin: 0; }
-  footer { margin-top: 28px; color: var(--muted); font-size: 12px; text-align: center; }
-  @media (max-width: 560px) { h1 { font-size: 23px; } nav.toc ol { columns: 1; } .card { padding: 18px 16px; } }
-</style>
-</head>
-<body>
-<div class="wrap">
-  <header>
-    <span class="brand">STARTTOO</span>
-    <h1>개인정보 처리방침</h1>
-    <span class="meta">시행일 {{ $effective->format('Y년 n월 j일') }}</span>
-  </header>
-
-  @if ($missing)
-    <div class="card warn" role="note">운영자 · 개인정보 보호책임자 정보가 아직 등록되지 않았어요. 문의는 앱 「설정 → 고객센터」로 남겨 주세요.</div>
-  @endif
-
+@extends('starttoo.legal')
+@section('title', '개인정보 처리방침')
+@section('description', 'STARTTOO(스타투) 앱 · 웹 서비스의 개인정보 처리방침')
+@section('content')
   <div class="card intro">
     <p>{{ $operator }}(이하 「회사」)는 타투 작가와 고객을 잇는 서비스 STARTTOO(스타투) 앱과 웹(이하 「서비스」)을 운영하며, 「개인정보 보호법」 등 관련 법령에 따라 이용자의 개인정보를 보호하고 관련 고충을 신속하게 처리하기 위해 다음과 같이 개인정보 처리방침을 정합니다.</p>
     <p class="note">이 방침은 서비스 안에서 처리하는 개인정보에 적용됩니다. 서비스에서 연결된 다른 사이트(광고주 사이트, 앱스토어 등)는 각 사이트의 방침을 따릅니다.</p>
@@ -258,8 +208,4 @@
     <h2>15. 개인정보 처리방침의 변경</h2>
     <p>이 방침은 {{ $effective->format('Y년 n월 j일') }}부터 적용됩니다. 내용이 추가 · 삭제 · 수정되면 시행 7일 전(이용자 권리에 중요한 변경은 30일 전)부터 앱 공지사항 또는 이 페이지로 알립니다.</p>
   </section>
-
-  <footer>© {{ now()->year }} STARTTOO</footer>
-</div>
-</body>
-</html>
+@endsection
