@@ -71,6 +71,21 @@ class Sanctions
         }
     }
 
+    /** 운영자가 정지를 직접 푼다(회원 상세). 정지 상태가 아니면 false */
+    public function lift(int $userId, string $reason, ?int $adminId): bool
+    {
+        $db = $this->db();
+        return $db->transaction(function () use ($db, $userId, $reason, $adminId) {
+            $updated = $db->table('starttoo_users')->where('id', $userId)->where('status', 'suspended')
+                ->update(['status' => 'active', 'suspended_until' => null, 'updated_at' => now()]);
+            if (!$updated) return false;
+            $db->table('starttoo_user_sanctions')->insert([
+                'user_id' => $userId, 'kind' => 'lift', 'reason' => mb_substr(trim($reason), 0, 1000), 'admin_id' => $adminId, 'created_at' => now(),
+            ]);
+            return true;
+        });
+    }
+
     /** 기간이 끝난 정지를 푼다(로그인 시 해당 회원, 매시간 전체). */
     public function liftExpired(?int $userId = null): int
     {

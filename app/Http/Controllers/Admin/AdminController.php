@@ -199,6 +199,7 @@ class AdminController extends AdminBaseController
                 'commentWarnHref' => route('admin.contents.comments', ['author' => $id]),
                 // 이 회원으로 이어지는 링크
                 'profileHref' => $r->status === 'active' ? Ui::publicUrl($r->artist_status === 'approved' ? 'shop' : 'user', $id) : null,
+                'detailHref' => Ui::memberUrl($id),
                 'contentsHref' => Ui::memberContentsUrl($id),
                 'reportsHref' => (int) $r->report_count > 0 ? Ui::memberReportsUrl($id) : null,
                 'bookingsHref' => Ui::memberBookingsUrl($id)];
@@ -222,6 +223,131 @@ class AdminController extends AdminBaseController
         $this->audit($request, '설정', '회원 목록 내보내기', "{$tab}" . ($q !== '' ? " · 검색 {$q}" : '') . ' · ' . count($rows) . '명');
         return $this->csv('starttoo-members-' . now()->format('Ymd-His') . '.csv',
             ['회원 ID', '닉네임', '유형', '가입 경로', '가입일', '최근 접속', '신고 누적', '상태'], $rows);
+    }
+
+    // ================================================================ M-03 회원 상세
+
+    private const SANCTION_LABEL = ['warning' => ['경고', 'amber'], 'suspend' => ['기간 정지', 'red'], 'ban' => ['영구 정지', 'red'],
+        'lift' => ['정지 해제', 'green'], 'removal' => ['댓글 삭제 안내', 'gray']];
+    private const REPORT_TARGET = ['artwork' => '작품', 'post' => '게시물', 'review' => '리뷰', 'community' => '커뮤니티 글', 'user' => '회원',
+        'comment' => '작품 댓글', 'post_comment' => '게시물 댓글', 'community_comment' => '커뮤니티 댓글', 'consultation' => '상담', 'message' => '메시지', 'video' => '무빙'];
+    private const ARTIST_APP_LABEL = ['submitted' => ['심사 대기', 'amber'], 'reviewing' => ['검토 중', 'blue'], 'needs_changes' => ['보완 요청', 'amber'],
+        'approved' => ['승인', 'green'], 'rejected' => ['반려', 'red']];
+
+    public function member(Request $request, int $id): View
+    {
+        $db = $this->db();
+        $u = $db->table('starttoo_users')->where('id', $id)->first();
+        abort_unless($u, 404, '회원을 찾을 수 없어요.');
+        $lastSeen = $db->table('starttoo_auth_sessions')->where('user_id', $id)->selectRaw('max(coalesce(updated_at, created_at)) as t')->value('t');
+        $row = $this->memberRow((object) ['id' => $id, 'nickname' => $u->nickname ?? null, 'status' => $u->status, 'artist_status' => $u->artist_status ?? null,
+            'created_at' => $u->created_at, 'last_seen' => $lastSeen,
+            'via' => $db->table('starttoo_auth_identities')->where('user_id', $id)->orderBy('id')->value('provider'),
+            'report_count' => $db->table('starttoo_reports')->where('subject_user_id', $id)->count()]);
+        $stateKind = ['활성' => 'green', '정지' => 'red', '휴면' => 'gray', '탈퇴' => 'gray'][$row['state']];
+        $count = fn (string $table, string $column) => $db->table($table)->where($column, $id)->count();
+        $artist = ($u->artist_status ?? null) === 'approved';
+
+        $app = $db->table('starttoo_artist_applications')->where('user_id', $id)->orderByDesc('id')->first();
+        $appLabel = $app ? (self::ARTIST_APP_LABEL[$app->status] ?? [$app->status, 'gray']) : null;
+        $bookingState = self::BOOKING_STATE;
+        $bookings = $db->table('starttoo_bookings as b')
+            ->leftJoin('starttoo_users as c', 'c.id', '=', 'b.customer_id')->leftJoin('starttoo_users as a', 'a.id', '=', 'b.artist_id')
+            ->where(fn ($w) => $w->where('b.customer_id', $id)->orWhere('b.artist_id', $id))
+            ->orderByDesc('b.id')->limit(5)
+            ->get(['b.id', 'b.status', 'b.starts_at', 'b.customer_id', 'b.artist_id', 'c.nickname as customer_nickname', 'a.nickname as artist_nickname'])
+            ->map(function ($b) use ($id, $bookingState) {
+                $mine = (int) $b->artist_id === $id;
+                [$label, $kind] = $bookingState[$b->status] ?? [$b->status, 'gray'];
+                return ['id' => 'B-' . $b->id, 'role' => $mine ? '작가' : '고객', 'other' => ($mine ? $b->customer_nickname : $b->artist_nickname) ?: '-',
+                    'otherHref' => Ui::memberUrl($mine ? $b->customer_id : $b->artist_id),
+                    'at' => Ui::date($b->starts_at, 'Y.m.d H:i'), 'state' => $label, 'pill' => Ui::pill($kind)];
+            })->all();
+        $reports = $db->table('starttoo_reports')->where('subject_user_id', $id)->orderByDesc('id')->limit(5)
+            ->get(['id', 'target_type', 'target_id', 'reason', 'status', 'created_at'])
+            ->map(fn ($r) => ['target' => self::REPORT_TARGET[$r->target_type] ?? $r->target_type, 'targetHref' => Ui::contentUrl($r->target_type, $r->target_id),
+                'reason' => (string) $r->reason, 'state' => $r->status === 'pending' ? '미처리' : '처리됨', 'pill' => Ui::pill($r->status === 'pending' ? 'amber' : 'gray'),
+                'at' => Ui::date($r->created_at, 'Y.m.d H:i')])->all();
+        $sanctions = $db->table('starttoo_user_sanctions as s')->leftJoin('starttoo_admins as ad', 'ad.id', '=', 's.admin_id')
+            ->where('s.user_id', $id)->orderByDesc('s.id')->limit(20)
+            ->get(['s.kind', 's.days', 's.until', 's.reason', 's.created_at', 'ad.name as admin_name'])
+            ->map(function ($s) {
+                [$label, $kind] = self::SANCTION_LABEL[$s->kind] ?? [$s->kind, 'gray'];
+                return ['label' => $label . ($s->days ? " {$s->days}일" : ''), 'pill' => Ui::pill($kind), 'reason' => (string) $s->reason,
+                    'until' => $s->until ? Ui::date($s->until, 'Y.m.d H:i') . '까지' : null, 'by' => $s->admin_name ?: '시스템', 'at' => Ui::date($s->created_at, 'Y.m.d H:i')];
+            })->all();
+        $sessions = $db->table('starttoo_auth_sessions')->where('user_id', $id)->whereNull('revoked_at')->count();
+        $devices = $db->table('starttoo_push_devices')->where('user_id', $id)->pluck('platform')
+            ->map(fn ($p) => ['ios' => 'iPhone', 'android' => 'Android'][$p] ?? (string) $p)->countBy()
+            ->map(fn ($n, $p) => $n > 1 ? "{$p} {$n}대" : $p)->values()->implode(' · ');
+
+        $suspendedUntil = $u->suspended_until ?? null;
+        return view('admin.member', [
+            'm' => $row + [
+                'avatar' => app(\App\Services\Starttoo\MediaUrls::class)->url($u->avatar_path ?? null, 300),
+                'statePill' => Ui::pill($stateKind),
+                'typePill' => Ui::pill($artist ? 'ink' : 'gray'),
+                'suspendNote' => $u->status === 'suspended' ? ($suspendedUntil ? Ui::date($suspendedUntil, 'Y.m.d H:i') . '까지 정지' : '영구 정지') : null,
+                'withdrawn' => $u->status === 'withdrawn'
+                    ? implode(' · ', array_filter(['탈퇴 ' . Ui::date($u->withdrawn_at ?? null), $u->withdraw_reason ?? null])) : null,
+                'profileHref' => $u->status === 'active' ? Ui::publicUrl($artist ? 'shop' : 'user', $id) : null,
+                'sessions' => $sessions,
+                'devices' => $devices !== '' ? $devices : '-',
+            ],
+            'app' => $app ? ['state' => $appLabel[0], 'pill' => Ui::pill($appLabel[1]), 'name' => (string) ($app->activity_name ?? ''),
+                'submitted' => Ui::date($app->submitted_at ?? null, 'Y.m.d H:i'),
+                'href' => route('admin.artist-review', ['tab' => '전체', 'sel' => $app->id])] : null,
+            'stats' => [
+                ['작품', $count('starttoo_artworks', 'user_id'), Ui::memberContentsUrl($id)],
+                ['게시물', $count('starttoo_posts', 'user_id'), Ui::memberContentsUrl($id)],
+                ['커뮤니티 글', $count('starttoo_community_posts', 'user_id'), Ui::memberContentsUrl($id)],
+                ['예약 (고객)', $count('starttoo_bookings', 'customer_id'), Ui::memberBookingsUrl($id)],
+                ['예약 (작가)', $count('starttoo_bookings', 'artist_id'), Ui::memberBookingsUrl($id)],
+                ['상담', $db->table('starttoo_consultations')->where(fn ($w) => $w->where('customer_id', $id)->orWhere('artist_id', $id))->count(), null],
+                ['쓴 리뷰', $count('starttoo_reviews', 'customer_id'), null],
+                ['받은 리뷰', $count('starttoo_reviews', 'artist_id'), null],
+                ['받은 신고', $count('starttoo_reports', 'subject_user_id'), Ui::memberReportsUrl($id)],
+                ['한 신고', $count('starttoo_reports', 'reporter_id'), null],
+            ],
+            'bookings' => $bookings,
+            'reports' => $reports,
+            'sanctions' => $sanctions,
+            'penalties' => array_keys(\App\Services\Starttoo\Sanctions::PENALTIES),
+            'canWarn' => $this->can($request, 'report.warn') && $u->status !== 'withdrawn',
+            'canSuspend' => $this->can($request, 'report.suspend') && $u->status !== 'withdrawn',
+            'suspended' => $u->status === 'suspended',
+            'sanctionAction' => route('admin.members.sanction', $id),
+        ]);
+    }
+
+    public function sanctionMember(Request $request, int $id): RedirectResponse
+    {
+        $penalties = array_keys(\App\Services\Starttoo\Sanctions::PENALTIES);
+        $data = $request->validate([
+            'penalty' => ['required', 'in:' . implode(',', [...$penalties, '정지 해제'])],
+            'reason' => ['required', 'string', 'max:500'],
+        ], ['reason.required' => '사유를 입력해주세요.']);
+        $user = $this->db()->table('starttoo_users')->where('id', $id)->first(['id', 'nickname', 'status']);
+        abort_unless($user, 404);
+        $this->need($request, $data['penalty'] === '경고' ? 'report.warn' : 'report.suspend');
+        $reason = '운영 콘솔 · 회원 상세 · ' . trim($data['reason']);
+        $label = ($user->nickname ?: '회원') . " (U-{$id})";
+        $sanctions = app(\App\Services\Starttoo\Sanctions::class);
+        try {
+            if ($data['penalty'] === '정지 해제') {
+                if (!$sanctions->lift($id, $reason, (int) $this->admin($request)->id)) {
+                    return back()->withErrors(['penalty' => '정지 상태인 회원이 아니에요.']);
+                }
+            } else {
+                $sanctions->apply($id, $data['penalty'], $reason, null, (int) $this->admin($request)->id);
+            }
+        } catch (\InvalidArgumentException $e) {
+            return back()->withErrors(['penalty' => $e->getMessage()]);
+        }
+        Ui::forgetBadges();
+        Cache::forget('starttoo:admin:dashboard');
+        $this->audit($request, '제재', "회원 {$data['penalty']}", $label, ['reason' => trim($data['reason'])]);
+        return back()->with('status', "{$label} · {$data['penalty']} 처리했어요");
     }
 
     // ================================================================ M-07 예약 · 결제

@@ -35,7 +35,7 @@
             @forelse ($rows as $r)
               <tr>
                 <td style="padding: 14px 16px; font-size: 14px; border-bottom: 1px solid #F0EDE7; white-space: nowrap; color: #66625B; font-variant-numeric: tabular-nums">@if ($r['profileHref'])<a href="{{ $r['profileHref'] }}" target="_blank" rel="noopener" title="공개 프로필 · 상점" style="color: #66625B; text-decoration: underline; text-underline-offset: 3px">{{ $r['id'] }}</a>@else{{ $r['id'] }}@endif</td>
-                <td style="padding: 14px 16px; font-size: 14px; border-bottom: 1px solid #F0EDE7; white-space: nowrap; font-weight: 700">{{ $r['nick'] }}
+                <td style="padding: 14px 16px; font-size: 14px; border-bottom: 1px solid #F0EDE7; white-space: nowrap; font-weight: 700"><a href="{{ $r['detailHref'] }}" title="회원 상세" style="color: #141413; text-decoration: underline; text-underline-offset: 3px">{{ $r['nick'] }}</a>
                   <span style="display: block; margin-top: 2px; font-size: 12px; font-weight: 500"><a href="{{ $r['contentsHref'] }}" style="color: #1F4F99">쓴 글</a> · <a href="{{ $r['bookingsHref'] }}" style="color: #1F4F99">예약</a></span></td>
                 <td style="padding: 14px 16px; font-size: 14px; border-bottom: 1px solid #F0EDE7; white-space: nowrap"><span style="{{ $r['typePill'] }}">{{ $r['type'] }}</span></td>
                 <td style="padding: 14px 16px; font-size: 14px; border-bottom: 1px solid #F0EDE7; white-space: nowrap">{{ $r['via'] }}</td>

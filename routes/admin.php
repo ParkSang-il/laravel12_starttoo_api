@@ -35,6 +35,9 @@ Route::prefix('admin')->name('admin.')->group(function () {
         Route::get('dashboard', [AdminController::class, 'dashboard'])->name('dashboard');
         Route::get('members', [AdminController::class, 'members'])->name('members');
         Route::get('members/export', [AdminController::class, 'exportMembers'])->name('members.export');
+        // 회원 상세 · 제재(경고 · 정지 · 정지 해제)
+        Route::get('members/{id}', [AdminController::class, 'member'])->whereNumber('id')->name('members.show');
+        Route::post('members/{id}/sanction', [AdminController::class, 'sanctionMember'])->whereNumber('id')->name('members.sanction');
 
         Route::get('artists', [AdminModerationController::class, 'artistReview'])->name('artist-review');
         Route::post('artists/{id}/decide', [AdminModerationController::class, 'decideArtist'])->whereNumber('id')->name('artist-review.decide');

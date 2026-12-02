@@ -181,18 +181,44 @@ final class AdminUi
         });
     }
 
+    /**
+     * 사이드바 대메뉴 배지: 오늘(한국 시간 0시부터) 새로 들어온 건수.
+     * 처리 대기 건수(navBadges)는 대시보드 · 메뉴 안 탭에서 그대로 쓴다.
+     */
+    public static function navNewToday(): array
+    {
+        return Cache::remember('starttoo:admin:new-today', 60, function () {
+            $db = app(ProjectDatabase::class)->database();
+            $schema = \Illuminate\Support\Facades\Schema::connection($db->getName());
+            $since = now('Asia/Seoul')->startOfDay()->utc();
+            $count = fn (string $table, string $column = 'created_at') => $db->table($table)->where($column, '>=', $since)->count();
+            return [
+                'members' => $count('starttoo_users'),
+                'artistReview' => $count('starttoo_artist_applications', 'submitted_at'),
+                'contents' => $count('starttoo_artworks') + $count('starttoo_posts') + $count('starttoo_community_posts'),
+                'reports' => $count('starttoo_reports'),
+                'chats' => $count('starttoo_consultations'),
+                'inquiries' => $schema->hasTable('starttoo_inquiries') ? $count('starttoo_inquiries') : 0,
+                'payments' => $count('starttoo_bookings'),
+                'ads' => $db->table('starttoo_ads')->whereNotNull('product')->where('created_at', '>=', $since)->count(),
+                'adSales' => $schema->hasTable('starttoo_ad_inquiries') ? $count('starttoo_ad_inquiries') : 0,
+            ];
+        });
+    }
+
     public static function forgetBadges(): void
     {
         Cache::forget('starttoo:admin:badges');
+        Cache::forget('starttoo:admin:new-today');
     }
 
     // ── 화면끼리 잇는 링크 ─────────────────────────
-    // 회원 · 콘텐츠 · 신고 · 예약 · 푸시를 서로 오가게 한다(회원 상세 화면은 아직 없어 회원 목록 검색으로)
+    // 회원 · 콘텐츠 · 신고 · 예약 · 푸시를 서로 오가게 한다
 
-    /** 회원 목록에서 이 회원만 */
+    /** 회원 상세 */
     public static function memberUrl(int|string|null $userId): ?string
     {
-        return $userId ? route('admin.members', ['q' => 'U-' . (int) $userId]) : null;
+        return $userId ? route('admin.members.show', (int) $userId) : null;
     }
 
     /** 이 회원이 받은 신고 · 이 회원의 예약 · 이 회원의 콘텐츠 */
