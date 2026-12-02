@@ -168,7 +168,9 @@ class PushSender
                     $message = [
                         'notification' => ['title' => $title, 'body' => $body],
                         'data' => $data,
-                        'android' => ['priority' => 'high', 'ttl' => '3600s', 'notification' => ['channel_id' => 'starttoo_social', 'tag' => $tag, 'icon' => 'ic_stat_starttoo']],
+                        // 안드로이드 채널 _v2: 소리 · 진동을 켠 채널(앱 NotificationChannels.kt). default_*: 채널 없는 안드로이드 7 이하
+                        'android' => ['priority' => 'high', 'ttl' => '3600s', 'notification' => ['channel_id' => 'starttoo_social_v2', 'tag' => $tag, 'icon' => 'ic_stat_starttoo',
+                            'default_sound' => true, 'default_vibrate_timings' => true]],
                         'apns' => ['headers' => $apnsHeaders, 'payload' => ['aps' => ['sound' => 'default']]],
                     ];
                 }
@@ -249,7 +251,8 @@ class PushSender
                 $message = [
                     'notification' => ['title' => $title, 'body' => $body],
                     'data' => ['type' => 'chat', 'consultation_id' => (string) $room->id, 'message_id' => (string) $m->id, 'recipient_id' => (string) $device->user_id],
-                    'android' => ['priority' => 'high', 'ttl' => '3600s', 'notification' => ['channel_id' => 'starttoo_chat', 'tag' => $tag, 'icon' => 'ic_stat_starttoo']],
+                    'android' => ['priority' => 'high', 'ttl' => '3600s', 'notification' => ['channel_id' => 'starttoo_chat_v2', 'tag' => $tag, 'icon' => 'ic_stat_starttoo',
+                        'default_sound' => true, 'default_vibrate_timings' => true]],
                     'apns' => ['headers' => ['apns-push-type' => 'alert', 'apns-priority' => '10', 'apns-collapse-id' => $tag],
                         'payload' => ['aps' => ['sound' => 'default', 'thread-id' => $tag]]],
                 ];
