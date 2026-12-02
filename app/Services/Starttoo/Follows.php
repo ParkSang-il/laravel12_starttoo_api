@@ -18,8 +18,17 @@ class Follows
         return app(Blocks::class)->filter($query, 'u.id', $viewer)->pluck('target_user_id')->map(fn ($id) => (int) $id)->all();
     }
 
+    /**
+     * 팔로우 상태. 팔로워 · 팔로잉 수는 본인에게만 준다 — 남에게는 0과 counts_hidden=true
+     * (이전 앱은 수 칸이 비면 오류를 띄우므로 키는 유지한다).
+     */
     public function state(int $target, ?int $viewer): array
     {
+        if ($viewer !== $target) {
+            return ['user_id' => $target, 'viewer_id' => $viewer,
+                'following' => in_array($target, $this->following([$target], $viewer), true),
+                'follower_count' => 0, 'following_count' => 0, 'counts_hidden' => true];
+        }
         $db = app(ProjectDatabase::class)->database();
         $active = fn ($query) => app(Blocks::class)->filter($query->where('u.status', 'active')->where('u.moderation_hidden', false)->whereNotNull('u.profile_completed_at'), 'u.id', $viewer);
         $followers = $active($db->table('starttoo_follows as f')->join('starttoo_users as u', 'u.id', '=', 'f.user_id'))
@@ -28,7 +37,7 @@ class Follows
             ->where('f.user_id', $target)->count();
         return ['user_id' => $target, 'viewer_id' => $viewer,
             'following' => in_array($target, $this->following([$target], $viewer), true),
-            'follower_count' => $followers, 'following_count' => $following];
+            'follower_count' => $followers, 'following_count' => $following, 'counts_hidden' => false];
     }
 
     public function set(int $target, string $token, array $input, AuthSessions $sessions, Artworks $artworks): array
@@ -65,6 +74,8 @@ class Follows
 
     public function listing(int $owner, ?int $viewer, array $input): array
     {
+        // 팔로워 · 팔로잉 목록은 본인만 본다(목록을 세면 수가 드러난다)
+        if ($viewer !== $owner) $this->fail(403, 'FOLLOW_LIST_PRIVATE', '팔로워 · 팔로잉 목록은 본인만 볼 수 있어요.');
         $profile = app(PublicProfiles::class)->user($owner, $viewer);
         if (Validator::make($input, ['tab' => ['sometimes', Rule::in(['followers', 'following'])],
             'q' => ['nullable', 'string', 'max:50'], 'cursor' => ['nullable', 'string', 'max:512']])->fails()) {

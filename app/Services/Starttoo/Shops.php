@@ -41,7 +41,9 @@ class Shops
             'avatar_url' => app(MediaUrls::class)->url($shop->avatar_path, 300),
             'business_hours' => $shop->business_hours, 'guide' => $shop->guide,
             'counts' => ['works' => (clone $base)->where('a.kind', 'work')->count(),
-                'designs' => (clone $base)->where('a.kind', 'design')->count()],
+                'designs' => (clone $base)->where('a.kind', 'design')->count(),
+                // 총 예약 완료(시술 완료) 건수 — 상점 숫자 줄(팔로워 자리)에 보인다
+                'completed_bookings' => $this->db()->table('starttoo_bookings')->where('artist_id', $owner)->where('status', 'completed')->count()],
             // Phase 5 인증 리뷰 평점 요약(average · total · distribution)
             'reviews' => app(Reviews::class)->summary($owner, $viewer),
             'social' => app(Follows::class)->state($owner, $viewer),
