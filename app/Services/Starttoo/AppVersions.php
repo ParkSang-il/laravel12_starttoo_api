@@ -133,7 +133,15 @@ class AppVersions
         foreach (['min_version', 'recommended_version', 'latest_version'] as $k) if (self::valid($p[$k])) $list[] = self::normalize($p[$k]);
         $list = array_values(array_unique(array_filter($list)));
         usort($list, 'version_compare');
-        return $list ?: ['1.0.0'];
+        $list = $list ?: ['1.0.0'];
+        // 아직 아무도 쓰지 않은 다음 버전으로도 올릴 수 있게(새 버전 출시 직후 강제 · 권장 설정)
+        // 가장 높은 버전의 다음 패치 · 마이너 · 메이저(예: 1.0.0 → 1.0.1 · 1.1.0 · 2.0.0)를 덧붙인다
+        [$major, $minor, $patch] = array_map('intval', explode('.', end($list)));
+        foreach (["$major.$minor." . ($patch + 1), "$major." . ($minor + 1) . '.0', ($major + 1) . '.0.0'] as $next) {
+            if (!in_array($next, $list, true)) $list[] = $next;
+        }
+        usort($list, 'version_compare');
+        return $list;
     }
 
     public function save(string $platform, array $values, ?int $adminId): void
