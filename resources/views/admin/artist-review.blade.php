@@ -103,9 +103,23 @@
           </form>
         @elseif ($sel['note'])
           <div style="padding: 14px; border-radius: 10px; background: #F7F5F1; display: flex; flex-direction: column; gap: 6px">
-            <span style="font-size: 12px; color: #66625B">결정 사유</span>
+            <span style="font-size: 12px; color: #66625B">{{ $sel['revoked'] ? '철회 사유' : '결정 사유' }}</span>
             <p style="margin: 0; font-size: 14px; line-height: 1.6; white-space: pre-line">{{ $sel['note'] }}</p>
           </div>
+        @endif
+
+        {{-- 아티스트 자격 철회: 승인된 아티스트만. 작품 · 도안 숨김, 상담 종료, 예약 취소, 광고 중지(다시 승인하면 작품은 다시 공개) --}}
+        @if ($sel['approved'] && !$sel['open'] && $canDecide)
+          <form method="POST" action="{{ $sel['revokeAction'] }}" onsubmit="return confirm({{ \Illuminate\Support\Js::from($sel['name'] . "님의 아티스트 자격을 철회할까요?\n작품 · 도안이 숨겨지고, 진행 중인 상담은 종료 · 예약은 취소 · 광고는 중지돼요.") }})" style="display: flex; flex-direction: column; gap: 10px; padding: 14px; border-radius: 10px; border: 1px solid #F1C9BF; background: #FFF8F6">
+            @csrf
+            <label style="display: flex; flex-direction: column; gap: 8px; font-size: 14px; font-weight: 700">아티스트 자격 철회 <span style="font-weight: 400; font-size: 12px; color: #66625B">작품 · 도안 숨김 · 진행 중인 상담 종료 · 예약 취소(고객에게 안내) · 광고 중지. 사유는 회원에게 보여요 · 다시 신청할 수 있어요</span>
+              <textarea name="revoke_reason" required maxlength="1000" rows="2" placeholder="예: 타인 작품 도용이 확인되어 자격을 철회합니다" style="border-radius: 10px; border: 1px solid #D9D4CB; padding: 12px; font-size: 14px; font-weight: 400; line-height: 1.5; resize: vertical; color: #141413">{{ old('revoke_reason') }}</textarea>
+            </label>
+            @error('revoke_reason')<span style="font-size: 12px; color: #A3301A">{{ $message }}</span>@enderror
+            <div style="display: flex; justify-content: flex-end">
+              <button type="submit" style="height: 40px; padding: 0 16px; border-radius: 10px; font-size: 14px; font-weight: 700; display: inline-flex; align-items: center; gap: 6px; border: 0; background: #A3301A; color: #FFFFFF">자격 철회</button>
+            </div>
+          </form>
         @endif
       </div>
       @endif

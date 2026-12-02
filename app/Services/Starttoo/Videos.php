@@ -296,6 +296,8 @@ class Videos
     {
         $q = $this->db()->table('starttoo_videos as v')->join('starttoo_users as u', 'u.id', '=', 'v.user_id')
             ->where('v.status', 'published')->where('u.status', 'active')->where('u.moderation_hidden', false)
+            // 아티스트 자격이 철회된 회원의 무빙은 피드에서 뺀다(작품 무빙은 작품 숨김으로도 빠진다)
+            ->where(fn ($w) => $w->whereNull('u.artist_status')->orWhere('u.artist_status', '<>', 'revoked'))
             ->when($artist, fn ($q) => $q->where('v.user_id', $artist))
             ->where(fn ($w) => $w
                 ->where(fn ($a) => $a->where('v.published_type', 'artwork')->whereExists(fn ($e) => $e->selectRaw('1')->from('starttoo_artworks as a')

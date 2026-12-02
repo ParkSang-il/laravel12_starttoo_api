@@ -333,6 +333,32 @@ class Bookings
     }
 
     /**
+     * 운영 콘솔 아티스트 자격 철회: 이 작가의 진행 중인 예약을 모두 정리한다.
+     * 확정 대기 요청은 거절(closed), 확정 · 변경 요청은 「작가 취소」. 고객에게 채팅 안내 + 알림함 기록.
+     * @return int 정리한 예약 수
+     */
+    public function cancelForRevokedArtist(int $artist): int
+    {
+        $count = 0;
+        foreach ($this->db()->table('starttoo_bookings')->where('artist_id', $artist)->whereIn('status', self::ACTIVE)->pluck('id') as $id) {
+            $this->db()->transaction(function () use ($id, $artist, &$count) {
+                $b = $this->db()->table('starttoo_bookings')->where('id', $id)->lockForUpdate()->first();
+                if (!$b || !in_array($b->status, self::ACTIVE, true)) return;
+                $label = $this->label(Carbon::parse($b->starts_at));
+                if ($b->status === 'pending') {
+                    $this->update($b, ['status' => 'rejected', 'reject_reason' => 'closed', 'cancelled_at' => now()]);
+                    $this->message($b, $artist, '작가 활동이 중단되어 예약 요청이 취소됐어요 · '.$label, 'rejected');
+                } else {
+                    $this->update($b, ['status' => 'cancelled', 'cancelled_by' => 'artist', 'cancelled_at' => now(), 'change_starts_at' => null, 'change_by' => null]);
+                    $this->message($b, $artist, '작가 활동이 중단되어 예약이 취소됐어요 · '.$label, 'cancelled');
+                }
+                $count++;
+            }, 3);
+        }
+        return $count;
+    }
+
+    /**
      * 스케줄러(매시): 시술일이 지난 확정 예약 → 다음날 자동 완료, 시간이 지난 확정 대기 요청 → 만료.
      */
     public function sweep(): array

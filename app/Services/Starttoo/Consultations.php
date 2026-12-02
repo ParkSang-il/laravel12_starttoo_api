@@ -638,6 +638,31 @@ class Consultations
     }
 
     /**
+     * 운영 콘솔 아티스트 자격 철회: 이 작가의 진행 중인 상담 건(요청 · 상담 · 견적 · 예약)을 모두 종료한다.
+     * 예약은 Bookings::cancelForRevokedArtist 로 먼저 정리한다. 고객에게는 채팅방 안내 메시지가 남는다.
+     * @return int 종료한 상담 수
+     */
+    public function closeForRevokedArtist(int $artist): int
+    {
+        $count = 0;
+        foreach ($this->db()->table('starttoo_consultations')->where('artist_id', $artist)->whereNotNull('current_case_id')->pluck('id') as $id) {
+            $this->db()->transaction(function () use ($id, $artist, &$count) {
+                $locked = $this->db()->table('starttoo_consultations')->where('id', $id)->lockForUpdate()->first();
+                $case = $locked ? $this->activeCase($locked, true) : null;
+                if (!$case) return;
+                $now = now();
+                $this->db()->table('starttoo_consultation_cases')->where('id', $case->id)
+                    ->update(['status' => 'closed', 'close_reason' => null, 'closed_from' => $case->status, 'closed_at' => $now, 'updated_at' => $now]);
+                $this->db()->table('starttoo_consultations')->where('id', $locked->id)->update(['status' => 'closed']);
+                $locked->status = 'closed';
+                $this->insertMessage($locked, $artist, null, 'system', '작가 활동이 중단되어 상담이 종료됐어요', ['case_id' => (int) $case->id, 'event' => 'closed']);
+                $count++;
+            }, 3);
+        }
+        return $count;
+    }
+
+    /**
      * 아티스트가 진행 중인 상담 건을 종료한다(사유 선택, 고객에게는 미노출).
      * 종료되면 양쪽 모두 메시지를 보낼 수 없고, 고객이 새 요청서를 보내면 같은 대화방에 새 건이 열려 다시 대화한다.
      * 이 건의 견적은 「종료」가 된다.

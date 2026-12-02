@@ -44,7 +44,7 @@ class AdminModerationController extends AdminBaseController
         $urls = app(MediaUrls::class);
 
         $q = $this->db()->table('starttoo_artist_applications as a')->join('starttoo_users as u', 'u.id', '=', 'a.user_id')
-            ->select('a.id', 'a.user_id', 'a.status', 'a.region', 'a.submitted_at', 'u.nickname', 'u.avatar_path');
+            ->select('a.id', 'a.user_id', 'a.status', 'a.region', 'a.submitted_at', 'u.nickname', 'u.avatar_path', 'u.artist_status');
         if (self::ARTIST_TABS[$tab]) $q->whereIn('a.status', self::ARTIST_TABS[$tab]);
         // 대기는 먼저 들어온 순, 나머지는 최근 순
         $tab === '대기' ? $q->orderBy('a.submitted_at') : $q->orderByDesc('a.submitted_at');
@@ -58,7 +58,8 @@ class AdminModerationController extends AdminBaseController
             'region' => $regions[$a->region] ?? $a->region,
             'date' => Ui::date($a->submitted_at, 'm.d'),
             'avatar' => $urls->url($a->avatar_path, 300),
-            'status' => self::ARTIST_LABEL[$a->status] ?? $a->status,
+            // 자격 철회: 신청서는 반려 상태로 두고(재신청 가능) 목록에는 「자격 철회」로 보인다
+            'status' => $a->artist_status === 'revoked' && $a->status === 'rejected' ? '자격 철회' : (self::ARTIST_LABEL[$a->status] ?? $a->status),
             'pill' => Ui::pill(self::ARTIST_KIND[$a->status] ?? 'gray'),
             'href' => Ui::url(['sel' => $a->id, 'lic' => null]),
             'rowStyle' => 'width: 100%; min-height: 72px; padding: 12px 16px; border: 0; border-bottom: 1px solid #F0EDE7; display: flex; align-items: center; gap: 12px; '
@@ -98,7 +99,8 @@ class AdminModerationController extends AdminBaseController
                 'works' => count($detail['photos'] ?? []),
                 'link' => $row->portfolio_link ?: '-',
                 'bio' => $row->bio,
-                'code' => (self::ARTIST_LABEL[$row->status] ?? $row->status) . ' · ' . (self::ARTIST_CODE[$row->status] ?? $row->status),
+                'code' => ($user->artist_status ?? null) === 'revoked' && $row->status === 'rejected' ? '자격 철회 · REVOKED'
+                    : (self::ARTIST_LABEL[$row->status] ?? $row->status) . ' · ' . (self::ARTIST_CODE[$row->status] ?? $row->status),
                 'pill' => Ui::pill(self::ARTIST_KIND[$row->status] ?? 'gray'),
                 'open' => $open,
                 'note' => $row->review_note,
@@ -110,6 +112,10 @@ class AdminModerationController extends AdminBaseController
                 'licPill' => Ui::pill($licensed ? 'amber' : 'gray'),
                 'caps' => $caps,
                 'decideAction' => route('admin.artist-review.decide', $selId),
+                // 승인된 아티스트만 자격 철회 가능 · 철회된 회원은 표시만
+                'approved' => $approved,
+                'revoked' => ($user->artist_status ?? null) === 'revoked',
+                'revokeAction' => route('admin.artist-review.revoke', $selId),
             ];
         }
 
@@ -143,6 +149,28 @@ class AdminModerationController extends AdminBaseController
         $this->audit($request, '심사', $what, "{$row->nickname} (U-{$row->user_id})", ['status' => [$row->status, $status], 'reason' => trim($data['reason'])]);
 
         return back()->with('status', "{$row->nickname}님 · {$what} 처리했어요");
+    }
+
+    /** 승인된 아티스트 자격 철회(작품 숨김 · 상담 종료 · 예약 취소 · 광고 중지). 다시 신청하면 심사 대기열로 온다. */
+    public function revokeArtist(Request $request, int $id): RedirectResponse
+    {
+        $this->need($request, 'artist.review');
+        $data = $request->validate([
+            'revoke_reason' => ['required', 'string', 'max:1000'],
+        ], ['revoke_reason.required' => '철회 사유를 입력해주세요.']);
+        $row = $this->db()->table('starttoo_artist_applications as a')->join('starttoo_users as u', 'u.id', '=', 'a.user_id')
+            ->where('a.id', $id)->first(['a.user_id', 'a.status', 'u.nickname']);
+        abort_unless($row, 404);
+        try {
+            $done = app(ArtistApplications::class)->revoke($id, $this->operator($request), trim($data['revoke_reason']), (int) $this->admin($request)->id);
+        } catch (\InvalidArgumentException $e) {
+            return back()->withErrors(['revoke_reason' => $e->getMessage()]);
+        }
+        Ui::forgetBadges();
+        Cache::forget('starttoo:admin:dashboard');
+        $this->audit($request, '심사', '아티스트 자격 철회', "{$row->nickname} (U-{$row->user_id})", ['reason' => trim($data['revoke_reason'])] + $done);
+
+        return back()->with('status', "{$row->nickname}님 · 아티스트 자격을 철회했어요 (작품 {$done['artworks']}개 숨김 · 상담 {$done['consultations']}건 종료 · 예약 {$done['bookings']}건 취소 · 광고 {$done['ads']}건 중지)");
     }
 
     // ================================================================ M-05 게시물 · 작품

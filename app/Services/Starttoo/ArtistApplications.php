@@ -131,15 +131,73 @@ class ArtistApplications
             ]);
             if ($status === 'approved') {
                 $this->db()->table('starttoo_users')->where('id', $row->user_id)
-                    ->update(['artist_status' => 'approved', 'artist_approved_at' => now(), 'updated_at' => now()]);
+                    ->update(['artist_status' => 'approved', 'artist_approved_at' => now(), 'artist_revoked_at' => null, 'updated_at' => now()]);
                 // 승인과 함께 신청서 내용으로 상점을 만들어 둔다.
                 app(Studios::class)->open((int) $row->user_id, $row);
+                // 자격 철회 뒤 다시 승인: 철회 때 숨긴 작품 · 도안만 다시 공개(작가가 직접 숨긴 것은 그대로)
+                $this->db()->table('starttoo_artworks')->where('user_id', $row->user_id)->where('revoked_hidden', true)
+                    ->update(['visibility' => 'public', 'revoked_hidden' => false, 'updated_at' => now()]);
             }
             $this->event($id, $status, $note ? trim($note) : null, 'operator:'.trim($operator), (int) $row->version);
             // 심사 단계마다 신청자에게 알림·푸시를 보낸다.
             app(Notifications::class)->notice((int) $row->user_id, 'artist_review', 'artist_app', (string) $id, $status);
             return ['id' => $id, 'user_id' => (int) $row->user_id, 'status' => $status];
         });
+    }
+
+    /**
+     * 운영 콘솔 아티스트 자격 철회.
+     * - 회원 artist_status = revoked → 작품 · 도안 등록, 상점, 상담, 예약, 광고 등 아티스트 기능이 닫힌다
+     * - 공개 작품 · 도안을 숨긴다(revoked_hidden 표시, 다시 승인하면 되돌림). 무빙 피드 · 상점 · 검색에서도 빠진다
+     * - 진행 중인 상담은 종료, 앞으로의 예약은 취소(고객에게 채팅 · 알림), 작가 광고는 게시 중지 · 심사 중이면 반려
+     * - 신청서는 「반려」 + 철회 사유로 바꿔 둔다: 이전 버전 앱에서도 사유를 보고 다시 신청할 수 있다
+     * @return array{artworks: int, consultations: int, bookings: int, ads: int}
+     */
+    public function revoke(int $applicationId, string $operator, string $reason, int $adminId): array
+    {
+        $reason = trim($reason);
+        if ($reason === '') throw new \InvalidArgumentException('철회 사유를 적어주세요.');
+        $userId = $this->db()->transaction(function () use ($applicationId, $operator, $reason) {
+            $row = $this->db()->table('starttoo_artist_applications')->where('id', $applicationId)->lockForUpdate()->first();
+            if (!$row) throw new \InvalidArgumentException('신청서를 찾을 수 없어요.');
+            $user = $this->db()->table('starttoo_users')->where('id', $row->user_id)->lockForUpdate()->first(['id', 'artist_status']);
+            if (($user->artist_status ?? null) !== 'approved') throw new \InvalidArgumentException('승인된 아티스트만 자격을 철회할 수 있어요.');
+            $this->db()->table('starttoo_users')->where('id', $row->user_id)
+                ->update(['artist_status' => 'revoked', 'artist_revoked_at' => now(), 'updated_at' => now()]);
+            $this->db()->table('starttoo_artist_applications')->where('id', $row->id)
+                ->update(['status' => 'rejected', 'review_note' => $reason, 'reviewed_at' => now(), 'updated_at' => now()]);
+            $this->db()->table('starttoo_artworks')->where('user_id', $row->user_id)->where('visibility', 'public')
+                ->update(['visibility' => 'hidden', 'revoked_hidden' => true, 'updated_at' => now()]);
+            $this->event((int) $row->id, 'revoked', $reason, 'operator:'.trim($operator), (int) $row->version);
+            return (int) $row->user_id;
+        });
+
+        $artworks = (int) $this->db()->table('starttoo_artworks')->where('user_id', $userId)->where('revoked_hidden', true)->count();
+        // 상담 · 예약 · 광고 정리는 하나가 실패해도 철회 자체는 유지하고 나머지를 계속한다
+        $bookings = $consultations = $ads = 0;
+        try { $bookings = app(Bookings::class)->cancelForRevokedArtist($userId); } catch (\Throwable $e) { report($e); }
+        try { $consultations = app(Consultations::class)->closeForRevokedArtist($userId); } catch (\Throwable $e) { report($e); }
+        $adService = app(ArtistAds::class);
+        foreach ($this->db()->table('starttoo_ads')->where('artist_id', $userId)->whereNotNull('product')->get() as $ad) {
+            try {
+                $state = $adService->state($ad);
+                if (in_array($state, ['running', 'scheduled', 'paused'], true)) {
+                    $adService->suspend((int) $ad->id, '아티스트 자격이 철회되어 광고 게시를 중지했어요.');
+                    $ads++;
+                } elseif ($state === 'reviewing') {
+                    $adService->reject((int) $ad->id, '아티스트 자격이 철회되어 광고를 진행할 수 없어요.', $adminId);
+                    $ads++;
+                }
+            } catch (\Throwable $e) {
+                report($e);
+            }
+        }
+        try {
+            app(Notifications::class)->notice($userId, 'artist_review', 'artist_app', (string) $applicationId, 'revoked');
+        } catch (\Throwable $e) {
+            report($e);
+        }
+        return compact('artworks', 'consultations', 'bookings', 'ads');
     }
 
     /** 서버 명령용 목록·상세(실명 포함). */

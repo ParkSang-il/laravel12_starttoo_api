@@ -38,6 +38,7 @@ Route::prefix('admin')->name('admin.')->group(function () {
 
         Route::get('artists', [AdminModerationController::class, 'artistReview'])->name('artist-review');
         Route::post('artists/{id}/decide', [AdminModerationController::class, 'decideArtist'])->whereNumber('id')->name('artist-review.decide');
+        Route::post('artists/{id}/revoke', [AdminModerationController::class, 'revokeArtist'])->whereNumber('id')->name('artist-review.revoke');
 
         Route::get('contents', [AdminModerationController::class, 'contents'])->name('contents');
         Route::post('contents/bulk', [AdminModerationController::class, 'bulkContents'])->name('contents.bulk');
