@@ -7,6 +7,8 @@
 @php
   $v = fn (string $k) => trim((string) ($p[$k] ?? ''));
   $operator = $v('operator') !== '' ? $v('operator') : 'STARTTOO';
+  // 아동 안전 담당 이메일: 개인정보 문의 이메일이 비어 있으면 고객 지원 이메일 — Play 심사에서 「담당자 누락」이 되지 않게 항상 보인다
+  $safetyEmail = $v('email') !== '' ? $v('email') : $v('support_email');
 @endphp
 @extends('starttoo.legal')
 @section('title', '아동 안전 표준')
@@ -61,7 +63,7 @@
     <p>아동 안전 관련 신고 · 문의, 회사의 CSAM 방지 관행에 관한 문의는 아래로 연락해 주세요.</p>
     <dl class="contact">
       <dt>담당</dt><dd>{!! $v('officer') !== '' ? e($v('officer')) : '<span class="todo">등록 전</span>' !!}</dd>
-      <dt>이메일</dt><dd>@if ($v('email') !== '')<a href="mailto:{{ $v('email') }}" style="color: var(--text)">{{ $v('email') }}</a>@else<span class="todo">등록 전</span>@endif</dd>
+      <dt>이메일</dt><dd>@if ($safetyEmail !== '')<a href="mailto:{{ $safetyEmail }}" style="color: var(--text)">{{ $safetyEmail }}</a>@else<span class="todo">등록 전</span>@endif</dd>
       <dt>앱</dt><dd>MY → 1:1 문의</dd>
     </dl>
     <p class="note" style="margin-top: 10px">급한 위험이 있으면 먼저 112(경찰) 또는 경찰청 사이버수사국(ecrm.police.go.kr), 여성긴급전화 1366에 신고해 주세요.</p>

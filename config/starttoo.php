@@ -101,12 +101,16 @@ return [
     'video_source_keep_days' => (int) env('STARTTOO_VIDEO_SOURCE_KEEP_DAYS', 30),
 
     // 개인정보 처리방침 웹페이지(www.starttoo.com/privacy) — 운영자 · 보호책임자 정보. 비어 있으면 페이지에 「등록 전」으로 보인다
+    // 개인정보처리방침(/privacy) · 이용약관(/terms) · 아동 안전 표준(/child-safety) · 지원(/support) 페이지가 함께 쓴다.
+    // Google Play 「아동 안전 표준」 심사에 꼭 필요한 값: officer · email (Play Console 선언의 담당자와 같게).
+    //   비어 있으면 /child-safety 담당이 「등록 전」으로 보여 「아동 안전 담당자 누락」으로 반려된다(2026-12 반려 사례).
+    // operator(상호)는 선택: 비우면 페이지에 「STARTTOO」로 나온다. 사업자등록 전이면 비우거나 대표 본인 이름.
     'privacy' => [
-        'operator' => env('STARTTOO_PRIVACY_OPERATOR', ''),          // 개인정보처리자(상호)
+        'operator' => env('STARTTOO_PRIVACY_OPERATOR', ''),          // 개인정보처리자(상호) — 선택, 비우면 「STARTTOO」
         'ceo' => env('STARTTOO_PRIVACY_CEO', ''),                    // 대표자
         'address' => env('STARTTOO_PRIVACY_ADDRESS', ''),            // 주소
-        'officer' => env('STARTTOO_PRIVACY_OFFICER', ''),            // 개인정보 보호책임자(이름 · 직책)
-        'email' => env('STARTTOO_PRIVACY_EMAIL', ''),                // 개인정보 문의 이메일
+        'officer' => env('STARTTOO_PRIVACY_OFFICER', ''),            // 개인정보 보호책임자 · 아동 안전 담당자(이름 · 직책) — 필수(Play 아동 안전)
+        'email' => env('STARTTOO_PRIVACY_EMAIL', ''),                // 개인정보 · 아동 안전 문의 이메일 — 필수(비우면 /child-safety 는 support_email 로 대신)
         'phone' => env('STARTTOO_PRIVACY_PHONE', ''),                // 문의 전화(선택)
         // 고객 지원 페이지(www.starttoo.com/support · App Store 「지원 URL」) 문의 이메일
         'support_email' => env('STARTTOO_SUPPORT_EMAIL', 'pju2251@gmail.com'),
