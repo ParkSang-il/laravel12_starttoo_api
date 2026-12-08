@@ -13,6 +13,9 @@ use Illuminate\Support\Facades\Schema;
 return new class extends Migration {
     public function up(): void
     {
+        // 처음 실행이 인덱스 이름 길이로 실패하면서 빈 starttoo_used_items 만 남았다. 새 표라 지우고 다시 만든다.
+        Schema::dropIfExists('starttoo_used_items');
+
         Schema::create('starttoo_used_items', function (Blueprint $t) {
             $t->id()->comment('판매 글 번호');
             $t->foreignId('user_id')->comment('판매자(승인 작가)')->constrained('starttoo_users')->cascadeOnDelete();
@@ -37,7 +40,8 @@ return new class extends Migration {
             $t->boolean('moderation_hidden')->default(false)->comment('운영자 숨김');
             $t->timestamps();
             $t->unique(['user_id', 'request_key']);
-            $t->index(['moderation_hidden', 'owner_hidden', 'bumped_at']);
+            // 자동 이름은 64자를 넘어 MySQL이 거부한다
+            $t->index(['moderation_hidden', 'owner_hidden', 'bumped_at'], 'st_used_items_listing');
             $t->index(['user_id', 'status']);
         });
 
