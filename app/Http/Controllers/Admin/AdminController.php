@@ -45,7 +45,7 @@ class AdminController extends AdminBaseController
             ['label' => '무빙 영상 검수', 'count' => ($badges['videoHeld'] ?? 0) . '건', 'pill' => Ui::pill('amber'), 'href' => route('admin.contents', ['tab' => '무빙', 'state' => '숨김'])],
             // 중고거래: 처리 대기(검토 필요 글 + 미처리 「금지 품목 · 사기」 신고) · 오늘 흐름(새 글 · 거래 완료 · 24시간 안 대화가 오간 방)
             ['label' => '중고거래 처리 대기', 'count' => ($badges['used'] ?? 0) . '건', 'pill' => Ui::pill('red'), 'href' => route('admin.used')],
-            ['label' => '오늘 중고거래', 'count' => $this->usedToday(), 'pill' => Ui::pill('gray'), 'href' => route('admin.contents', ['tab' => '중고거래'])],
+            ['label' => '오늘 중고거래', 'count' => $this->usedToday(), 'pill' => Ui::pill('gray'), 'href' => route('admin.used')],
         ];
 
         $logs = app(AdminAudit::class)->query(null)->limit(4)->get()->map(fn ($l) => app(AdminAudit::class)->row($l))->all();
@@ -320,7 +320,7 @@ class AdminController extends AdminBaseController
                 ['작품', $count('starttoo_artworks', 'user_id'), Ui::memberContentsUrl($id)],
                 ['게시물', $count('starttoo_posts', 'user_id'), Ui::memberContentsUrl($id)],
                 ['커뮤니티 글', $count('starttoo_community_posts', 'user_id'), Ui::memberContentsUrl($id)],
-                ['중고거래 글', $count('starttoo_used_items', 'user_id'), route('admin.contents', ['tab' => '중고거래', 'author' => $id])],
+                ['중고거래 글', $count('starttoo_used_items', 'user_id'), route('admin.used', ['author' => $id])],
                 ['예약 (고객)', $count('starttoo_bookings', 'customer_id'), Ui::memberBookingsUrl($id)],
                 ['예약 (작가)', $count('starttoo_bookings', 'artist_id'), Ui::memberBookingsUrl($id)],
                 ['상담', $db->table('starttoo_consultations')->where(fn ($w) => $w->where('customer_id', $id)->orWhere('artist_id', $id))->count(), null],

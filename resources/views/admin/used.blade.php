@@ -13,10 +13,9 @@
     <header style="display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px">
       <div style="display: flex; flex-direction: column; gap: 6px">
         <h1 style="margin: 0; font-size: 26px; font-weight: 900; letter-spacing: -0.5px">중고거래 관리</h1>
-        <p style="margin: 0; font-size: 14px; color: #66625B">작가 전용 장비 거래의 검토 · 사기 의심 · 거래 채팅을 봐요. 처리 대기 {{ $pending }}건 · 글 목록과 숨김은 「게시물 · 작품 › 중고거래」, 이용 정지는 회원 상세에서 해요.</p>
+        <p style="margin: 0; font-size: 14px; color: #66625B">작가 전용 장비 거래의 판매 글 · 검토 · 사기 의심 · 거래 채팅을 봐요. 처리 대기 {{ $pending }}건 · 이용 정지는 회원 상세에서 해요.</p>
       </div>
       <div style="display: flex; flex-wrap: wrap; gap: 8px">
-        <a href="{{ route('admin.contents', ['tab' => '중고거래']) }}" style="{{ $btn }}; height: 40px; border: 1px solid #D9D4CB; background: #FFFFFF; color: #141413">중고거래 글 목록</a>
         <a href="{{ route('admin.reports') }}" style="{{ $btn }}; height: 40px; border: 1px solid #D9D4CB; background: #FFFFFF; color: #141413">신고 · 차단</a>
       </div>
     </header>
@@ -26,7 +25,59 @@
         @foreach ($tabs as $t)<a href="{{ $t['href'] }}" class="btn-a" role="tab" style="{{ $t['style'] }}">{{ $t['label'] }}</a>@endforeach
       </div>
 
-      @if ($tab === '검토 필요')
+      @if ($tab === '판매 글')
+        <div style="padding: 14px 16px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; border-bottom: 1px solid #F0EDE7">
+          <form method="GET" action="{{ route('admin.used') }}" style="display: flex; gap: 8px; flex: 1 1 260px">
+            @foreach (['state', 'sort', 'author'] as $k) @if (request($k))<input type="hidden" name="{{ $k }}" value="{{ request($k) }}">@endif @endforeach
+            <input type="search" name="q" value="{{ $q }}" maxlength="40" placeholder="제목, 판매자, #글번호" aria-label="판매 글 검색" style="flex: 1; min-width: 0; height: 36px; padding: 0 12px; border-radius: 10px; border: 1px solid #D9D4CB; font-size: 14px">
+          </form>
+          <div style="display: flex; flex-wrap: wrap; gap: 6px">
+            @if ($author)<a href="{{ $authorClearHref }}" class="btn-a" style="height: 36px; padding: 0 12px; border-radius: 10px; background: #141413; color: #FFFFFF; font-size: 13px; font-weight: 700">U-{{ $author }} 회원 글만 · 해제</a>@endif
+            <a href="{{ $stateHref }}" class="btn-a" style="height: 36px; padding: 0 12px; border-radius: 10px; border: 1px solid #E4E0D8; background: #FFFFFF; font-size: 13px; font-weight: 500; color: #141413">{{ $stateLabel }}</a>
+            <a href="{{ $sortHref }}" class="btn-a" style="height: 36px; padding: 0 12px; border-radius: 10px; border: 1px solid #E4E0D8; background: #FFFFFF; font-size: 13px; font-weight: 500; color: #141413">{{ $sortLabel }}</a>
+          </div>
+        </div>
+        <form method="POST" action="{{ $bulkAction }}" style="display: contents" data-bulk-form>
+          @csrf
+          @if ($canHide || $canDelete)
+            <div data-bulk-bar hidden style="margin: 14px 16px 0; padding: 12px 16px; border-radius: 12px; background: #141413; color: #FFFFFF; display: flex; flex-wrap: wrap; align-items: center; gap: 10px">
+              <span data-bulk-count style="flex: 1; font-size: 14px; font-weight: 700">0개 선택됨</span>
+              @if ($canHide)
+                <button type="submit" name="action" value="hide" style="height: 36px; padding: 0 14px; border-radius: 8px; border: 1px solid #3A3A3E; background: none; color: #FFFFFF; font-size: 13px; font-weight: 700">숨김</button>
+                <button type="submit" name="action" value="show" style="height: 36px; padding: 0 14px; border-radius: 8px; border: 1px solid #3A3A3E; background: none; color: #FFFFFF; font-size: 13px; font-weight: 700">다시 노출</button>
+              @endif
+              @if ($canDelete)
+                <button type="submit" name="action" value="delete" data-confirm="선택한 판매 글을 삭제할까요? 앱에서 바로 사라지고, 되돌리기는 최고 관리자만 할 수 있어요." style="height: 36px; padding: 0 14px; border-radius: 8px; border: 0; background: #FF5A36; color: #0E0E0F; font-size: 13px; font-weight: 700">삭제</button>
+              @endif
+            </div>
+          @endif
+          <div style="padding: 16px; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(220px, 100%), 1fr)); gap: 14px">
+            @forelse ($items as $it)
+              <article style="background: #FFFFFF; border: 1px solid #E4E0D8; border-radius: 16px; overflow: hidden; display: flex; flex-direction: column">
+                <div style="{{ $it['thumb'] }}">
+                  <a href="{{ $it['href'] }}" aria-label="{{ $it['title'] }} 상세" style="position: absolute; inset: 0">@if ($it['image'])<img src="{{ $it['image'] }}" alt="" loading="lazy" style="width: 100%; height: 100%; object-fit: cover">@endif</a>
+                  @if ($canHide || $canDelete)
+                    <label style="position: absolute; top: 10px; left: 10px; width: 32px; height: 32px; border-radius: 8px; background: rgba(255,255,255,0.92); display: flex; align-items: center; justify-content: center">
+                      <input type="checkbox" name="ids[]" value="{{ $it['id'] }}" data-bulk-check aria-label="{{ $it['aria'] }}" style="width: 18px; height: 18px; margin: 0; accent-color: #141413">
+                    </label>
+                  @endif
+                  <span style="{{ $it['pill'] }}; position: absolute; top: 14px; right: 10px">{{ $it['state'] }}</span>
+                </div>
+                <div style="padding: 14px; display: flex; flex-direction: column; gap: 6px">
+                  <span style="font-size: 12px; color: #66625B">{{ $it['kind'] }} · {{ $it['code'] }}</span>
+                  <a href="{{ $it['href'] }}" style="font-size: 14px; font-weight: 700; line-height: 1.4; color: #141413; text-decoration: none">{{ $it['title'] }}</a>
+                  <span style="font-size: 12px; color: #66625B"><a href="{{ $it['authorHref'] }}" style="color: #141413; font-weight: 700">{{ $it['author'] }}</a> · {{ $it['date'] }}</span>
+                  <span style="font-size: 12px; color: #55524C">{{ $it['meta'] }} · @if ($it['reportsHref'])<a href="{{ $it['reportsHref'] }}" style="color: #A3301A; font-weight: 700">신고 {{ $it['reports'] }}</a>@else 신고 {{ $it['reports'] }}@endif</span>
+                </div>
+              </article>
+            @empty
+              <p style="grid-column: 1 / -1; margin: 0; padding: 40px 16px; font-size: 14px; color: #66625B; text-align: center">조건에 맞는 판매 글이 없어요.</p>
+            @endforelse
+          </div>
+        </form>
+        <div style="padding: 0 20px 16px; display: flex; justify-content: space-between; align-items: center; font-size: 13px; color: #66625B"><span>{{ $totalLabel }}</span>@include('admin.partials.pages')</div>
+
+      @elseif ($tab === '검토 필요')
         <p style="margin: 0; padding: 12px 20px; font-size: 13px; color: #66625B; border-bottom: 1px solid #F0EDE7">금지 품목 감지 단어가 들어갔거나, 7일 안에 같은 제목으로 다시 올린 글이에요. 자동으로 숨기지 않아요. 확인하고 「문제없음」 또는 「숨김」을 골라 주세요.</p>
         @forelse ($review as $r)
           <div style="padding: 16px 20px; border-bottom: 1px solid #F0EDE7; display: flex; gap: 14px; align-items: flex-start; flex-wrap: wrap">

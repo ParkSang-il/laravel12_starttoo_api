@@ -209,8 +209,8 @@ final class AdminUi
                 'payments' => $count('starttoo_bookings'),
                 'ads' => $db->table('starttoo_ads')->whereNotNull('product')->where('created_at', '>=', $since)->count(),
                 'adSales' => $schema->hasTable('starttoo_ad_inquiries') ? $count('starttoo_ad_inquiries') : 0,
-                // 중고거래 관리: 오늘 새 판매 글 + 새 거래 채팅방
-                'used' => $schema->hasTable('starttoo_used_items') ? $count('starttoo_used_items') + $count('starttoo_used_rooms') : 0,
+                // 중고거래 관리: 오늘 새로 올라온 판매 글
+                'used' => $schema->hasTable('starttoo_used_items') ? $count('starttoo_used_items') : 0,
             ];
         });
     }

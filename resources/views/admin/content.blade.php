@@ -9,7 +9,7 @@
 @endphp
 
   <div style="flex: 999 1 560px; min-width: 0; padding: 28px clamp(16px, 3vw, 40px) 48px; box-sizing: border-box; display: flex; flex-direction: column; gap: 20px">
-    <a href="{{ $backHref }}" style="font-size: 13px; font-weight: 700; color: #66625B; text-decoration: none">← 게시물 · 작품 목록</a>
+    <a href="{{ $backHref }}" style="font-size: 13px; font-weight: 700; color: #66625B; text-decoration: none">{{ $backLabel }}</a>
     <header style="display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px">
       <div style="display: flex; flex-direction: column; gap: 6px; min-width: 0">
         <span style="font-size: 13px; color: #66625B">{{ $kind }} · <span style="font-family: ui-monospace, Menlo, monospace">{{ $code }}</span></span>

@@ -18,11 +18,16 @@ use Illuminate\View\View;
  * - 사기 의심: 판매자별 신호(30일 사기 신고 · 신규 작가 고가 글 · 선입금 · 계좌 문구)
  * - 거래 채팅: 모든 거래 채팅방. 열람 사유를 고르면 30분 동안 대화를 볼 수 있고, 열람마다 감사 로그 · 계좌 · 전화번호는 가린다
  * - 감지 단어: 금지 품목 감지 단어 더하기 · 빼기
- * 글 목록 · 숨김 · 다시 노출은 게시물 · 작품 「중고거래」 탭, 신고는 신고 · 차단, 이용 정지는 회원 상세에서 한다.
+ * - 판매 글: 전체 판매 글 카드 목록 · 숨김 · 다시 노출 · 삭제(게시물 · 작품에서 옮겨 옴)
+ * 신고는 신고 · 차단, 이용 정지는 회원 상세에서 한다.
  */
 class AdminUsedController extends AdminBaseController
 {
-    private const TABS = ['검토 필요', '사기 의심', '거래 채팅', '감지 단어'];
+    // 판매 글: 게시물 · 작품의 「중고거래」 탭을 옮겨 왔다(2026-12-08)
+    private const TABS = ['판매 글', '검토 필요', '사기 의심', '거래 채팅', '감지 단어'];
+    private const ITEM_STATES = ['전체', '판매 중', '예약 중', '거래 완료', '숨김', '삭제됨'];
+    private const ITEM_SORTS = ['최신 등록순', '신고 많은순'];
+    private const ITEM_PAGE = 24;
     private const CHAT_REASONS = ['신고 처리', '분쟁 조정', '사기 의심 확인'];
     private const CHAT_OPEN_MINUTES = 30;
     private const CATEGORY = ['machine' => '머신', 'power' => '파워', 'grip' => '그립·튜브', 'furniture' => '가구·조명', 'drawing' => '드로잉 도구', 'etc' => '기타'];
@@ -30,10 +35,11 @@ class AdminUsedController extends AdminBaseController
 
     public function index(Request $request): View
     {
-        $tab = in_array($request->query('tab'), self::TABS, true) ? (string) $request->query('tab') : '검토 필요';
+        $tab = in_array($request->query('tab'), self::TABS, true) ? (string) $request->query('tab') : '판매 글';
         $badges = Ui::navBadges();
-        $tabs = Ui::tabs(self::TABS, $tab, 'tab', ['sel', 'page', 'q']);
+        $tabs = Ui::tabs(self::TABS, $tab, 'tab', ['sel', 'page', 'q', 'state', 'sort', 'author', 'reason']);
         $data = match ($tab) {
+            '판매 글' => $this->items($request),
             '사기 의심' => ['signals' => $this->signals()],
             '거래 채팅' => $this->chats($request),
             '감지 단어' => ['words' => $this->db()->table('starttoo_used_watch_words')->orderBy('word')->get(['id', 'word', 'created_at'])
@@ -47,6 +53,86 @@ class AdminUsedController extends AdminBaseController
             'canBan' => $this->can($request, 'used.ban'),
             'wordAction' => route('admin.used.words.add'),
         ]);
+    }
+
+    /**
+     * 판매 글 목록(카드): 거래 상태 · 노출 상태 · 정렬 · 검색(제목 · 판매자 · 글 번호) · 회원 필터.
+     * 숨김 · 다시 노출 · 삭제는 게시물 · 작품과 같은 일괄 처리(contents.bulk, 키 used:번호)
+     */
+    private function items(Request $request): array
+    {
+        $state = in_array($request->query('state'), self::ITEM_STATES, true) ? (string) $request->query('state') : '전체';
+        $sort = in_array($request->query('sort'), self::ITEM_SORTS, true) ? (string) $request->query('sort') : '최신 등록순';
+        $term = trim((string) $request->query('q', ''));
+        $author = ctype_digit((string) $request->query('author', '')) ? (int) $request->query('author') : null;
+        $page = $this->page($request);
+        $q = $this->db()->table('starttoo_used_items as i')->join('starttoo_users as u', 'u.id', '=', 'i.user_id')
+            ->selectRaw("i.*, u.nickname,"
+                . " (select count(*) from starttoo_reports r where r.target_type = 'used' and r.target_id = i.id) as reports,"
+                . " (select count(*) from starttoo_reports r where r.target_type = 'used' and r.target_id = i.id and r.status = 'pending') as pending");
+        if ($author) $q->where('i.user_id', $author);
+        if ($term !== '') {
+            $like = '%' . addcslashes(mb_substr($term, 0, 40), '%_\\') . '%';
+            $id = ltrim($term, '#');
+            $q->where(function ($w) use ($like, $id) {
+                $w->where('i.title', 'like', $like)->orWhere('u.nickname', 'like', $like);
+                if (ctype_digit($id)) $w->orWhere('i.id', (int) $id);
+            });
+        }
+        match ($state) {
+            '판매 중' => $q->where('i.status', 'selling')->where('i.moderation_hidden', false),
+            '예약 중' => $q->where('i.status', 'reserved')->where('i.moderation_hidden', false),
+            '거래 완료' => $q->where('i.status', 'sold')->where('i.moderation_hidden', false),
+            '숨김' => $q->where('i.moderation_hidden', true)->whereNull('i.moderation_removed_at'),
+            '삭제됨' => $q->whereNotNull('i.moderation_removed_at'),
+            default => null,
+        };
+        $total = (clone $q)->count();
+        $sort === '신고 많은순' ? $q->orderByDesc('reports')->orderByDesc('i.id') : $q->orderByDesc('i.id');
+        $rows = $q->offset(($page - 1) * self::ITEM_PAGE)->limit(self::ITEM_PAGE)->get();
+
+        $urls = app(MediaUrls::class);
+        $tones = ['#D9D4CB', '#CFCAC1', '#E4E0D8', '#C9C4BA'];
+        $kinds = ['노출' => 'green', '검토 중' => 'amber', '숨김' => 'gray', '삭제됨' => 'gray', '판매자 숨김' => 'gray', '정지로 숨김' => 'gray'];
+        $items = [];
+        foreach ($rows->values() as $n => $i) {
+            $label = match (true) {
+                $i->moderation_removed_at !== null => '삭제됨',
+                (bool) $i->moderation_hidden => '숨김',
+                (int) $i->pending > 0 => '검토 중',
+                (bool) ($i->ban_hidden ?? false) => '정지로 숨김',
+                (bool) $i->owner_hidden => '판매자 숨김',
+                default => '노출',
+            };
+            $title = trim(preg_replace('/\s+/u', ' ', (string) $i->title)) ?: '(제목 없음)';
+            $items[] = [
+                'id' => "used:{$i->id}", 'code' => '#' . $i->id,
+                'kind' => '중고거래 · ' . (self::CATEGORY[$i->item_category] ?? $i->item_category),
+                'title' => mb_strimwidth($title, 0, 80, '…'), 'href' => Ui::contentUrl('used', $i->id),
+                'author' => $i->nickname ?? '-', 'authorHref' => Ui::memberUrl($i->user_id), 'date' => Ui::date($i->created_at, 'm.d'),
+                'state' => $label, 'pill' => Ui::pill($kinds[$label] ?? 'gray'),
+                'meta' => ((int) $i->price === 0 ? '나눔' : number_format((int) $i->price) . '원') . ' · ' . (self::STATUS[$i->status] ?? $i->status)
+                    . ' · 채팅 ' . number_format((int) $i->chat_count) . ' · 관심 ' . number_format((int) $i->like_count),
+                'reports' => number_format((int) $i->reports),
+                'reportsHref' => (int) $i->reports > 0 ? route('admin.reports', ['tab' => '전체', 'target' => "used:{$i->id}"]) : null,
+                'aria' => mb_strimwidth($title, 0, 40, '…') . ' 선택',
+                'image' => $urls->url((json_decode((string) $i->images, true) ?: [])[0] ?? null, 600),
+                'thumb' => 'position: relative; aspect-ratio: 4 / 3; overflow: hidden; background: ' . $tones[$n % 4],
+            ];
+        }
+        $cycle = fn (array $list, string $cur) => $list[(array_search($cur, $list, true) + 1) % count($list)];
+        return [
+            'items' => $items, 'q' => $term, 'author' => $author,
+            'stateLabel' => '상태: ' . $state,
+            'stateHref' => Ui::url(['state' => ($s = $cycle(self::ITEM_STATES, $state)) === '전체' ? null : $s, 'page' => null]),
+            'sortLabel' => $sort,
+            'sortHref' => Ui::url(['sort' => ($s = $cycle(self::ITEM_SORTS, $sort)) === '최신 등록순' ? null : $s, 'page' => null]),
+            'authorClearHref' => Ui::url(['author' => null, 'page' => null]),
+            'pages' => Ui::pages($page, false, (int) ceil($total / self::ITEM_PAGE)),
+            'totalLabel' => '총 ' . number_format($total) . '개',
+            'bulkAction' => route('admin.contents.bulk'),
+            'canHide' => $this->can($request, 'content.hide'), 'canDelete' => $this->can($request, 'content.delete'),
+        ];
     }
 
     /** 검토 필요 글(감지 단어 · 중복). 숨겨진 글은 빼고 최근 순 100개 */
@@ -74,7 +160,7 @@ class AdminUsedController extends AdminBaseController
     {
         return array_map(fn ($s) => $s + [
             'href' => Ui::memberUrl($s['user_id']) . '#used-ban',
-            'itemsHref' => route('admin.contents', ['tab' => '중고거래', 'author' => $s['user_id']]),
+            'itemsHref' => route('admin.used', ['author' => $s['user_id']]),
             'reportsHref' => Ui::memberReportsUrl($s['user_id']),
             'chatsHref' => route('admin.used', ['tab' => '거래 채팅', 'q' => 'U-' . $s['user_id']]),
         ], app(UsedOperations::class)->fraudSignals());

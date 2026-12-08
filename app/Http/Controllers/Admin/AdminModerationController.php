@@ -178,7 +178,8 @@ class AdminModerationController extends AdminBaseController
 
     // 무빙: 영상이 붙은 작품 · 도안 · 게시물(docs/video.md)
     // 중고거래(작가 전용 장비 거래): 기획안 「운영 콘솔」 — 새 메뉴 없이 이 화면의 탭으로
-    private const CONTENT_TABS = ['전체', '작품', '도안', '피팅 도안', '무빙', '게시물', '리뷰', '커뮤니티', '중고거래'];
+    // 중고거래 글은 「중고거래 관리 › 판매 글」에서 본다(2026-12-08 이동). 상세(contents.show)는 같이 쓴다
+    private const CONTENT_TABS = ['전체', '작품', '도안', '피팅 도안', '무빙', '게시물', '리뷰', '커뮤니티'];
     private const CONTENT_STATES = ['전체', '노출', '숨김', '삭제됨'];
     private const CONTENT_SORTS = ['최신 등록순', '신고 많은순'];
     private const CONTENT_PAGE = 24;
@@ -232,16 +233,6 @@ class AdminModerationController extends AdminBaseController
                     . " c.like_count as likes, 0 as fits, c.images as images,"
                     . " {$reports('community', 'c.id')} as reports, {$pending('community', 'c.id')} as pending");
             $parts[] = [$q, 'c.title', 'c.id', false, 'c.user_id'];
-        }
-        // 중고거래: 판매자 · 품목 · 가격 · 거래 상태 · 신고 수(kind 칸에 「품목|상태|가격」을 담는다)
-        if (in_array($tab, ['전체', '중고거래'], true)) {
-            $q = $db->table('starttoo_used_items as ui')->join('starttoo_users as u', 'u.id', '=', 'ui.user_id')
-                ->selectRaw("'used' as ctype, CAST(ui.id AS CHAR(36)) as cid, ui.title as title, ui.user_id as author_id, u.nickname as author, ui.created_at as created_at,"
-                    . " ui.moderation_hidden as hidden, ui.moderation_removed_at as removed_at, CONCAT(ui.item_category, '|', ui.status, '|', ui.price, '|', ui.owner_hidden) as kind,"
-                    . " 0 as fit_blocked, 0 as recommend_excluded,"
-                    . " ui.like_count as likes, ui.chat_count as fits, ui.images as images,"
-                    . " {$reports('used', 'ui.id')} as reports, {$pending('used', 'ui.id')} as pending");
-            $parts[] = [$q, 'ui.title', 'ui.id', false, 'ui.user_id'];
         }
         $out = [];
         foreach ($parts as [$q, $titleCol, $idCol, $uuid, $authorCol]) {
@@ -317,15 +308,6 @@ class AdminModerationController extends AdminBaseController
                 default => '노출',
             };
             $kind = $x->ctype === 'artwork' ? ($x->kind === 'design' ? ($isFit ? '피팅 도안' : '도안') : '작품') : self::KIND_LABEL[$x->ctype];
-            // 중고거래: 「중고거래 · 머신」 · 가격 · 거래 상태 · 채팅 · 관심, 판매자가 숨긴 글은 「판매자 숨김」
-            $used = null;
-            if ($x->ctype === 'used') {
-                [$cat, $st, $price, $ownerHidden] = array_pad(explode('|', (string) $x->kind), 4, '');
-                $kind = '중고거래 · ' . (self::USED_CATEGORY[$cat] ?? $cat);
-                $used = ((int) $price === 0 ? '나눔' : number_format((int) $price) . '원') . ' · ' . (self::USED_STATUS[$st] ?? $st)
-                    . ' · 채팅 ' . number_format((int) $x->fits) . ' · 관심 ' . number_format((int) $x->likes);
-                if ($label === '노출' && $ownerHidden === '1') $label = '판매자 숨김';
-            }
             $video = $videos["{$x->ctype}:{$x->cid}"] ?? null;
             if ($video) $kind = '무빙 · ' . $kind;
             $title = trim(preg_replace('/\s+/u', ' ', (string) $x->title)) ?: '(내용 없음)';
@@ -339,7 +321,7 @@ class AdminModerationController extends AdminBaseController
                 // 공개 미리보기(앱 밖 공유 페이지): 숨김이 아닌 작품 · 게시물 · 커뮤니티 글만
                 'publicHref' => !$x->hidden ? Ui::publicUrl($x->ctype, $x->cid) : null,
                 'state' => $label, 'pill' => Ui::pill($kinds[$label] ?? 'gray'),
-                'likesLabel' => $used ?? ($isFit ? '피팅 ' . number_format((int) $x->fits) . '회' : ($x->ctype === 'review' ? '도움 ' : '좋아요 ') . number_format((int) $x->likes)),
+                'likesLabel' => ($isFit ? '피팅 ' . number_format((int) $x->fits) . '회' : ($x->ctype === 'review' ? '도움 ' : '좋아요 ') . number_format((int) $x->likes)),
                 'reports' => number_format((int) $x->reports),
                 'reportsHref' => (int) $x->reports > 0 ? route('admin.reports', ['tab' => '전체', 'target' => "{$x->ctype}:{$x->cid}"]) : null,
                 'aria' => mb_strimwidth($title, 0, 40, '…') . ' 선택',
@@ -493,7 +475,8 @@ class AdminModerationController extends AdminBaseController
             'meta' => $meta,
             'author' => ($author->nickname ?? '-') . ' (U-' . $authorId . ')' . (($author->status ?? '') === 'withdrawn' ? ' · 탈퇴' : ''),
             'authorHref' => Ui::memberUrl($authorId),
-            'authorItemsHref' => route('admin.contents', ['tab' => ['artwork' => '전체', 'post' => '게시물', 'review' => '리뷰', 'community' => '커뮤니티', 'used' => '중고거래'][$type], 'author' => $authorId]),
+            'authorItemsHref' => $type === 'used' ? route('admin.used', ['author' => $authorId])
+                : route('admin.contents', ['tab' => ['artwork' => '전체', 'post' => '게시물', 'review' => '리뷰', 'community' => '커뮤니티'][$type], 'author' => $authorId]),
             'created' => Ui::date($row->created_at, 'Y.m.d H:i'),
             'updated' => isset($row->updated_at) && $row->updated_at ? Ui::date($row->updated_at, 'Y.m.d H:i') : null,
             'state' => $label, 'pill' => Ui::pill(['노출' => 'green', '숨김' => 'gray', '삭제됨' => 'gray'][$label]),
@@ -501,7 +484,10 @@ class AdminModerationController extends AdminBaseController
             'publicHref' => !$row->moderation_hidden ? Ui::publicUrl($type, $id) : null,
             'videoHref' => $video ? route('admin.videos.play', $video) : null,
             'reports' => $reports,
-            'backHref' => url()->previous() !== url()->current() && str_contains(url()->previous(), '/contents') ? url()->previous() : route('admin.contents'),
+            // 중고거래 글은 「중고거래 관리」로 돌아간다
+            'backHref' => url()->previous() !== url()->current() && str_contains(url()->previous(), $type === 'used' ? '/used' : '/contents')
+                ? url()->previous() : ($type === 'used' ? route('admin.used') : route('admin.contents')),
+            'backLabel' => $type === 'used' ? '← 중고거래 관리' : '← 게시물 · 작품 목록',
             'can' => [
                 'hide' => $this->can($request, 'content.hide'),
                 'delete' => $this->can($request, 'content.delete') && $removed === null,
