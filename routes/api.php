@@ -18,6 +18,7 @@ require __DIR__.'/starttoo_booking.php';
 require __DIR__.'/starttoo_fit.php';
 require __DIR__.'/starttoo_reviews.php';
 require __DIR__.'/starttoo_community.php';
+require __DIR__.'/starttoo_used.php';
 require __DIR__.'/starttoo_ads.php';
 require __DIR__.'/starttoo_announcements.php';
 require __DIR__.'/starttoo_inquiries.php';

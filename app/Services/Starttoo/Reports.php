@@ -14,15 +14,17 @@ class Reports
         $viewer = (int) $artworks->ready($token, $sessions)['account']['id'];
         if (is_string($input['details'] ?? null)) $input['details'] = trim($input['details']);
         $validator = Validator::make($input, [
-            'target_type' => ['required', Rule::in(['user', 'artwork', 'post', 'comment', 'post_comment', 'message', 'consultation', 'review', 'community', 'community_comment'])], 'target_id' => ['required', 'string', 'max:36'],
+            'target_type' => ['required', Rule::in(['user', 'artwork', 'post', 'comment', 'post_comment', 'message', 'consultation', 'review', 'community', 'community_comment', 'used', 'used_message'])], 'target_id' => ['required', 'string', 'max:36'],
             // child: 아동 · 청소년 안전(미성년자 성적 콘텐츠 · 착취 · 미성년자 시술 등) — Google Play 아동 안전 표준(CSAE)
-            'reason' => ['required', Rule::in(['spam', 'harassment', 'sexual', 'child', 'violence', 'illegal', 'rights', 'fraud', 'privacy', 'other'])],
+            // banned_item: 중고거래 금지 품목(중고거래 글에서만). 사기 · 미입금 · 미발송은 fraud 로 받는다.
+            'reason' => ['required', Rule::in(['spam', 'harassment', 'sexual', 'child', 'violence', 'illegal', 'rights', 'fraud', 'privacy', 'other', 'banned_item'])],
             'details' => ['required_if:reason,other', 'nullable', 'string', 'max:1000'], 'request_key' => ['required', 'uuid'],
         ]);
         if ($validator->fails()) $this->fail(422, 'INVALID_REPORT', '신고 대상·사유와 내용을 확인해주세요.');
         $input = $validator->validated();
         $type = $input['target_type'];
-        $numeric = ['user', 'comment', 'post_comment', 'message', 'consultation', 'review', 'community', 'community_comment'];
+        $numeric = ['user', 'comment', 'post_comment', 'message', 'consultation', 'review', 'community', 'community_comment', 'used', 'used_message'];
+        if ($input['reason'] === 'banned_item' && $type !== 'used') $this->fail(422, 'INVALID_REPORT', '신고 사유를 확인해주세요.');
         if ((in_array($type, $numeric, true) && (!ctype_digit($input['target_id']) || (int) $input['target_id'] < 1))
             || (in_array($type, ['artwork', 'post'], true) && Validator::make(['id' => $input['target_id']], ['id' => ['uuid']])->fails())) {
             $this->fail(422, 'INVALID_REPORT', '신고 대상을 확인해주세요.');
@@ -37,9 +39,19 @@ class Reports
             $room = app(Consultations::class)->room($viewer, (int) $message->consultation_id);
         } elseif ($type === 'consultation') {
             $room = app(Consultations::class)->room($viewer, (int) $input['target_id']);
+        } elseif ($type === 'used_message') {
+            // 거래 채팅 메시지: 참여자만 신고할 수 있다
+            $message = $db->table('starttoo_used_messages')->where('id', $input['target_id'])->first();
+            if (!$message || $message->sender_id === null) $this->fail(404, 'MESSAGE_NOT_FOUND', '메시지를 찾을 수 없어요.');
+            app(UsedChats::class)->room($viewer, (int) $message->room_id);
+        } elseif ($type === 'used') {
+            // 중고거래 글: 볼 수 있는 승인 작가만
+            app(UsedTrades::class)->assertArtist($viewer);
+            app(UsedTrades::class)->visible($viewer, (int) $input['target_id']);
         }
         $subject = match ($type) {
-            'message' => $message->sender_id,
+            'message', 'used_message' => $message->sender_id,
+            'used' => $db->table('starttoo_used_items')->where('id', $input['target_id'])->where('moderation_hidden', false)->value('user_id'),
             'consultation' => (int) $room->customer_id === $viewer ? (int) $room->artist_id : (int) $room->customer_id,
             'user' => (int) $input['target_id'],
             // 리뷰: 대상은 리뷰를 쓴 회원(작가도 자기 상점 리뷰를 신고할 수 있다)
@@ -86,6 +98,20 @@ class Reports
                 $comment = $db->table('starttoo_community_comments')->where('id', $input['target_id'])->lockForUpdate()->first();
                 if (!$comment || $comment->moderation_hidden) $this->fail(404, 'COMMENT_NOT_FOUND', '댓글을 찾을 수 없어요.');
                 $snapshot = ['id' => (int) $comment->id, 'post_id' => (int) $comment->post_id, 'content' => $comment->content, 'author_id' => $subject];
+            } elseif ($type === 'used') {
+                $item = $db->table('starttoo_used_items')->where('id', $input['target_id'])->lockForUpdate()->first();
+                if (!$item || $item->moderation_hidden) $this->fail(404, 'USED_NOT_FOUND', '글을 찾을 수 없어요.');
+                $snapshot = ['id' => (int) $item->id, 'title' => $item->title, 'content' => $item->content, 'item_category' => $item->item_category,
+                    'price' => (int) $item->price, 'images' => json_decode((string) $item->images, true), 'author_id' => $subject];
+            } elseif ($type === 'used_message') {
+                // 검토용: 메시지와 그 방의 최근 거래 채팅 30건(텍스트 · 종류만)
+                $m = $db->table('starttoo_used_messages')->where('id', $input['target_id'])->first();
+                $recent = $db->table('starttoo_used_messages')->where('room_id', $m->room_id)->orderByDesc('id')->limit(30)
+                    ->get(['id', 'sender_id', 'kind', 'body', 'created_at'])->reverse()->values();
+                $snapshot = ['id' => (int) $m->id, 'room_id' => (int) $m->room_id, 'kind' => $m->kind, 'body' => $m->body, 'payload' => $m->payload,
+                    'created_at' => (string) $m->created_at, 'author_id' => $subject,
+                    'messages' => $recent->map(fn ($r) => ['id' => (int) $r->id, 'sender_id' => $r->sender_id === null ? null : (int) $r->sender_id,
+                        'kind' => $r->kind, 'body' => $r->body, 'created_at' => (string) $r->created_at])->all()];
             } elseif ($type === 'user') {
                 $user = app(PublicProfiles::class)->user($subject, $viewer);
                 $snapshot = ['id' => $subject, 'nickname' => $user->nickname, 'bio' => $user->bio ?? ''];
@@ -222,7 +248,8 @@ class Reports
         return match ($type) { 'user' => 'starttoo_users', 'post' => 'starttoo_posts', 'comment' => 'starttoo_artwork_comments',
             'post_comment' => 'starttoo_post_comments', 'message' => 'starttoo_messages', 'consultation' => 'starttoo_consultations',
             'review' => 'starttoo_reviews', 'community' => 'starttoo_community_posts',
-            'community_comment' => 'starttoo_community_comments', default => 'starttoo_artworks' };
+            'community_comment' => 'starttoo_community_comments', 'used' => 'starttoo_used_items',
+            'used_message' => 'starttoo_used_messages', default => 'starttoo_artworks' };
     }
 
     /**

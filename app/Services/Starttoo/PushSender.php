@@ -25,11 +25,16 @@ class PushSender
                 $locked = $db->table('starttoo_push_outbox')->where('id', $box->id)->lockForUpdate()->first();
                 if (!$locked || $locked->expanded_at !== null) return;
                 // 상담 메시지는 받는 사람(보낸 사람이 아닌 참여자)에게 보낸다.
+                // 거래 채팅 메시지도 받는 사람(판매자 · 문의자 중 보낸 사람이 아닌 쪽)에게 보낸다.
                 $n = $locked->message_id
                     ? $db->table('starttoo_messages as m')->join('starttoo_consultations as c', 'c.id', '=', 'm.consultation_id')
                         ->where('m.id', $locked->message_id)
                         ->selectRaw('m.created_at, CASE WHEN m.sender_id = c.customer_id THEN c.artist_id ELSE c.customer_id END as user_id')->first()
-                    : $db->table('starttoo_notifications')->where('id', $box->notification_id)->first();
+                    : (($locked->used_message_id ?? null)
+                        ? $db->table('starttoo_used_messages as m')->join('starttoo_used_rooms as r', 'r.id', '=', 'm.room_id')
+                            ->where('m.id', $locked->used_message_id)
+                            ->selectRaw('m.created_at, CASE WHEN m.sender_id = r.seller_id THEN r.buyer_id ELSE r.seller_id END as user_id')->first()
+                        : $db->table('starttoo_notifications')->where('id', $box->notification_id)->first());
                 if ($n && $n->created_at >= now()->subDay()->toDateTimeString()) {
                     $devices = $db->table('starttoo_push_devices as d')->join('starttoo_auth_sessions as s', 's.id', '=', 'd.session_id')
                         ->where('d.user_id', $n->user_id)->where('s.created_at', '<=', $n->created_at)->get(['d.*']);
@@ -88,6 +93,7 @@ class PushSender
         }
         $boxForLog = $db->table('starttoo_push_outbox')->where('id', $job->outbox_id)->first();
         if ($boxForLog && $boxForLog->message_id) return $this->deliverChat($job, $boxForLog, $key);
+        if ($boxForLog && ($boxForLog->used_message_id ?? null)) return $this->deliverUsedChat($job, $boxForLog, $key);
         $audit = app(PushAudit::class);
         $deviceForLog = $db->table('starttoo_push_devices')->where('id', $job->device_id)->first();
         $log = $audit->begin('notification', (string) ($boxForLog->notification_id ?? $job->outbox_id), (int) $id,
@@ -129,6 +135,9 @@ class PushSender
                     'inquiry_answer' => '1:1 문의에 답변이 달렸어요.',
                     'video' => '무빙 소식이 있어요.',
                     'sanction' => '운영 정책 안내가 있어요.',
+                    'used_keyword' => '키워드에 맞는 중고거래 새 글이 올라왔어요.',
+                    'used_price' => '관심 중고거래 글의 가격이 내려갔어요.',
+                    'used_back' => '관심 중고거래 글이 다시 판매 중이에요.',
                     default => '새 알림이 있어요.',
                 };
                 // 이력에는 본문 원문 대신 안내 문구만 남긴다.
@@ -251,6 +260,80 @@ class PushSender
                 $message = [
                     'notification' => ['title' => $title, 'body' => $body],
                     'data' => ['type' => 'chat', 'consultation_id' => (string) $room->id, 'message_id' => (string) $m->id, 'recipient_id' => (string) $device->user_id],
+                    'android' => ['priority' => 'high', 'ttl' => '3600s', 'notification' => ['channel_id' => 'starttoo_chat_v2', 'tag' => $tag, 'icon' => 'ic_stat_starttoo',
+                        'default_sound' => true, 'default_vibrate_timings' => true]],
+                    'apns' => ['headers' => ['apns-push-type' => 'alert', 'apns-priority' => '10', 'apns-collapse-id' => $tag],
+                        'payload' => ['aps' => ['sound' => 'default', 'thread-id' => $tag]]],
+                ];
+                $result = app('starttoo.fcm')->send(Crypt::decryptString($device->token_ciphertext), $message);
+            }
+            if ($result['state'] === 'invalid' && $device) {
+                $db->table('starttoo_push_devices')->where('id', $device->id)->where('token_hash', $job->token_hash)->delete();
+            }
+            $audit->finish($log, $result);
+            $retry = $eligible && $result['state'] === 'retry' && $job->attempts < 7;
+            $delay = max((int) ($result['delay'] ?? 60), min(3600, 60 * (2 ** min(6, $job->attempts))));
+            $db->table('starttoo_push_deliveries')->where('id', $id)->where('lease_key', $key)->update([
+                'state' => $retry ? 'pending' : ($result['state'] === 'sent' ? 'sent' : ($result['state'] === 'skipped' ? 'skipped' : 'failed')),
+                'available_at' => now()->addSeconds($delay), 'lease_key' => null, 'leased_until' => null,
+            ]);
+            return $retry ? $delay : null;
+        } catch (\Throwable $e) {
+            $audit->finish($log, ['state' => 'exception', 'code' => 'WORKER_EXCEPTION']);
+            $db->table('starttoo_push_deliveries')->where('id', $id)->where('lease_key', $key)->update([
+                'state' => 'pending', 'available_at' => now()->addMinute(), 'lease_key' => null, 'leased_until' => null,
+            ]);
+            throw $e;
+        }
+    }
+
+    /**
+     * 거래 채팅(중고거래) 메시지 푸시. 상담 채팅 푸시와 같고, 「거래 채팅」 설정(trade)을 따른다.
+     * 같은 방 알림은 tag로 하나만 남긴다. 앱은 data.type = used_chat 으로 거래 채팅방을 연다.
+     */
+    private function deliverUsedChat(object $job, object $box, string $key): ?int
+    {
+        $db = $this->db();
+        $id = (int) $job->id;
+        $device = $db->table('starttoo_push_devices')->where('id', $job->device_id)->first();
+        $audit = app(PushAudit::class);
+        $log = $audit->begin('used_chat', (string) $box->used_message_id, $id, $device ? (int) $device->user_id : null, (int) $job->device_id,
+            $device->platform ?? null, (int) $job->attempts + 1);
+        try {
+            $device = $db->table('starttoo_push_devices as d')->join('starttoo_auth_sessions as s', 's.id', '=', 'd.session_id')
+                ->join('starttoo_users as u', 'u.id', '=', 'd.user_id')
+                ->where('d.id', $job->device_id)->where('d.session_id', $job->session_id)->where('d.token_hash', $job->token_hash)
+                ->whereColumn('s.user_id', 'd.user_id')->whereNull('s.revoked_at')->where('s.idle_expires_at', '>', now())->where('s.absolute_expires_at', '>', now())
+                ->where('u.status', 'active')->where('u.moderation_hidden', false)->first(['d.*']);
+            $m = $db->table('starttoo_used_messages')->where('id', $box->used_message_id)->first();
+            $room = $m ? $db->table('starttoo_used_rooms')->where('id', $m->room_id)->first() : null;
+            $result = ['state' => 'skipped', 'code' => 'RECIPIENT_OR_MESSAGE_UNAVAILABLE'];
+            $eligible = false;
+            if ($device && $m && $room && $m->sender_id !== null && $m->created_at >= now()->subDay()->toDateTimeString()) {
+                $recipient = (int) $device->user_id;
+                $isSeller = (int) $room->seller_id === $recipient;
+                $participant = $isSeller || (int) $room->buyer_id === $recipient;
+                $read = (int) ($isSeller ? $room->seller_last_read_id : $room->buyer_last_read_id) >= (int) $m->id;
+                $eligible = $participant && $recipient !== (int) $m->sender_id && !$read
+                    && !app(Blocks::class)->between($recipient, (int) $m->sender_id)
+                    && app(UserPreferences::class)->get($recipient)['values']['trade'];
+                if ($participant && $read) $result['code'] = 'ALREADY_READ';
+            }
+            if ($eligible) {
+                $sender = $db->table('starttoo_users')->where('id', $m->sender_id)->first(['nickname', 'display_name']);
+                $item = $db->table('starttoo_used_items')->where('id', $room->item_id)->value('title');
+                $title = $sender ? Str::limit($sender->nickname ?: ($sender->display_name ?: '스타투'), 20, '…') : '스타투';
+                if ($item) $title .= ' · '.Str::limit($this->multiline((string) $item), 20, '…');
+                $body = match ($m->kind) {
+                    'text' => Str::limit($this->multiline((string) $m->body), 120, '…'),
+                    'image' => '사진을 보냈어요.',
+                    default => '새 메시지가 있어요.',
+                };
+                $db->table('starttoo_push_logs')->where('id', $log)->update(['kind' => 'used_chat', 'title_snapshot' => '스타투', 'body_snapshot' => '새 거래 메시지']);
+                $tag = 'starttoo:used_chat:'.$room->id;
+                $message = [
+                    'notification' => ['title' => $title, 'body' => $body],
+                    'data' => ['type' => 'used_chat', 'room_id' => (string) $room->id, 'message_id' => (string) $m->id, 'recipient_id' => (string) $device->user_id],
                     'android' => ['priority' => 'high', 'ttl' => '3600s', 'notification' => ['channel_id' => 'starttoo_chat_v2', 'tag' => $tag, 'icon' => 'ic_stat_starttoo',
                         'default_sound' => true, 'default_vibrate_timings' => true]],
                     'apns' => ['headers' => ['apns-push-type' => 'alert', 'apns-priority' => '10', 'apns-collapse-id' => $tag],
@@ -449,6 +532,17 @@ class PushSender
             $reply = $n->kind === 'comm_reply';
             return [$reply ? '↩️ 새 답글' : '💬 새 댓글', $text !== '' ? "{$name}: ".Str::limit($text, 80, '…')
                 : ($reply ? "{$name}님이 회원님의 댓글에 답글을 남겼어요." : "{$name}님이 회원님의 글에 댓글을 남겼어요.")];
+        }
+        // 중고거래: 키워드 새 글 · 관심 글 가격 내림 · 다시 판매 중
+        if (in_array($n->kind, Notifications::USED_KINDS, true)) {
+            $item = $db->table('starttoo_used_items')->where('id', $n->target_id)->first(['title', 'price']);
+            $title = $item ? Str::limit($this->multiline((string) $item->title), 40, '…') : '';
+            $price = $item ? ((int) $item->price === 0 ? '나눔' : number_format((int) $item->price).'원') : '';
+            return match ($n->kind) {
+                'used_keyword' => ['🔔 「'.Str::limit((string) $n->variant, 20, '…').'」 새 글', $title !== '' ? "{$title} · {$price}" : '키워드에 맞는 새 글이 올라왔어요.'],
+                'used_price' => ['💸 가격 내림', $title !== '' ? "「{$title}」 {$price}으로 내려갔어요." : '관심 글의 가격이 내려갔어요.'],
+                default => ['🔁 다시 판매 중', $title !== '' ? "「{$title}」 다시 판매 중이에요." : '관심 글이 다시 판매 중이에요.'],
+            };
         }
         if ($n->kind === 'comm_like') {
             $title = Str::limit($this->multiline((string) $db->table('starttoo_community_posts')->where('id', $n->target_id)->value('title')), 40, '…');

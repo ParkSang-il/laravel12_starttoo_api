@@ -8,7 +8,9 @@ use Illuminate\Support\Facades\Validator;
 
 class UserPreferences
 {
-    public const DEFAULTS = ['chat' => true, 'booking' => true, 'social' => true, 'shopNews' => true, 'privateSave' => false, 'dm' => true];
+    /** trade: 거래 채팅 푸시 · used: 중고거래 알림(키워드 · 관심 글 가격 내림 · 다시 판매 중) */
+    public const DEFAULTS = ['chat' => true, 'booking' => true, 'social' => true, 'shopNews' => true, 'privateSave' => false, 'dm' => true,
+        'trade' => true, 'used' => true];
 
     public function get(int $user): array
     {
@@ -30,6 +32,8 @@ class UserPreferences
         $values = $this->get($user)['values'];
         // 예약 알림(이벤트 · 리마인더)은 「예약 알림」 설정을 따른다
         if (str_starts_with($kind, 'booking_')) return $values['booking'];
+        // 중고거래 알림(키워드 · 가격 내림 · 다시 판매 중)은 「중고거래 알림」 설정을 따른다
+        if (str_starts_with($kind, 'used_')) return $values['used'];
         return $kind === 'shop_news' ? $values['shopNews'] : $values['social'];
     }
 
@@ -68,7 +72,7 @@ class UserPreferences
 
     public function change(int $user, array $input): array
     {
-        if (Validator::make($input, ['key' => ['required', 'in:chat,booking,social,shopNews,mkt,privateSave,dm'], 'value' => ['required', 'boolean'],
+        if (Validator::make($input, ['key' => ['required', 'in:chat,booking,social,shopNews,mkt,privateSave,dm,trade,used'], 'value' => ['required', 'boolean'],
             'version' => ['required', 'integer', 'min:0'], 'request_key' => ['required', 'uuid']])->fails() || !is_bool($input['value'] ?? null)) $this->fail(422, 'INVALID_PREFERENCES', '설정 값을 확인해주세요.');
         $db = app(ProjectDatabase::class)->database();
         return $db->transaction(function () use ($db, $user, $input) {

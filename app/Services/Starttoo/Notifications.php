@@ -65,7 +65,8 @@ class Notifications
 
     /** 이전 버전 앱이 모르는 알림 종류(notices=1을 보낸 앱에만 목록에 준다). */
     public const NEW_KINDS = ['artist_review', 'shop_news', 'fit_result', 'review_new', 'review_reply', 'comm_comment', 'comm_like', 'comm_reply',
-        'booking_event', 'booking_remind', 'report_result', 'sanction', 'ad_review', 'inquiry_answer', 'video', 'feature'];
+        'booking_event', 'booking_remind', 'report_result', 'sanction', 'ad_review', 'inquiry_answer', 'video', 'feature',
+        'used_keyword', 'used_price', 'used_back'];
 
     /**
      * Phase 5 알림(소셜 알림 설정을 따른다). 목록에는 notices=3 을 보낸 앱에만 준다.
@@ -75,6 +76,12 @@ class Notifications
      * comm_reply: 내 커뮤니티 댓글에 새 답글(대상 = 글, comment_id = 답글)
      */
     public const PHASE5_KINDS = ['review_new', 'review_reply', 'comm_comment', 'comm_like', 'comm_reply'];
+
+    /**
+     * 중고거래 알림(「중고거래 알림」 설정을 따른다, 대상 = 판매 글 번호, actor = 판매자). 목록에는 notices=11 을 보낸 앱에만 준다.
+     * used_keyword: 내 키워드에 맞는 새 글(variant = 키워드) · used_price: 관심 글 가격 내림 · used_back: 관심 글이 다시 판매 중
+     */
+    public const USED_KINDS = ['used_keyword', 'used_price', 'used_back'];
 
     /**
      * 안내 알림. 소셜 알림 설정과 관계없이 보낸다(계정·심사 안내).
@@ -174,6 +181,15 @@ class Notifications
                             ->where('nlp.user_id', $viewer)->where('nlp.moderation_hidden', false);
                     });
             });
+            // 중고거래: 판매자가 올린 글이 아직 공개 중이고, 받는 회원이 승인 작가일 때만(작가 전용)
+            $targets->orWhere(function ($used) use ($viewer) {
+                $used->whereIn('n.kind', self::USED_KINDS)->where('n.target_type', 'used')
+                    ->whereExists(fn ($i) => $i->selectRaw('1')->from('starttoo_used_items as nui')
+                        ->whereRaw('nui.id = CAST(n.target_id AS UNSIGNED)')->whereColumn('nui.user_id', 'n.actor_id')
+                        ->where('nui.moderation_hidden', false)->where('nui.owner_hidden', false))
+                    ->whereExists(fn ($u) => $u->selectRaw('1')->from('starttoo_users as nuu')->where('nuu.id', $viewer)->where('nuu.artist_status', 'approved'))
+                    ->whereExists(fn ($s) => $s->selectRaw('1')->from('starttoo_users as nus')->whereColumn('nus.id', 'n.actor_id')->where('nus.artist_status', 'approved'));
+            });
             foreach (['artwork' => 'a', 'post' => 'p'] as $type => $alias) {
                 $targets->orWhere(function ($content) use ($viewer, $type, $alias) {
                     $source = $type === 'artwork' ? app(Artworks::class) : app(Posts::class);
@@ -241,7 +257,7 @@ class Notifications
     {
         if (Validator::make($input, ['filter' => ['nullable', 'in:all,reservation,social,notice'], 'cursor' => ['nullable', 'string', 'max:512'],
             // 5: 운영 제재 안내(sanction)까지 처리하는 앱
-            'notices' => ['nullable', 'in:0,1,2,3,4,5,6,7,8,9,10']])->fails()) $this->fail(422, 'INVALID_NOTIFICATIONS', '알림 조회 조건을 확인해주세요.');
+            'notices' => ['nullable', 'in:0,1,2,3,4,5,6,7,8,9,10,11']])->fails()) $this->fail(422, 'INVALID_NOTIFICATIONS', '알림 조회 조건을 확인해주세요.');
         $filter = $input['filter'] ?? 'all';
         // 안내 알림을 모르는 이전 앱은 목록 전체를 버리므로 notices=1을 보낸 앱에만 준다.
         // AI 결과 알림(fit_result)은 notices=2 를 보낸 앱에만 준다.
@@ -265,6 +281,8 @@ class Notifications
         if ($level < 9) $q->whereRaw("not (n.kind = 'sanction' and coalesce(n.variant, '') = 'comment_removed')");
         // 특집 제안 · 게시 알림(feature)은 notices=10 을 보낸 앱에만 준다.
         if ($level < 10) $q->where('n.kind', '<>', 'feature');
+        // 중고거래 알림(키워드 · 가격 내림 · 다시 판매 중)은 notices=11 을 보낸 앱에만 준다.
+        if ($level < 11) $q->whereNotIn('n.kind', self::USED_KINDS);
         if ($filter === 'reservation') $q->whereIn('n.kind', self::BOOKING_KINDS);
         elseif ($filter === 'notice') $notices ? $q->whereIn('n.kind', self::NOTICE_KINDS) : $q->whereRaw('1 = 0');
         elseif ($filter === 'social') $q->whereNotIn('n.kind', $notices ? [...self::NOTICE_KINDS, ...self::BOOKING_KINDS] : self::NEW_KINDS);

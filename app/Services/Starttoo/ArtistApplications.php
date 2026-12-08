@@ -177,6 +177,8 @@ class ArtistApplications
         $bookings = $consultations = $ads = 0;
         try { $bookings = app(Bookings::class)->cancelForRevokedArtist($userId); } catch (\Throwable $e) { report($e); }
         try { $consultations = app(Consultations::class)->closeForRevokedArtist($userId); } catch (\Throwable $e) { report($e); }
+        // 중고거래 판매 글은 숨김으로(다시 승인돼도 판매자가 직접 연다). 거래 채팅은 판매자 자격이 없으면 읽기 전용이 된다.
+        try { app(UsedTrades::class)->hideForRevokedArtist($userId); } catch (\Throwable $e) { report($e); }
         $adService = app(ArtistAds::class);
         foreach ($this->db()->table('starttoo_ads')->where('artist_id', $userId)->whereNotNull('product')->get() as $ad) {
             try {
