@@ -23,6 +23,9 @@ class Moderation
         'comment' => ['table' => 'starttoo_artwork_comments', 'uuid' => false, 'versioned' => false],
         'post_comment' => ['table' => 'starttoo_post_comments', 'uuid' => false, 'versioned' => false],
         'community_comment' => ['table' => 'starttoo_community_comments', 'uuid' => false, 'versioned' => false],
+        // 중고거래 글 · 거래 채팅 메시지(콘솔 「중고거래」 탭 · 신고 처리)
+        'used' => ['table' => 'starttoo_used_items', 'uuid' => false, 'versioned' => false],
+        'used_message' => ['table' => 'starttoo_used_messages', 'uuid' => false, 'versioned' => false],
     ];
     public const COMMENT_TYPES = ['comment', 'post_comment', 'community_comment'];
     public const ACTIONS = ['hide', 'show', 'delete', 'unrecommend', 'recommend', 'fit_block', 'fit_allow'];
@@ -67,7 +70,8 @@ class Moderation
             };
             if ($values === null) return false;
             if ($def['versioned'] && array_key_exists('moderation_hidden', $values)) $values['version'] = (int) $row->version + 1;
-            $db->table($def['table'])->where('id', $id)->update($values + ['updated_at' => $row->updated_at]);
+            // 거래 채팅 메시지 표에는 updated_at 칸이 없다
+            $db->table($def['table'])->where('id', $id)->update($values + (property_exists($row, 'updated_at') ? ['updated_at' => $row->updated_at] : []));
             $before = array_intersect_key((array) $row, $values);
             $db->table('starttoo_safety_audits')->insert([
                 'actor_type' => 'operator', 'operator' => mb_substr($operator, 0, 100), 'target_type' => $type, 'target_id' => (string) $id,
@@ -76,6 +80,13 @@ class Moderation
             ]);
             // 커뮤니티 글의 댓글 수는 저장된 칸이라 숨김 · 노출이 바뀌면 다시 센다(앱 Community::recount 와 같은 기준)
             if ($type === 'community_comment') self::recountCommunity((int) $row->post_id);
+            // 중고거래 글을 숨기거나 다시 열면 거래 채팅방(읽기 전용 여부 · 상단 카드)이 바로 바뀌게 알린다
+            if ($type === 'used') {
+                $itemId = (int) $id;
+                $db->afterCommit(function () use ($itemId) {
+                    try { app(UsedChats::class)->itemChanged($itemId); } catch (\Throwable $e) { report($e); }
+                });
+            }
             return true;
         }, 3);
     }

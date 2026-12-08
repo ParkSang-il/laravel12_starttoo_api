@@ -27,7 +27,7 @@
                 <tr style="{{ $r['rowStyle'] }}">
                   <td style="padding: 14px 16px; font-size: 14px; border-bottom: 1px solid #F0EDE7; white-space: nowrap; color: #66625B">{{ $r['date'] }}</td>
                   <td style="padding: 14px 16px; font-size: 14px; border-bottom: 1px solid #F0EDE7; white-space: nowrap">{{ $r['type'] }}</td>
-                  <td style="padding: 14px 16px; font-size: 14px; border-bottom: 1px solid #F0EDE7; white-space: nowrap; font-weight: 700"><a href="{{ $r['href'] }}" class="btn-a" style="padding: 0; border: 0; background: none; font-size: 14px; font-weight: 700; color: #141413; text-align: left">{{ $r['reason'] }}</a></td>
+                  <td style="padding: 14px 16px; font-size: 14px; border-bottom: 1px solid #F0EDE7; white-space: nowrap; font-weight: 700"><a href="{{ $r['href'] }}" class="btn-a" style="padding: 0; border: 0; background: none; font-size: 14px; font-weight: 700; color: #141413; text-align: left">{{ $r['reason'] }}</a>@if ($r['badge'])<span style="display: inline-block; margin-left: 6px; padding: 2px 8px; border-radius: 999px; background: #FBEBEB; color: #A3301A; font-size: 12px; font-weight: 700">{{ $r['badge'] }}</span>@endif</td>
                   <td style="padding: 14px 16px; font-size: 14px; border-bottom: 1px solid #F0EDE7; white-space: nowrap">@if ($r['targetHref'])<a href="{{ $r['targetHref'] }}" style="color: #141413; text-decoration: underline; text-underline-offset: 3px">{{ $r['target'] }}</a>@else{{ $r['target'] }}@endif</td>
                   <td style="padding: 14px 16px; font-size: 14px; border-bottom: 1px solid #F0EDE7; white-space: nowrap">{{ $r['count'] }}회</td>
                   <td style="padding: 14px 16px; font-size: 14px; border-bottom: 1px solid #F0EDE7; white-space: nowrap"><span style="{{ $r['pill'] }}">{{ $r['state'] }}</span></td>
@@ -48,7 +48,7 @@
           <span style="{{ $sel['pill'] }}">{{ $sel['state'] }}</span>
         </div>
         <dl style="margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 10px 16px; font-size: 14px">
-          <dt style="color: #66625B">사유</dt><dd style="margin: 0; font-weight: 700">{{ $sel['reason'] }}</dd>
+          <dt style="color: #66625B">사유</dt><dd style="margin: 0; font-weight: 700">{{ $sel['reason'] }}@if ($sel['badge'])<span style="display: inline-block; margin-left: 6px; padding: 2px 8px; border-radius: 999px; background: #FBEBEB; color: #A3301A; font-size: 12px; font-weight: 700">{{ $sel['badge'] }}</span>@endif</dd>
           <dt style="color: #66625B">대상</dt><dd style="margin: 0">@if ($sel['targetHref'])<a href="{{ $sel['targetHref'] }}" style="color: #141413; text-decoration: underline; text-underline-offset: 3px">{{ $sel['target'] }}</a>@else{{ $sel['target'] }}@endif @if ($sel['publicHref'])· <a href="{{ $sel['publicHref'] }}" target="_blank" rel="noopener" style="color: #1F4F99; font-weight: 700">공개 페이지</a>@endif</dd>
           <dt style="color: #66625B">작성자</dt><dd style="margin: 0"><a href="{{ $sel['authorHref'] }}" style="color: #141413; text-decoration: underline; text-underline-offset: 3px">{{ $sel['author'] }}</a> · <a href="{{ $sel['authorReportsHref'] }}" style="color: #1F4F99; font-weight: 700">받은 신고 전체</a></dd>
           <dt style="color: #66625B">누적 신고</dt><dd style="margin: 0">{{ $sel['count'] }}회 · 신고자 {{ $sel['reporters'] }}명</dd>
@@ -61,6 +61,21 @@
             <p style="margin: 0; font-size: 14px; line-height: 1.6; white-space: pre-line; overflow-wrap: anywhere">{{ $sel['details'] }}</p>
           @endif
         </div>
+        {{-- 중고거래: 그 글의 거래 채팅 기록(분쟁 판단용) --}}
+        @if ($sel['tradeLog'])
+          <div style="padding: 14px; border-radius: 10px; background: #F7F5F1; display: flex; flex-direction: column; gap: 10px">
+            <span style="font-size: 12px; color: #66625B">거래 채팅 기록 · 최근 방 5개 · 방마다 최근 20개</span>
+            @foreach ($sel['tradeLog'] as $room)
+              <div style="display: flex; flex-direction: column; gap: 4px">
+                <span style="font-size: 13px; font-weight: 700">{{ $room['title'] }}</span>
+                <p style="margin: 0; font-size: 13px; line-height: 1.6; white-space: pre-line; overflow-wrap: anywhere">{{ implode("\n", $room['lines']) ?: '(메시지 없음)' }}</p>
+              </div>
+            @endforeach
+          </div>
+        @endif
+        @if ($sel['usedBanHref'])
+          <a href="{{ $sel['usedBanHref'] }}" style="font-size: 13px; font-weight: 700; color: #A3301A">작성자 중고거래 이용 정지 · 회원 상세에서 →</a>
+        @endif
         @if ($sel['open'] && ($canDismiss || $canResolve))
           <form method="POST" action="{{ $sel['resolveAction'] }}" style="display: contents">
           @csrf

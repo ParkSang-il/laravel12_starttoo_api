@@ -283,6 +283,8 @@ class Notifications
         if ($level < 10) $q->where('n.kind', '<>', 'feature');
         // 중고거래 알림(키워드 · 가격 내림 · 다시 판매 중)은 notices=11 을 보낸 앱에만 준다.
         if ($level < 11) $q->whereNotIn('n.kind', self::USED_KINDS);
+        // 중고거래 이용 제한 · 해제 안내(sanction · used_ban/used_lift)도 notices=11 부터(이전 앱은 「정지」로 보여 준다)
+        if ($level < 11) $q->whereRaw("not (n.kind = 'sanction' and coalesce(n.variant, '') in ('used_ban', 'used_lift'))");
         if ($filter === 'reservation') $q->whereIn('n.kind', self::BOOKING_KINDS);
         elseif ($filter === 'notice') $notices ? $q->whereIn('n.kind', self::NOTICE_KINDS) : $q->whereRaw('1 = 0');
         elseif ($filter === 'social') $q->whereNotIn('n.kind', $notices ? [...self::NOTICE_KINDS, ...self::BOOKING_KINDS] : self::NEW_KINDS);

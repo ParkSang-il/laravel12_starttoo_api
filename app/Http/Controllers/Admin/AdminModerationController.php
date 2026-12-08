@@ -176,11 +176,14 @@ class AdminModerationController extends AdminBaseController
     // ================================================================ M-05 게시물 · 작품
 
     // 무빙: 영상이 붙은 작품 · 도안 · 게시물(docs/video.md)
-    private const CONTENT_TABS = ['전체', '작품', '도안', '피팅 도안', '무빙', '게시물', '리뷰', '커뮤니티'];
+    // 중고거래(작가 전용 장비 거래): 기획안 「운영 콘솔」 — 새 메뉴 없이 이 화면의 탭으로
+    private const CONTENT_TABS = ['전체', '작품', '도안', '피팅 도안', '무빙', '게시물', '리뷰', '커뮤니티', '중고거래'];
     private const CONTENT_STATES = ['전체', '노출', '숨김', '삭제됨'];
     private const CONTENT_SORTS = ['최신 등록순', '신고 많은순'];
     private const CONTENT_PAGE = 24;
-    private const KIND_LABEL = ['artwork' => '작품', 'design' => '도안', 'post' => '게시물', 'review' => '리뷰', 'community' => '커뮤니티'];
+    private const KIND_LABEL = ['artwork' => '작품', 'design' => '도안', 'post' => '게시물', 'review' => '리뷰', 'community' => '커뮤니티', 'used' => '중고거래'];
+    private const USED_CATEGORY = ['machine' => '머신', 'power' => '파워', 'grip' => '그립·튜브', 'furniture' => '가구·조명', 'drawing' => '드로잉 도구', 'etc' => '기타'];
+    private const USED_STATUS = ['selling' => '판매 중', 'reserved' => '예약 중', 'sold' => '거래 완료'];
 
     /** 콘텐츠 종류별 조회를 같은 열로 맞춘다(전체 탭은 UNION) */
     private function contentQueries(string $tab, string $term, ?int $author = null)
@@ -228,6 +231,16 @@ class AdminModerationController extends AdminBaseController
                     . " c.like_count as likes, 0 as fits, c.images as images,"
                     . " {$reports('community', 'c.id')} as reports, {$pending('community', 'c.id')} as pending");
             $parts[] = [$q, 'c.title', 'c.id', false, 'c.user_id'];
+        }
+        // 중고거래: 판매자 · 품목 · 가격 · 거래 상태 · 신고 수(kind 칸에 「품목|상태|가격」을 담는다)
+        if (in_array($tab, ['전체', '중고거래'], true)) {
+            $q = $db->table('starttoo_used_items as ui')->join('starttoo_users as u', 'u.id', '=', 'ui.user_id')
+                ->selectRaw("'used' as ctype, CAST(ui.id AS CHAR(36)) as cid, ui.title as title, ui.user_id as author_id, u.nickname as author, ui.created_at as created_at,"
+                    . " ui.moderation_hidden as hidden, ui.moderation_removed_at as removed_at, CONCAT(ui.item_category, '|', ui.status, '|', ui.price, '|', ui.owner_hidden) as kind,"
+                    . " 0 as fit_blocked, 0 as recommend_excluded,"
+                    . " ui.like_count as likes, ui.chat_count as fits, ui.images as images,"
+                    . " {$reports('used', 'ui.id')} as reports, {$pending('used', 'ui.id')} as pending");
+            $parts[] = [$q, 'ui.title', 'ui.id', false, 'ui.user_id'];
         }
         $out = [];
         foreach ($parts as [$q, $titleCol, $idCol, $uuid, $authorCol]) {
@@ -289,7 +302,7 @@ class AdminModerationController extends AdminBaseController
         }
         $urls = app(MediaUrls::class);
         $tones = ['#D9D4CB', '#CFCAC1', '#E4E0D8', '#C9C4BA'];
-        $kinds = ['노출' => 'green', '검토 중' => 'amber', '숨김' => 'gray', '삭제됨' => 'gray', '피팅 허용' => 'blue', '피팅 차단' => 'red', '추천 제외' => 'gray'];
+        $kinds = ['노출' => 'green', '검토 중' => 'amber', '숨김' => 'gray', '삭제됨' => 'gray', '피팅 허용' => 'blue', '피팅 차단' => 'red', '추천 제외' => 'gray', '판매자 숨김' => 'gray'];
 
         $items = [];
         foreach ($rows->values() as $i => $x) {
@@ -303,6 +316,15 @@ class AdminModerationController extends AdminBaseController
                 default => '노출',
             };
             $kind = $x->ctype === 'artwork' ? ($x->kind === 'design' ? ($isFit ? '피팅 도안' : '도안') : '작품') : self::KIND_LABEL[$x->ctype];
+            // 중고거래: 「중고거래 · 머신」 · 가격 · 거래 상태 · 채팅 · 관심, 판매자가 숨긴 글은 「판매자 숨김」
+            $used = null;
+            if ($x->ctype === 'used') {
+                [$cat, $st, $price, $ownerHidden] = array_pad(explode('|', (string) $x->kind), 4, '');
+                $kind = '중고거래 · ' . (self::USED_CATEGORY[$cat] ?? $cat);
+                $used = ((int) $price === 0 ? '나눔' : number_format((int) $price) . '원') . ' · ' . (self::USED_STATUS[$st] ?? $st)
+                    . ' · 채팅 ' . number_format((int) $x->fits) . ' · 관심 ' . number_format((int) $x->likes);
+                if ($label === '노출' && $ownerHidden === '1') $label = '판매자 숨김';
+            }
             $video = $videos["{$x->ctype}:{$x->cid}"] ?? null;
             if ($video) $kind = '무빙 · ' . $kind;
             $title = trim(preg_replace('/\s+/u', ' ', (string) $x->title)) ?: '(내용 없음)';
@@ -316,7 +338,7 @@ class AdminModerationController extends AdminBaseController
                 // 공개 미리보기(앱 밖 공유 페이지): 숨김이 아닌 작품 · 게시물 · 커뮤니티 글만
                 'publicHref' => !$x->hidden ? Ui::publicUrl($x->ctype, $x->cid) : null,
                 'state' => $label, 'pill' => Ui::pill($kinds[$label] ?? 'gray'),
-                'likesLabel' => $isFit ? '피팅 ' . number_format((int) $x->fits) . '회' : ($x->ctype === 'review' ? '도움 ' : '좋아요 ') . number_format((int) $x->likes),
+                'likesLabel' => $used ?? ($isFit ? '피팅 ' . number_format((int) $x->fits) . '회' : ($x->ctype === 'review' ? '도움 ' : '좋아요 ') . number_format((int) $x->likes)),
                 'reports' => number_format((int) $x->reports),
                 'reportsHref' => (int) $x->reports > 0 ? route('admin.reports', ['tab' => '전체', 'target' => "{$x->ctype}:{$x->cid}"]) : null,
                 'aria' => mb_strimwidth($title, 0, 40, '…') . ' 선택',
@@ -390,9 +412,50 @@ class AdminModerationController extends AdminBaseController
     private const REPORT_TABS = ['미처리' => ['pending'], '처리됨' => ['resolved', 'dismissed'], '전체' => null];
     private const REPORT_STATE = ['pending' => ['미처리', 'red'], 'resolved' => ['처리 완료', 'green'], 'dismissed' => ['반려', 'gray']];
     private const TYPE_LABEL = ['user' => '회원', 'artwork' => '작품', 'post' => '게시물', 'comment' => '작품 댓글', 'post_comment' => '게시물 댓글',
-        'message' => '채팅', 'consultation' => '상담', 'review' => '리뷰', 'community' => '커뮤니티', 'community_comment' => '커뮤니티 댓글'];
+        'message' => '채팅', 'consultation' => '상담', 'review' => '리뷰', 'community' => '커뮤니티', 'community_comment' => '커뮤니티 댓글',
+        'used' => '중고거래', 'used_message' => '거래 채팅'];
     public const REASON_LABEL = ['child' => '아동 · 청소년 안전(우선 처리)', 'spam' => '스팸 · 광고', 'harassment' => '욕설 · 혐오 · 괴롭힘', 'sexual' => '음란 · 불쾌한 콘텐츠', 'violence' => '폭력적인 내용',
-        'illegal' => '불법 정보', 'rights' => '저작권 침해', 'fraud' => '사기 · 외부 거래 유도', 'privacy' => '개인정보 노출', 'other' => '기타'];
+        'illegal' => '불법 정보', 'rights' => '저작권 침해', 'fraud' => '사기 · 외부 거래 유도', 'privacy' => '개인정보 노출', 'other' => '기타',
+        'banned_item' => '금지 품목(중고거래)'];
+
+    /** 중고거래 신고 배지: 「금지 품목」 · 「사기」(사기 · 미입금 · 미발송)는 따로 구분해 먼저 확인한다(기획안 「운영 콘솔」) */
+    private function usedBadge(string $type, string $reason): ?string
+    {
+        if (!in_array($type, ['used', 'used_message'], true)) return null;
+        return match ($reason) { 'banned_item' => '금지 품목', 'fraud' => '사기 · 미입금 · 미발송', default => null };
+    }
+
+    /** 중고거래 글의 판매 글 번호(거래 채팅 메시지면 그 방의 글) */
+    private function usedItemId(string $type, string $id): ?int
+    {
+        if ($type === 'used') return (int) $id;
+        if ($type !== 'used_message') return null;
+        $item = $this->db()->table('starttoo_used_messages as m')->join('starttoo_used_rooms as r', 'r.id', '=', 'm.room_id')
+            ->where('m.id', (int) $id)->value('r.item_id');
+        return $item ? (int) $item : null;
+    }
+
+    /** 신고된 중고거래 글의 거래 채팅 기록(최근 방 5개 · 방마다 최근 20개). 분쟁 판단용, 사진은 「(사진)」으로만 */
+    private function usedTradeLog(int $itemId, ?int $roomId = null): array
+    {
+        $db = $this->db();
+        $rooms = $db->table('starttoo_used_rooms as r')->join('starttoo_users as b', 'b.id', '=', 'r.buyer_id')
+            ->where('r.item_id', $itemId)->when($roomId, fn ($q) => $q->where('r.id', $roomId))
+            ->orderByDesc('r.last_message_at')->limit(5)->get(['r.id', 'r.seller_id', 'r.buyer_id', 'b.nickname as buyer']);
+        $seller = $db->table('starttoo_used_items as i')->join('starttoo_users as u', 'u.id', '=', 'i.user_id')->where('i.id', $itemId)->value('u.nickname');
+        $out = [];
+        foreach ($rooms as $room) {
+            $messages = $db->table('starttoo_used_messages')->where('room_id', $room->id)->orderByDesc('id')->limit(20)
+                ->get(['sender_id', 'kind', 'body', 'moderation_hidden', 'created_at'])->reverse()->values();
+            $out[] = [
+                'title' => '판매자 ' . ($seller ?? '-') . ' ↔ 문의 ' . ($room->buyer ?? '-') . ' (U-' . $room->buyer_id . ')',
+                'lines' => $messages->map(fn ($m) => Ui::date($m->created_at, 'm.d H:i') . ' '
+                    . ($m->sender_id === null ? '[안내]' : ((int) $m->sender_id === (int) $room->seller_id ? '판매자' : '문의자')) . ': '
+                    . ($m->kind === 'image' ? '(사진)' : (string) $m->body) . ($m->moderation_hidden ? ' (숨김)' : ''))->all(),
+            ];
+        }
+        return $out;
+    }
 
     /** 신고 대상으로 가는 콘솔 링크: 콘텐츠는 게시물 · 작품 화면, 회원은 회원 관리 */
     private function targetHref(string $type, string $id): ?string
@@ -402,6 +465,11 @@ class AdminModerationController extends AdminBaseController
         if ($type === 'message') {
             $room = $this->db()->table('starttoo_messages')->where('id', (int) $id)->value('consultation_id');
             return $room ? route('admin.chats', ['tab' => '전체', 'sel' => (int) $room]) : null;
+        }
+        // 중고거래 글 · 거래 채팅 메시지 → 게시물 · 작품 「중고거래」 탭의 그 글
+        if ($type === 'used' || $type === 'used_message') {
+            $item = $this->usedItemId($type, $id);
+            return $item ? Ui::contentUrl('used', $item) : null;
         }
         return $type === 'user' ? Ui::memberUrl((int) $id) : Ui::contentUrl($type, $id);
     }
@@ -435,7 +503,10 @@ class AdminModerationController extends AdminBaseController
         if (ctype_digit((string) $request->query('subject', ''))) $q->where('r.subject_user_id', (int) $request->query('subject'));
         $total = (clone $q)->count();
         // 아동 · 청소년 안전 신고(미처리)는 맨 위에(Google Play 아동 안전 표준 — 우선 처리)
-        $list = $q->orderByRaw("(r.reason = 'child' and r.status = 'pending') desc")->orderByDesc('r.id')->offset(($page - 1) * self::PER_PAGE)->limit(self::PER_PAGE)->get();
+        // 그다음 중고거래 「금지 품목」 · 「사기」 신고(기획안: 사기 신고는 운영 콘솔에서 먼저 확인)
+        $list = $q->orderByRaw("(r.reason = 'child' and r.status = 'pending') desc")
+            ->orderByRaw("(r.target_type in ('used', 'used_message') and r.reason in ('banned_item', 'fraud') and r.status = 'pending') desc")
+            ->orderByDesc('r.id')->offset(($page - 1) * self::PER_PAGE)->limit(self::PER_PAGE)->get();
 
         $selId = (int) $request->query('sel', 0);
         $selRow = $selId ? $this->db()->table('starttoo_reports as r')->select('r.*')->selectRaw("$sameTarget as same_count")->where('r.id', $selId)->first() : null;
@@ -445,6 +516,7 @@ class AdminModerationController extends AdminBaseController
             'date' => Ui::date($r->created_at, 'm.d H:i'),
             'type' => self::TYPE_LABEL[$r->target_type] ?? $r->target_type,
             'reason' => self::REASON_LABEL[$r->reason] ?? $r->reason,
+            'badge' => $this->usedBadge($r->target_type, (string) $r->reason),
             'target' => $this->targetLabel($r->target_type, (string) $r->target_id),
             'targetHref' => $this->targetHref($r->target_type, (string) $r->target_id),
             'count' => (int) $r->same_count,
@@ -472,6 +544,11 @@ class AdminModerationController extends AdminBaseController
                     . ($subject->status === 'suspended' ? ' · ' . ($subject->suspended_until ? Ui::date($subject->suspended_until, 'm.d') . '까지 정지 중' : '영구 정지') : '')),
                 'count' => (int) $selRow->same_count, 'reporters' => $reporters,
                 'excerpt' => $this->excerpt($selRow->target_type, $snapshot),
+                // 중고거래: 배지 · 거래 채팅 기록 · 작성자 중고거래 이용 정지 바로가기
+                'badge' => $this->usedBadge($selRow->target_type, (string) $selRow->reason),
+                'tradeLog' => ($item = $this->usedItemId($selRow->target_type, (string) $selRow->target_id))
+                    ? $this->usedTradeLog($item, $selRow->target_type === 'used_message' ? ($snapshot['room_id'] ?? null) : null) : [],
+                'usedBanHref' => in_array($selRow->target_type, ['used', 'used_message'], true) ? Ui::memberUrl($selRow->subject_user_id) . '#used-ban' : null,
                 'details' => trim((string) $selRow->details),
                 'state' => self::REPORT_STATE[$selRow->status][0] ?? $selRow->status,
                 'pill' => Ui::pill(self::REPORT_STATE[$selRow->status][1] ?? 'gray'),
@@ -506,7 +583,13 @@ class AdminModerationController extends AdminBaseController
                 . ($m['kind'] === 'text' ? (string) $m['body'] : '(' . $m['kind'] . ')'), array_slice($s['messages'] ?? [], -10));
             return $lines ? implode("\n", $lines) : '(첨부된 메시지 없음)';
         }
-        if ($type === 'message') return ($s['kind'] ?? 'text') === 'text' ? (string) ($s['body'] ?? '') : '(' . ($s['kind'] ?? '메시지') . ')';
+        if ($type === 'message' || $type === 'used_message') return ($s['kind'] ?? 'text') === 'text' ? (string) ($s['body'] ?? '') : '(' . ($s['kind'] ?? '메시지') . ')';
+        // 중고거래 글: 제목 · 품목 · 가격 · 설명
+        if ($type === 'used') {
+            $price = isset($s['price']) ? ((int) $s['price'] === 0 ? '나눔' : number_format((int) $s['price']) . '원') : null;
+            $head = implode(' · ', array_filter([self::USED_CATEGORY[$s['item_category'] ?? ''] ?? null, $price]));
+            return implode("\n", array_filter([$s['title'] ?? null, $head, $s['content'] ?? null], fn ($v) => is_string($v) && trim($v) !== '')) ?: '(남은 내용 없음)';
+        }
         $parts = array_filter([$s['title'] ?? null, $s['nickname'] ?? null, $s['content'] ?? null, $s['description'] ?? null, $s['bio'] ?? null,
             isset($s['rating']) ? '평점 ' . $s['rating'] : null], fn ($v) => is_string($v) && trim($v) !== '');
         return $parts ? implode("\n", $parts) : '(남은 내용 없음)';

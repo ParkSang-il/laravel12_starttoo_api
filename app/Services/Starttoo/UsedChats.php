@@ -205,6 +205,34 @@ class UsedChats
         ];
     }
 
+    /**
+     * 판매자가 거래 상태를 바꾸면 그 글의 거래 채팅방마다 안내 메시지를 남긴다(푸시는 보내지 않는다).
+     * 판매자 쪽은 읽은 것으로 두고, 문의한 작가 쪽은 안 읽은 수에 넣지 않는다(시스템 메시지).
+     */
+    public function statusChanged(int $itemId, string $status): void
+    {
+        $body = [
+            'selling' => '판매자가 거래 상태를 「판매 중」으로 바꿨어요.',
+            'reserved' => '판매자가 거래 상태를 「예약 중」으로 바꿨어요.',
+            'sold' => '판매자가 거래 상태를 「거래 완료」로 바꿨어요.',
+        ][$status] ?? '판매자가 거래 상태를 바꿨어요.';
+        $db = $this->db();
+        foreach ($db->table('starttoo_used_rooms')->where('item_id', $itemId)->get() as $room) {
+            $db->transaction(function () use ($db, $room, $status, $body) {
+                $locked = $db->table('starttoo_used_rooms')->where('id', $room->id)->lockForUpdate()->first();
+                $now = now();
+                $mid = $db->table('starttoo_used_messages')->insertGetId([
+                    'room_id' => $locked->id, 'sender_id' => null, 'kind' => 'system', 'body' => $body,
+                    'payload' => json_encode(['type' => 'status', 'status' => $status]), 'created_at' => $now,
+                ]);
+                $db->table('starttoo_used_rooms')->where('id', $locked->id)->update([
+                    'last_message_id' => $mid, 'last_message_at' => $now, 'seller_last_read_id' => $mid, 'updated_at' => $now,
+                ]);
+                $this->broadcast($locked, 'message', $mid, null);
+            }, 3);
+        }
+    }
+
     /** 판매 글이 바뀌면(상태 · 숨김) 참여자들에게 알려 상단 카드를 다시 불러오게 한다. */
     public function itemChanged(int $itemId): void
     {
@@ -260,7 +288,9 @@ class UsedChats
         return match ($m->kind) {
             'text' => mb_substr((string) $m->body, 0, 80),
             'image' => '사진',
-            default => '거래 안내',
+            // 거래 상태 안내는 문구 그대로, 첫 거래 안내는 「거래 안내」
+            default => (json_decode((string) ($m->payload ?? 'null'), true)['type'] ?? null) === 'status'
+                ? mb_substr((string) $m->body, 0, 80) : '거래 안내',
         };
     }
 

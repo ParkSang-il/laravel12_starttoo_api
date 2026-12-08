@@ -197,8 +197,8 @@ class UsedTrades
         if ($item->status === 'reserved' && $status === 'selling') {
             try { $this->notifyLikers($fresh, 'used_back', (string) now()->timestamp); } catch (\Throwable $e) { report($e); }
         }
-        // 거래 채팅방 상단 카드가 바로 바뀌게 참여자에게 알린다
-        try { app(UsedChats::class)->itemChanged($id); } catch (\Throwable $e) { report($e); }
+        // 거래 채팅방마다 상태 변경 안내 메시지(참여자에게 실시간으로 가서 상단 카드도 바로 바뀐다)
+        try { app(UsedChats::class)->statusChanged($id, $status); } catch (\Throwable $e) { report($e); }
         return $this->format($fresh, $viewer);
     }
 

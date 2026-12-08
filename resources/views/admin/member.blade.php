@@ -146,5 +146,36 @@
         <p style="{{ $empty }}">제재 이력이 없어요.</p>
       @endif
     </section>
+
+    {{-- 중고거래 이용 정지(작가 전용 기능만 막는다 · 이력은 위 제재 표에 함께 남는다) --}}
+    @if ($usedBan)
+    <section id="used-ban" style="{{ $card }}">
+      <h2 style="{{ $h2 }}">중고거래 이용 정지</h2>
+      <p style="margin: 0; font-size: 14px">
+        @if ($usedBan['until'])
+          <span style="display: inline-block; padding: 2px 10px; border-radius: 999px; background: #FBEBEB; color: #A3301A; font-size: 12px; font-weight: 700">정지 중</span>
+          {{ $usedBan['until'] }}까지 중고거래 글쓰기 · 거래 채팅을 할 수 없어요.
+        @else
+          지금은 중고거래를 이용할 수 있어요.
+        @endif
+      </p>
+      @if ($usedBan['can'])
+        <form method="POST" action="{{ $usedBan['action'] }}" style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center">
+          @csrf
+          <select name="days" aria-label="정지 기간" style="height: 40px; padding: 0 10px; border-radius: 10px; border: 1px solid #D9D4CB; font-size: 14px; background: #FFFFFF">
+            @foreach ($usedBan['days'] as $d)<option value="{{ $d }}">{{ $d }}일 정지</option>@endforeach
+            @if ($usedBan['until'])<option value="0" selected>정지 해제</option>@endif
+          </select>
+          <input name="reason" required maxlength="500" placeholder="사유 (예: 사기 신고 확인 · 금지 품목 반복)" aria-label="중고거래 정지 사유"
+                 style="flex: 1 1 280px; min-width: 0; height: 40px; padding: 0 12px; border-radius: 10px; border: 1px solid #D9D4CB; font-size: 14px">
+          <button type="submit" style="height: 40px; padding: 0 18px; border-radius: 10px; border: 0; background: #A3301A; color: #FFFFFF; font-size: 14px; font-weight: 700; cursor: pointer">적용</button>
+        </form>
+        @error('used_ban')<p style="margin: 0; font-size: 13px; color: #A3301A">{{ $message }}</p>@enderror
+        <p style="margin: 0; font-size: 12px; color: #66625B">정지하면 중고거래 글쓰기 · 수정 · 거래 채팅 보내기가 막혀요. 올린 글 · 커뮤니티의 다른 카테고리 · 다른 기능은 그대로예요. 회원에게 안내 알림이 가요.</p>
+      @else
+        <p style="{{ $empty }}">중고거래 정지 권한이 없어요.</p>
+      @endif
+    </section>
+    @endif
   </div>
 @endsection

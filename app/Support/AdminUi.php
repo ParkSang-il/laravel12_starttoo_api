@@ -244,7 +244,7 @@ final class AdminUi
         if (in_array($type, ['comment', 'post_comment', 'community_comment'], true)) {
             return route('admin.contents.comments', ['target' => "{$type}:{$id}"]);
         }
-        $tab = ['artwork' => '전체', 'post' => '게시물', 'review' => '리뷰', 'community' => '커뮤니티'][$type] ?? null;
+        $tab = ['artwork' => '전체', 'post' => '게시물', 'review' => '리뷰', 'community' => '커뮤니티', 'used' => '중고거래'][$type] ?? null;
         return $tab ? route('admin.contents', ['tab' => $tab, 'q' => (string) $id]) : null;
     }
 

@@ -228,9 +228,13 @@ class AdminController extends AdminBaseController
     // ================================================================ M-03 회원 상세
 
     private const SANCTION_LABEL = ['warning' => ['경고', 'amber'], 'suspend' => ['기간 정지', 'red'], 'ban' => ['영구 정지', 'red'],
-        'lift' => ['정지 해제', 'green'], 'removal' => ['댓글 삭제 안내', 'gray']];
+        'lift' => ['정지 해제', 'green'], 'removal' => ['댓글 삭제 안내', 'gray'],
+        'used_ban' => ['중고거래 정지', 'red'], 'used_lift' => ['중고거래 정지 해제', 'green']];
     private const REPORT_TARGET = ['artwork' => '작품', 'post' => '게시물', 'review' => '리뷰', 'community' => '커뮤니티 글', 'user' => '회원',
-        'comment' => '작품 댓글', 'post_comment' => '게시물 댓글', 'community_comment' => '커뮤니티 댓글', 'consultation' => '상담', 'message' => '메시지', 'video' => '무빙'];
+        'comment' => '작품 댓글', 'post_comment' => '게시물 댓글', 'community_comment' => '커뮤니티 댓글', 'consultation' => '상담', 'message' => '메시지', 'video' => '무빙',
+        'used' => '중고거래 글', 'used_message' => '거래 채팅'];
+    /** 중고거래 이용 정지 기간(일). 커뮤니티의 다른 카테고리는 그대로 쓸 수 있다 */
+    private const USED_BAN_DAYS = [3, 7, 30, 90];
     private const ARTIST_APP_LABEL = ['submitted' => ['심사 대기', 'amber'], 'reviewing' => ['검토 중', 'blue'], 'needs_changes' => ['보완 요청', 'amber'],
         'approved' => ['승인', 'green'], 'rejected' => ['반려', 'red']];
 
@@ -301,6 +305,7 @@ class AdminController extends AdminBaseController
                 ['작품', $count('starttoo_artworks', 'user_id'), Ui::memberContentsUrl($id)],
                 ['게시물', $count('starttoo_posts', 'user_id'), Ui::memberContentsUrl($id)],
                 ['커뮤니티 글', $count('starttoo_community_posts', 'user_id'), Ui::memberContentsUrl($id)],
+                ['중고거래 글', $count('starttoo_used_items', 'user_id'), route('admin.contents', ['tab' => '중고거래', 'author' => $id])],
                 ['예약 (고객)', $count('starttoo_bookings', 'customer_id'), Ui::memberBookingsUrl($id)],
                 ['예약 (작가)', $count('starttoo_bookings', 'artist_id'), Ui::memberBookingsUrl($id)],
                 ['상담', $db->table('starttoo_consultations')->where(fn ($w) => $w->where('customer_id', $id)->orWhere('artist_id', $id))->count(), null],
@@ -317,7 +322,47 @@ class AdminController extends AdminBaseController
             'canSuspend' => $this->can($request, 'report.suspend') && $u->status !== 'withdrawn',
             'suspended' => $u->status === 'suspended',
             'sanctionAction' => route('admin.members.sanction', $id),
+            // 중고거래 이용 정지(작가만 쓰는 기능이라 승인 작가 · 정지 중인 회원에게만 보인다)
+            'usedBan' => ($artist || ($u->used_banned_until ?? null)) ? [
+                'until' => ($u->used_banned_until ?? null) && \Carbon\Carbon::parse($u->used_banned_until)->isFuture()
+                    ? Ui::date($u->used_banned_until, 'Y.m.d H:i') : null,
+                'days' => self::USED_BAN_DAYS,
+                'action' => route('admin.members.used-ban', $id),
+                'can' => $this->can($request, 'report.suspend') && $u->status !== 'withdrawn',
+            ] : null,
         ]);
+    }
+
+    /** 중고거래 이용 정지 · 해제(기획안 「운영 콘솔」 회원 제재). 글쓰기 · 거래 채팅을 막고, 커뮤니티 다른 카테고리는 그대로 */
+    public function usedBanMember(Request $request, int $id): RedirectResponse
+    {
+        $this->need($request, 'report.suspend');
+        $data = $request->validate([
+            'days' => ['required', 'in:0,' . implode(',', self::USED_BAN_DAYS)],
+            'reason' => ['required', 'string', 'max:500'],
+        ], ['reason.required' => '사유를 입력해주세요.']);
+        $user = $this->db()->table('starttoo_users')->where('id', $id)->first(['id', 'nickname', 'status', 'used_banned_until']);
+        abort_unless($user && $user->status !== 'withdrawn', 404);
+        $days = (int) $data['days'];
+        $reason = '운영 콘솔 · 중고거래 · ' . trim($data['reason']);
+        $label = ($user->nickname ?: '회원') . " (U-{$id})";
+        $lifting = $days === 0;
+        if ($lifting && !($user->used_banned_until && \Carbon\Carbon::parse($user->used_banned_until)->isFuture())) {
+            return back()->withErrors(['used_ban' => '중고거래 정지 중인 회원이 아니에요.']);
+        }
+        $db = $this->db();
+        $until = $lifting ? null : now()->addDays($days);
+        $db->transaction(function () use ($db, $id, $days, $until, $reason, $lifting, $request) {
+            $db->table('starttoo_users')->where('id', $id)->update(['used_banned_until' => $until]);
+            $sanctionId = $db->table('starttoo_user_sanctions')->insertGetId([
+                'user_id' => $id, 'kind' => $lifting ? 'used_lift' : 'used_ban', 'days' => $lifting ? null : $days, 'until' => $until,
+                'reason' => mb_substr($reason, 0, 1000), 'admin_id' => (int) $this->admin($request)->id, 'created_at' => now(),
+            ]);
+            app(\App\Services\Starttoo\Notifications::class)->notice($id, 'sanction', 'sanction', (string) $sanctionId, $lifting ? 'used_lift' : 'used_ban');
+        }, 3);
+        $what = $lifting ? '중고거래 정지 해제' : "중고거래 정지 {$days}일";
+        $this->audit($request, '제재', $what, $label, ['reason' => trim($data['reason']), 'until' => $until?->toIso8601String()]);
+        return back()->with('status', "{$label} · {$what} 처리했어요");
     }
 
     public function sanctionMember(Request $request, int $id): RedirectResponse
