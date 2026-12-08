@@ -171,9 +171,9 @@
           <button type="submit" style="height: 40px; padding: 0 18px; border-radius: 10px; border: 0; background: #A3301A; color: #FFFFFF; font-size: 14px; font-weight: 700; cursor: pointer">적용</button>
         </form>
         @error('used_ban')<p style="margin: 0; font-size: 13px; color: #A3301A">{{ $message }}</p>@enderror
-        <p style="margin: 0; font-size: 12px; color: #66625B">정지하면 중고거래 글쓰기 · 수정 · 거래 채팅 보내기가 막혀요. 올린 글 · 커뮤니티의 다른 카테고리 · 다른 기능은 그대로예요. 회원에게 안내 알림이 가요.</p>
+        <p style="margin: 0; font-size: 12px; color: #66625B">정지하면 중고거래 글쓰기 · 수정 · 거래 채팅 보내기가 막히고, 올린 판매 글은 정지 동안 숨겨져요(거래 채팅은 읽기 전용). 정지가 끝나면 자동으로 풀리고 글이 다시 보이며 회원에게 알림이 가요. 커뮤니티의 다른 카테고리 · 다른 기능은 그대로예요.</p>
       @else
-        <p style="{{ $empty }}">중고거래 정지 권한이 없어요.</p>
+        <p style="{{ $empty }}">중고거래 정지 권한이 없어요(운영자 이상).</p>
       @endif
     </section>
     @endif

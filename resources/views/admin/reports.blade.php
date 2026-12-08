@@ -27,7 +27,7 @@
                 <tr style="{{ $r['rowStyle'] }}">
                   <td style="padding: 14px 16px; font-size: 14px; border-bottom: 1px solid #F0EDE7; white-space: nowrap; color: #66625B">{{ $r['date'] }}</td>
                   <td style="padding: 14px 16px; font-size: 14px; border-bottom: 1px solid #F0EDE7; white-space: nowrap">{{ $r['type'] }}</td>
-                  <td style="padding: 14px 16px; font-size: 14px; border-bottom: 1px solid #F0EDE7; white-space: nowrap; font-weight: 700"><a href="{{ $r['href'] }}" class="btn-a" style="padding: 0; border: 0; background: none; font-size: 14px; font-weight: 700; color: #141413; text-align: left">{{ $r['reason'] }}</a>@if ($r['badge'])<span style="display: inline-block; margin-left: 6px; padding: 2px 8px; border-radius: 999px; background: #FBEBEB; color: #A3301A; font-size: 12px; font-weight: 700">{{ $r['badge'] }}</span>@endif</td>
+                  <td style="padding: 14px 16px; font-size: 14px; border-bottom: 1px solid #F0EDE7; white-space: nowrap; font-weight: 700"><a href="{{ $r['href'] }}" class="btn-a" style="padding: 0; border: 0; background: none; font-size: 14px; font-weight: 700; color: #141413; text-align: left">{{ $r['reason'] }}</a>@if ($r['badge'])<span style="display: inline-block; margin-left: 6px; padding: 2px 8px; border-radius: 999px; background: #FBEBEB; color: #A3301A; font-size: 12px; font-weight: 700">{{ $r['badge'] }}</span>@endif @if ($r['due'])<span style="display: block; margin-top: 4px; font-size: 12px; font-weight: 700; color: {{ $r['due']['late'] ? '#A3301A' : '#66625B' }}">{{ $r['due']['label'] }}{{ $r['due']['late'] ? ' · 지남' : '' }}</span>@endif</td>
                   <td style="padding: 14px 16px; font-size: 14px; border-bottom: 1px solid #F0EDE7; white-space: nowrap">@if ($r['targetHref'])<a href="{{ $r['targetHref'] }}" style="color: #141413; text-decoration: underline; text-underline-offset: 3px">{{ $r['target'] }}</a>@else{{ $r['target'] }}@endif</td>
                   <td style="padding: 14px 16px; font-size: 14px; border-bottom: 1px solid #F0EDE7; white-space: nowrap">{{ $r['count'] }}회</td>
                   <td style="padding: 14px 16px; font-size: 14px; border-bottom: 1px solid #F0EDE7; white-space: nowrap"><span style="{{ $r['pill'] }}">{{ $r['state'] }}</span></td>
@@ -71,6 +71,12 @@
                 <p style="margin: 0; font-size: 13px; line-height: 1.6; white-space: pre-line; overflow-wrap: anywhere">{{ implode("\n", $room['lines']) ?: '(메시지 없음)' }}</p>
               </div>
             @endforeach
+          </div>
+        @endif
+        @if ($sel['due'])
+          <div style="padding: 12px 14px; border-radius: 10px; background: {{ $sel['due']['late'] ? '#FBEBEB' : '#F7F5F1' }}; font-size: 13px; line-height: 1.6">
+            <strong style="color: {{ $sel['due']['late'] ? '#A3301A' : '#141413' }}">처리 {{ $sel['due']['label'] }}{{ $sel['due']['late'] ? ' · 지났어요' : '' }}</strong><br>
+            절차: ① 거래 채팅 기록 확인 → ② 판매자 소명(회원에게 1:1 문의로 소명해 달라고 안내) → ③ 중고거래 정지 또는 신고 반려. 처리 결과는 신고자에게 알림으로 가요.
           </div>
         @endif
         @if ($sel['usedBanHref'])

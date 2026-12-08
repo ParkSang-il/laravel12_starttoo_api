@@ -159,3 +159,19 @@ Artisan::command('starttoo:push-send', function () {
     return 0;
 });
 \Illuminate\Support\Facades\Schedule::command('starttoo:push-send')->everyMinute()->withoutOverlapping(10);
+
+// 중고거래: 정지 기간이 끝난 회원 풀기(글 다시 보이기 · 「제한이 풀렸어요」 알림)
+Artisan::command('starttoo:used-bans', function () {
+    $n = app(ProjectDatabase::class)->run('starttoo', fn () => app(\App\Services\Starttoo\UsedOperations::class)->liftExpired());
+    $this->info("lifted {$n}");
+    return 0;
+});
+\Illuminate\Support\Facades\Schedule::command('starttoo:used-bans')->everyMinute()->withoutOverlapping(5);
+
+// 중고거래: 90일 넘게 판매 중인 글 상태 확인 알림 · 14일 뒤에도 그대로면 판매자 숨김
+Artisan::command('starttoo:used-stale', function () {
+    $out = app(ProjectDatabase::class)->run('starttoo', fn () => app(\App\Services\Starttoo\UsedOperations::class)->sweepStale());
+    $this->info(json_encode($out));
+    return 0;
+});
+\Illuminate\Support\Facades\Schedule::command('starttoo:used-stale')->dailyAt('10:00')->withoutOverlapping(30);

@@ -174,6 +174,12 @@ final class AdminUi
                         ->orWhereExists(fn ($q) => $q->selectRaw('1')->from('starttoo_posts as p')->where('v.published_type', 'post')->whereColumn('p.id', 'v.published_id')->where('p.moderation_hidden', true)->whereNull('p.moderation_removed_at')))
                     ->count(),
             ] : ['videoFailed' => 0, 'videoHeld' => 0]) + [
+                // 중고거래 처리 대기: 검토 필요 글(금지 품목 단어 · 중복) + 미처리 「금지 품목 · 사기」 신고
+                'used' => \Illuminate\Support\Facades\Schema::connection($db->getName())->hasColumn('starttoo_used_items', 'review_flag')
+                    ? $db->table('starttoo_used_items')->whereIn('review_flag', ['banned_word', 'duplicate'])->where('moderation_hidden', false)->count()
+                        + $db->table('starttoo_reports')->where('status', 'pending')->whereIn('target_type', ['used', 'used_message'])
+                            ->whereIn('reason', ['banned_item', 'fraud'])->count() : 0,
+            ] + [
                 // 특집: 게시 중 · 예약 특집 가운데 블록 최소 개수가 모자란 특집(작가가 빼거나 원본이 숨겨짐)
                 'features' => \Illuminate\Support\Facades\Schema::connection($db->getName())->hasTable('starttoo_features')
                     ? app(\App\Services\Starttoo\Features::class)->alerts() : 0,
@@ -190,7 +196,8 @@ final class AdminUi
         return Cache::remember('starttoo:admin:new-today', 60, function () {
             $db = app(ProjectDatabase::class)->database();
             $schema = \Illuminate\Support\Facades\Schema::connection($db->getName());
-            $since = now('Asia/Seoul')->startOfDay()->utc();
+            // 저장 시각은 앱 시간대(config app.timezone = Asia/Seoul) 그대로다. UTC 로 바꾸면 어제 15시부터 세게 된다.
+            $since = now('Asia/Seoul')->startOfDay()->timezone(config('app.timezone'));
             $count = fn (string $table, string $column = 'created_at') => $db->table($table)->where($column, '>=', $since)->count();
             return [
                 'members' => $count('starttoo_users'),
@@ -202,6 +209,8 @@ final class AdminUi
                 'payments' => $count('starttoo_bookings'),
                 'ads' => $db->table('starttoo_ads')->whereNotNull('product')->where('created_at', '>=', $since)->count(),
                 'adSales' => $schema->hasTable('starttoo_ad_inquiries') ? $count('starttoo_ad_inquiries') : 0,
+                // 중고거래 관리: 오늘 새 판매 글 + 새 거래 채팅방
+                'used' => $schema->hasTable('starttoo_used_items') ? $count('starttoo_used_items') + $count('starttoo_used_rooms') : 0,
             ];
         });
     }
@@ -237,15 +246,15 @@ final class AdminUi
         return route('admin.contents', ['author' => $userId]);
     }
 
-    /** 콘텐츠 화면에서 이 콘텐츠만(작품 · 게시물 · 리뷰 · 커뮤니티) */
+    /** 콘텐츠 상세(작품 · 게시물 · 리뷰 · 커뮤니티 · 중고거래) */
     public static function contentUrl(string $type, string|int $id): ?string
     {
         // 댓글(작품 · 게시물 · 커뮤니티) → 게시물 · 작품의 「댓글」 탭에서 그 댓글만
         if (in_array($type, ['comment', 'post_comment', 'community_comment'], true)) {
             return route('admin.contents.comments', ['target' => "{$type}:{$id}"]);
         }
-        $tab = ['artwork' => '전체', 'post' => '게시물', 'review' => '리뷰', 'community' => '커뮤니티', 'used' => '중고거래'][$type] ?? null;
-        return $tab ? route('admin.contents', ['tab' => $tab, 'q' => (string) $id]) : null;
+        return in_array($type, ['artwork', 'post', 'review', 'community', 'used'], true)
+            ? route('admin.contents.show', [$type, (string) $id]) : null;
     }
 
     /** 앱 밖 공개 미리보기 페이지(공유 링크와 같은 주소). 공개된 것만 열린다 */

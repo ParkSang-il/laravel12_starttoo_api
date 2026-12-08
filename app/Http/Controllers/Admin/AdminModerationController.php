@@ -10,6 +10,7 @@ use App\Services\Starttoo\Profiles;
 use App\Services\Starttoo\Reports;
 use App\Services\Starttoo\Sanctions;
 use App\Support\AdminUi as Ui;
+use Carbon\Carbon;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
@@ -342,6 +343,7 @@ class AdminModerationController extends AdminBaseController
                 'reports' => number_format((int) $x->reports),
                 'reportsHref' => (int) $x->reports > 0 ? route('admin.reports', ['tab' => '전체', 'target' => "{$x->ctype}:{$x->cid}"]) : null,
                 'aria' => mb_strimwidth($title, 0, 40, '…') . ' 선택',
+                'href' => route('admin.contents.show', [$x->ctype, $x->cid]),
                 'image' => $urls->url($path, 600),
                 'thumb' => 'position: relative; aspect-ratio: 4 / 3; overflow: hidden; background: ' . $tones[$i % 4],
             ];
@@ -365,6 +367,148 @@ class AdminModerationController extends AdminBaseController
             ],
             'pages' => Ui::pages($page, false, (int) ceil($total / self::CONTENT_PAGE)),
             'totalLabel' => '총 ' . number_format($total) . '개',
+            'bulkAction' => route('admin.contents.bulk'),
+        ]);
+    }
+
+    /**
+     * 게시물 · 작품 상세: 사진 전체 · 본문 · 작성자 · 반응 수 · 노출 상태 · 받은 신고(최근 20건).
+     * 숨김 · 다시 노출 · 삭제 · 추천 제외는 목록의 일괄 처리(contents.bulk)를 그대로 쓴다.
+     */
+    public function contentShow(Request $request, string $type, string $id): View
+    {
+        $moderation = app(Moderation::class);
+        abort_unless(in_array($type, ['artwork', 'post', 'review', 'community', 'used'], true) && ($parsed = $moderation->parseKey("{$type}:{$id}")), 404);
+        $id = $parsed[1];
+        $db = $this->db();
+        $urls = app(MediaUrls::class);
+        $json = fn ($v) => json_decode((string) $v, true) ?: [];
+        $meta = [];
+        $images = [];
+        switch ($type) {
+            case 'artwork':
+                $row = $db->table('starttoo_artworks')->where('id', $id)->first();
+                abort_unless($row, 404);
+                $authorId = $row->user_id;
+                $title = (string) $row->title;
+                $body = (string) ($row->description ?? '');
+                $images = $db->table('starttoo_artwork_images')->where('artwork_id', $id)->orderBy('position')->pluck('path')->all();
+                $meta = [
+                    '종류' => $row->kind === 'design' ? '도안' : '작품',
+                    '좋아요' => number_format($db->table('starttoo_artwork_interactions')->where('artwork_id', $id)->where('kind', 'like')->count()),
+                    '저장' => number_format($db->table('starttoo_artwork_interactions')->where('artwork_id', $id)->where('kind', 'save')->count()),
+                    '피팅' => number_format($db->table('starttoo_fit_results')->where('artwork_id', $id)->count()) . '회',
+                    '피팅 · 추천' => ($row->fit_blocked ? '피팅 차단' : '피팅 허용') . ' · ' . ($row->recommend_excluded ? '추천 제외' : '추천 대상'),
+                ];
+                break;
+            case 'post':
+                $row = $db->table('starttoo_posts')->where('id', $id)->first();
+                abort_unless($row, 404);
+                $authorId = $row->user_id;
+                $title = '게시물';
+                $body = (string) $row->content;
+                $images = $db->table('starttoo_post_images')->where('post_id', $id)->orderBy('position')->pluck('path')->all();
+                $meta = [
+                    '좋아요' => number_format($db->table('starttoo_post_likes')->where('post_id', $id)->count()),
+                    '댓글' => number_format($db->table('starttoo_post_comments')->where('post_id', $id)->count()),
+                    '태그' => implode(' ', array_map(fn ($t) => '#' . $t, $json($row->tags))) ?: '-',
+                ];
+                break;
+            case 'review':
+                $row = $db->table('starttoo_reviews')->where('id', $id)->first();
+                abort_unless($row, 404);
+                $authorId = $row->customer_id;
+                $title = '리뷰 · ' . str_repeat('★', (int) $row->rating) . str_repeat('☆', 5 - (int) $row->rating);
+                $body = (string) $row->content;
+                $images = $json($row->images);
+                $artist = $db->table('starttoo_users')->where('id', $row->artist_id)->value('nickname');
+                $meta = [
+                    '아티스트' => ['label' => $artist ?? '-', 'href' => Ui::memberUrl($row->artist_id)],
+                    '시술' => (string) ($row->work ?: '-'),
+                    '도움' => number_format((int) $row->helpful_count),
+                    '아티스트 답글' => $row->reply ? mb_strimwidth((string) $row->reply, 0, 200, '…') : '-',
+                ];
+                break;
+            case 'community':
+                $row = $db->table('starttoo_community_posts')->where('id', $id)->first();
+                abort_unless($row, 404);
+                $authorId = $row->user_id;
+                $title = (string) $row->title;
+                $body = (string) $row->content;
+                $images = $json($row->images);
+                $meta = [
+                    '카테고리' => ['question' => '질문', 'review' => '후기', 'free' => '자유'][$row->category] ?? $row->category,
+                    '좋아요 · 댓글 · 조회' => number_format((int) $row->like_count) . ' · ' . number_format((int) $row->comment_count) . ' · ' . number_format((int) $row->view_count),
+                ];
+                break;
+            default: // used
+                $row = $db->table('starttoo_used_items')->where('id', $id)->first();
+                abort_unless($row, 404);
+                $authorId = $row->user_id;
+                $title = (string) $row->title;
+                $body = (string) $row->content;
+                $images = $json($row->images);
+                $meta = [
+                    '품목 · 상태' => (self::USED_CATEGORY[$row->item_category] ?? $row->item_category) . ' · '
+                        . (['sealed' => '미개봉', 'like_new' => '거의 새것', 'used' => '사용감 있음', 'broken' => '고장 · 부품용'][$row->condition] ?? $row->condition),
+                    '가격' => ((int) $row->price === 0 ? '나눔' : number_format((int) $row->price) . '원') . ($row->offer ? ' · 가격 제안 받음' : ''),
+                    '거래' => (self::USED_STATUS[$row->status] ?? $row->status) . ' · '
+                        . (['direct' => '직거래', 'delivery' => '택배', 'both' => '직거래 · 택배'][$row->trade_method] ?? $row->trade_method) . ' · ' . ($row->region ?: '-'),
+                    '채팅 · 관심 · 조회' => number_format((int) $row->chat_count) . ' · ' . number_format((int) $row->like_count) . ' · ' . number_format((int) $row->view_count),
+                    '끌어올림' => number_format((int) $row->bump_count) . '회' . ($row->bumped_at ? ' · 최근 ' . Ui::date($row->bumped_at, 'm.d H:i') : ''),
+                    '판매자 숨김 · 정지 숨김' => ($row->owner_hidden ? '판매자 숨김' : '-') . ' · ' . (($row->ban_hidden ?? false) ? '정지로 숨김' : '-'),
+                ];
+                if (in_array($row->review_flag ?? null, ['banned_word', 'duplicate'], true)) {
+                    $meta['검토 필요'] = ['label' => ($row->review_flag === 'banned_word' ? '금지 품목 단어' : '중복 글') . ' · ' . $row->review_note, 'href' => route('admin.used')];
+                }
+                $meta['거래 채팅'] = ['label' => '이 글의 거래 채팅 보기', 'href' => route('admin.used', ['tab' => '거래 채팅', 'q' => '#' . $id])];
+                break;
+        }
+
+        $author = $db->table('starttoo_users')->where('id', $authorId)->first(['id', 'nickname', 'status', 'artist_status']);
+        $removed = $row->moderation_removed_at ?? null;
+        $label = match (true) {
+            $removed !== null => '삭제됨',
+            (bool) $row->moderation_hidden => '숨김',
+            default => '노출',
+        };
+        $reports = $db->table('starttoo_reports as r')->leftJoin('starttoo_users as u', 'u.id', '=', 'r.reporter_id')
+            ->where('r.target_type', $type)->where('r.target_id', (string) $id)->orderByDesc('r.id')->limit(20)
+            ->get(['r.id', 'r.reason', 'r.details', 'r.status', 'r.created_at', 'u.nickname'])
+            ->map(fn ($r) => [
+                'reason' => self::REASON_LABEL[$r->reason] ?? $r->reason, 'details' => mb_strimwidth((string) $r->details, 0, 160, '…'),
+                'who' => $r->nickname ?? '-', 'at' => Ui::date($r->created_at, 'm.d H:i'),
+                'state' => self::REPORT_STATE[$r->status][0] ?? $r->status, 'pill' => Ui::pill(self::REPORT_STATE[$r->status][1] ?? 'gray'),
+                'href' => route('admin.reports', ['tab' => '전체', 'sel' => $r->id]),
+            ])->all();
+        // 영상(무빙)
+        $video = in_array($type, ['artwork', 'post'], true)
+            ? $db->table('starttoo_videos')->where('published_type', $type)->where('published_id', (string) $id)->where('status', 'published')->value('id') : null;
+
+        return view('admin.content', [
+            'key' => "{$type}:{$id}", 'code' => '#' . $id,
+            'kind' => self::KIND_LABEL[$type] . ($video ? ' · 무빙' : ''),
+            'title' => trim($title) ?: '(제목 없음)', 'body' => $body,
+            'images' => array_values(array_filter(array_map(fn ($p) => $urls->url($p, 1200), $images))),
+            'meta' => $meta,
+            'author' => ($author->nickname ?? '-') . ' (U-' . $authorId . ')' . (($author->status ?? '') === 'withdrawn' ? ' · 탈퇴' : ''),
+            'authorHref' => Ui::memberUrl($authorId),
+            'authorItemsHref' => route('admin.contents', ['tab' => ['artwork' => '전체', 'post' => '게시물', 'review' => '리뷰', 'community' => '커뮤니티', 'used' => '중고거래'][$type], 'author' => $authorId]),
+            'created' => Ui::date($row->created_at, 'Y.m.d H:i'),
+            'updated' => isset($row->updated_at) && $row->updated_at ? Ui::date($row->updated_at, 'Y.m.d H:i') : null,
+            'state' => $label, 'pill' => Ui::pill(['노출' => 'green', '숨김' => 'gray', '삭제됨' => 'gray'][$label]),
+            'removedAt' => $removed ? Ui::date($removed, 'Y.m.d H:i') : null,
+            'publicHref' => !$row->moderation_hidden ? Ui::publicUrl($type, $id) : null,
+            'videoHref' => $video ? route('admin.videos.play', $video) : null,
+            'reports' => $reports,
+            'backHref' => url()->previous() !== url()->current() && str_contains(url()->previous(), '/contents') ? url()->previous() : route('admin.contents'),
+            'can' => [
+                'hide' => $this->can($request, 'content.hide'),
+                'delete' => $this->can($request, 'content.delete') && $removed === null,
+                'recommend' => $type === 'artwork' && $this->can($request, 'content.recommend') && !$row->recommend_excluded,
+                'restore' => $removed === null || $this->can($request, 'content.restore'),
+            ],
+            'hidden' => (bool) $row->moderation_hidden,
             'bulkAction' => route('admin.contents.bulk'),
         ]);
     }
@@ -425,6 +569,17 @@ class AdminModerationController extends AdminBaseController
         return match ($reason) { 'banned_item' => '금지 품목', 'fraud' => '사기 · 미입금 · 미발송', default => null };
     }
 
+    /**
+     * 중고거래 「금지 품목 · 사기」 신고 처리 기한: 접수 + 영업일 2일(주말 제외). 미처리면 기한 · 지남 표시.
+     * 분쟁 처리 절차(기획안): 거래 채팅 확인 → 판매자 소명(1:1 문의 안내) → 중고거래 정지 또는 반려
+     */
+    private function usedDue(object $r): ?array
+    {
+        if (!$this->usedBadge($r->target_type, (string) $r->reason) || $r->status !== 'pending') return null;
+        $due = Carbon::parse($r->created_at)->addWeekdays(2);
+        return ['label' => '기한 ' . $due->format('m.d H:i'), 'late' => $due->isPast()];
+    }
+
     /** 중고거래 글의 판매 글 번호(거래 채팅 메시지면 그 방의 글) */
     private function usedItemId(string $type, string $id): ?int
     {
@@ -451,7 +606,8 @@ class AdminModerationController extends AdminBaseController
                 'title' => '판매자 ' . ($seller ?? '-') . ' ↔ 문의 ' . ($room->buyer ?? '-') . ' (U-' . $room->buyer_id . ')',
                 'lines' => $messages->map(fn ($m) => Ui::date($m->created_at, 'm.d H:i') . ' '
                     . ($m->sender_id === null ? '[안내]' : ((int) $m->sender_id === (int) $room->seller_id ? '판매자' : '문의자')) . ': '
-                    . ($m->kind === 'image' ? '(사진)' : (string) $m->body) . ($m->moderation_hidden ? ' (숨김)' : ''))->all(),
+                    // 계좌 · 전화번호는 가린다
+                    . ($m->kind === 'image' ? '(사진)' : \App\Services\Starttoo\UsedOperations::maskContacts((string) $m->body)) . ($m->moderation_hidden ? ' (숨김)' : ''))->all(),
             ];
         }
         return $out;
@@ -517,6 +673,7 @@ class AdminModerationController extends AdminBaseController
             'type' => self::TYPE_LABEL[$r->target_type] ?? $r->target_type,
             'reason' => self::REASON_LABEL[$r->reason] ?? $r->reason,
             'badge' => $this->usedBadge($r->target_type, (string) $r->reason),
+            'due' => $this->usedDue($r),
             'target' => $this->targetLabel($r->target_type, (string) $r->target_id),
             'targetHref' => $this->targetHref($r->target_type, (string) $r->target_id),
             'count' => (int) $r->same_count,
@@ -546,6 +703,7 @@ class AdminModerationController extends AdminBaseController
                 'excerpt' => $this->excerpt($selRow->target_type, $snapshot),
                 // 중고거래: 배지 · 거래 채팅 기록 · 작성자 중고거래 이용 정지 바로가기
                 'badge' => $this->usedBadge($selRow->target_type, (string) $selRow->reason),
+                'due' => $this->usedDue($selRow),
                 'tradeLog' => ($item = $this->usedItemId($selRow->target_type, (string) $selRow->target_id))
                     ? $this->usedTradeLog($item, $selRow->target_type === 'used_message' ? ($snapshot['room_id'] ?? null) : null) : [],
                 'usedBanHref' => in_array($selRow->target_type, ['used', 'used_message'], true) ? Ui::memberUrl($selRow->subject_user_id) . '#used-ban' : null,

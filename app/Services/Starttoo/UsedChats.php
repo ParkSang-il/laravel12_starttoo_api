@@ -254,8 +254,8 @@ class UsedChats
     public function readOnlyReason(object $room, int $viewer): ?string
     {
         $db = $this->db();
-        $item = $db->table('starttoo_used_items')->where('id', $room->item_id)->first(['owner_hidden', 'moderation_hidden']);
-        if (!$item || $item->owner_hidden || $item->moderation_hidden) return '판매 글이 내려가서 메시지를 보낼 수 없어요.';
+        $item = $db->table('starttoo_used_items')->where('id', $room->item_id)->first(['owner_hidden', 'moderation_hidden', 'ban_hidden']);
+        if (!$item || $item->owner_hidden || $item->moderation_hidden || $item->ban_hidden) return '판매 글이 내려가서 메시지를 보낼 수 없어요.';
         $users = $db->table('starttoo_users')->whereIn('id', [$room->seller_id, $room->buyer_id])->get(['id', 'status', 'artist_status', 'moderation_hidden'])->keyBy('id');
         foreach ([(int) $room->seller_id, (int) $room->buyer_id] as $uid) {
             $u = $users[$uid] ?? null;

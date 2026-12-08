@@ -138,6 +138,7 @@ class PushSender
                     'used_keyword' => '키워드에 맞는 중고거래 새 글이 올라왔어요.',
                     'used_price' => '관심 중고거래 글의 가격이 내려갔어요.',
                     'used_back' => '관심 중고거래 글이 다시 판매 중이에요.',
+                    'used_stale' => '오래된 중고거래 글의 상태를 확인해주세요.',
                     default => '새 알림이 있어요.',
                 };
                 // 이력에는 본문 원문 대신 안내 문구만 남긴다.
@@ -436,6 +437,11 @@ class PushSender
                 'used_lift' => ['중고거래 제한이 풀렸어요', '이제 중고거래 글쓰기 · 거래 채팅을 다시 할 수 있어요.'],
                 default => ['이용이 정지됐어요', '운영 정책 위반으로 이용이 정지됐어요. 고객지원에 문의해주세요.'],
             };
+        }
+        // 중고거래: 오래된 판매 중 글 상태 확인
+        if ($n->kind === 'used_stale') {
+            $title = Str::limit($this->multiline((string) $this->db()->table('starttoo_used_items')->where('id', $n->target_id)->value('title')), 30, '…');
+            return ['아직 판매 중인가요?', ($title !== '' ? "「{$title}」 " : '').'글이 90일 넘게 판매 중이에요. 상태를 바꾸거나 끌어올려 주세요. 14일 동안 그대로면 목록에서 내려가요.'];
         }
         // 특집: 작가에게 제안 · 내 작품이 실린 특집 게시
         if ($n->kind === 'feature') {

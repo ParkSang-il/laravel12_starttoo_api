@@ -43,6 +43,9 @@ class AdminController extends AdminBaseController
             // 무빙: 오늘 변환 실패 · 신고로 검토 중(숨김)인 영상
             ['label' => '오늘 무빙 변환 실패', 'count' => ($badges['videoFailed'] ?? 0) . '건', 'pill' => Ui::pill('red'), 'href' => route('admin.ai-jobs.videos', ['tab' => '실패'])],
             ['label' => '무빙 영상 검수', 'count' => ($badges['videoHeld'] ?? 0) . '건', 'pill' => Ui::pill('amber'), 'href' => route('admin.contents', ['tab' => '무빙', 'state' => '숨김'])],
+            // 중고거래: 처리 대기(검토 필요 글 + 미처리 「금지 품목 · 사기」 신고) · 오늘 흐름(새 글 · 거래 완료 · 24시간 안 대화가 오간 방)
+            ['label' => '중고거래 처리 대기', 'count' => ($badges['used'] ?? 0) . '건', 'pill' => Ui::pill('red'), 'href' => route('admin.used')],
+            ['label' => '오늘 중고거래', 'count' => $this->usedToday(), 'pill' => Ui::pill('gray'), 'href' => route('admin.contents', ['tab' => '중고거래'])],
         ];
 
         $logs = app(AdminAudit::class)->query(null)->limit(4)->get()->map(fn ($l) => app(AdminAudit::class)->row($l))->all();
@@ -51,6 +54,18 @@ class AdminController extends AdminBaseController
             'kpis' => $data['kpis'], 'bars' => $data['bars'], 'queue' => $queue, 'logs' => $logs,
             'today' => now()->format('Y.m.d') . ' (' . ['일', '월', '화', '수', '목', '금', '토'][now()->dayOfWeek] . ') 기준',
         ]);
+    }
+
+    /** 대시보드 「오늘 중고거래」: 새 글 · 거래 완료 · 24시간 안 대화가 오간 거래 채팅방 */
+    private function usedToday(): string
+    {
+        $db = $this->db();
+        if (!\Illuminate\Support\Facades\Schema::connection($db->getName())->hasTable('starttoo_used_items')) return '-';
+        $today = now()->startOfDay();
+        $new = $db->table('starttoo_used_items')->where('created_at', '>=', $today)->count();
+        $sold = $db->table('starttoo_used_items')->where('status', 'sold')->where('updated_at', '>=', $today)->count();
+        $rooms = $db->table('starttoo_used_rooms')->where('last_message_at', '>=', now()->subDay())->count();
+        return "새 글 {$new} · 완료 {$sold} · 대화 {$rooms}방";
     }
 
     private function dashboardData(): array
@@ -328,7 +343,7 @@ class AdminController extends AdminBaseController
                     ? Ui::date($u->used_banned_until, 'Y.m.d H:i') : null,
                 'days' => self::USED_BAN_DAYS,
                 'action' => route('admin.members.used-ban', $id),
-                'can' => $this->can($request, 'report.suspend') && $u->status !== 'withdrawn',
+                'can' => $this->can($request, 'used.ban') && $u->status !== 'withdrawn',
             ] : null,
         ]);
     }
@@ -336,7 +351,8 @@ class AdminController extends AdminBaseController
     /** 중고거래 이용 정지 · 해제(기획안 「운영 콘솔」 회원 제재). 글쓰기 · 거래 채팅을 막고, 커뮤니티 다른 카테고리는 그대로 */
     public function usedBanMember(Request $request, int $id): RedirectResponse
     {
-        $this->need($request, 'report.suspend');
+        // 회원 정지와 따로 둔 권한(2026-12-08 결정)
+        $this->need($request, 'used.ban');
         $data = $request->validate([
             'days' => ['required', 'in:0,' . implode(',', self::USED_BAN_DAYS)],
             'reason' => ['required', 'string', 'max:500'],
@@ -350,16 +366,9 @@ class AdminController extends AdminBaseController
         if ($lifting && !($user->used_banned_until && \Carbon\Carbon::parse($user->used_banned_until)->isFuture())) {
             return back()->withErrors(['used_ban' => '중고거래 정지 중인 회원이 아니에요.']);
         }
-        $db = $this->db();
-        $until = $lifting ? null : now()->addDays($days);
-        $db->transaction(function () use ($db, $id, $days, $until, $reason, $lifting, $request) {
-            $db->table('starttoo_users')->where('id', $id)->update(['used_banned_until' => $until]);
-            $sanctionId = $db->table('starttoo_user_sanctions')->insertGetId([
-                'user_id' => $id, 'kind' => $lifting ? 'used_lift' : 'used_ban', 'days' => $lifting ? null : $days, 'until' => $until,
-                'reason' => mb_substr($reason, 0, 1000), 'admin_id' => (int) $this->admin($request)->id, 'created_at' => now(),
-            ]);
-            app(\App\Services\Starttoo\Notifications::class)->notice($id, 'sanction', 'sanction', (string) $sanctionId, $lifting ? 'used_lift' : 'used_ban');
-        }, 3);
+        // 정지 동안 판매 글을 숨기고, 해제하면 다시 보인다(2026-12-08 결정). 이력 · 안내 알림도 함께
+        $until = app(\App\Services\Starttoo\UsedOperations::class)->ban($id, $days, $reason, (int) $this->admin($request)->id);
+        Ui::forgetBadges();
         $what = $lifting ? '중고거래 정지 해제' : "중고거래 정지 {$days}일";
         $this->audit($request, '제재', $what, $label, ['reason' => trim($data['reason']), 'until' => $until?->toIso8601String()]);
         return back()->with('status', "{$label} · {$what} 처리했어요");

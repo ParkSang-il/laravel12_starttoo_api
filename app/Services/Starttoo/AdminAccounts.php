@@ -28,8 +28,10 @@ class AdminAccounts
         'super' => ['*'],
         'operator' => ['artist.review', 'report.dismiss', 'report.hide', 'report.warn', 'report.suspend',
             'content.hide', 'content.delete', 'content.recommend', 'content.fit', 'ads.manage', 'export', 'license.view',
-            'ai.manage', 'notice.manage', 'push.send', 'chat.view', 'inquiry.answer', 'search.manage', 'feature.manage'],
-        'cs' => ['report.dismiss', 'report.hide', 'report.warn', 'content.hide', 'license.view', 'inquiry.answer'],
+            'ai.manage', 'notice.manage', 'push.send', 'chat.view', 'inquiry.answer', 'search.manage', 'feature.manage',
+            // 중고거래(2026-12-08): 이용 정지 · 해제(회원 정지와 따로) · 검토 처리 · 감지 단어 관리 · 거래 채팅 열람
+            'used.ban', 'used.review', 'used.chat'],
+        'cs' => ['report.dismiss', 'report.hide', 'report.warn', 'content.hide', 'license.view', 'inquiry.answer', 'used.review'],
         'viewer' => [],
     ];
 

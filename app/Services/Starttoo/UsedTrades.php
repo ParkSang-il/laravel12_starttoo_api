@@ -129,6 +129,8 @@ class UsedTrades
         if ($done = $db->table('starttoo_used_items')->where('user_id', $viewer)->where('request_key', $in['request_key'])->first()) {
             return $this->format($done, $viewer);
         }
+        // 도배 방지: 하루에 올릴 수 있는 글 수
+        app(UsedOperations::class)->assertDailyLimit($viewer);
         try {
             $id = $db->transaction(function () use ($db, $viewer, $in) {
                 $paths = array_values(app(ArtworkUploads::class)->claim($viewer, array_values($in['media_ids'])));
@@ -144,6 +146,8 @@ class UsedTrades
             if ($done = $db->table('starttoo_used_items')->where('user_id', $viewer)->where('request_key', $in['request_key'])->first()) return $this->format($done, $viewer);
             throw $e;
         }
+        // 검토 필요 표시(금지 품목 단어 · 중복 글). 숨기지 않고 운영 콘솔에만 보인다
+        try { app(UsedOperations::class)->flag($id); } catch (\Throwable $e) { report($e); }
         $item = $db->table('starttoo_used_items')->where('id', $id)->first();
         // 키워드 알림(실패해도 글은 그대로)
         try { $this->keywordAlerts($item); } catch (\Throwable $e) { report($e); }
@@ -171,9 +175,12 @@ class UsedTrades
                 'title' => $in['title'], 'content' => $in['content'] ?? null, 'images' => json_encode([...$keep, ...$new]),
                 'item_category' => $in['item_category'], 'condition' => $in['condition'], 'price' => $in['price'], 'offer' => $in['offer'],
                 'trade_method' => $in['trade_method'], 'region' => $in['region'], 'updated_at' => now(),
+                // 판매자가 손봤으니 오래된 글 정리 대상에서 다시 센다
+                'stale_notified_at' => null,
             ]);
         }, 3);
         $this->forget($removed);
+        try { app(UsedOperations::class)->flag($id); } catch (\Throwable $e) { report($e); }
         $fresh = $this->db()->table('starttoo_used_items')->where('id', $id)->first();
         // 가격 내림 알림: 조금이라도 낮아지면(하한선 없음), 거래 완료 글은 빼고
         if ((int) $fresh->price < (int) $item->price && $fresh->status !== 'sold') {
@@ -190,7 +197,7 @@ class UsedTrades
         $item = $this->own($viewer, $id);
         $status = $input['status'];
         if ($status === $item->status) return $this->format($item, $viewer);
-        $values = ['status' => $status, 'updated_at' => now()];
+        $values = ['status' => $status, 'updated_at' => now(), 'stale_notified_at' => null];
         if ($item->status === 'reserved' && $status === 'selling') $values['reopened_at'] = now();
         $this->db()->table('starttoo_used_items')->where('id', $id)->update($values);
         $fresh = $this->db()->table('starttoo_used_items')->where('id', $id)->first();
@@ -214,7 +221,7 @@ class UsedTrades
         if ($next && $next->isFuture()) {
             $this->fail(429, 'USED_BUMP_WAIT', $next->format('n월 j일 H:i').' 이후에 다시 끌어올릴 수 있어요.');
         }
-        $this->db()->table('starttoo_used_items')->where('id', $id)->update(['bumped_at' => now(), 'bump_count' => $item->bump_count + 1]);
+        $this->db()->table('starttoo_used_items')->where('id', $id)->update(['bumped_at' => now(), 'bump_count' => $item->bump_count + 1, 'stale_notified_at' => null]);
         return $this->format($this->db()->table('starttoo_used_items')->where('id', $id)->first(), $viewer);
     }
 
@@ -361,7 +368,7 @@ class UsedTrades
     public function listQuery(int $viewer)
     {
         $q = $this->db()->table('starttoo_used_items as i')->join('starttoo_users as u', 'u.id', '=', 'i.user_id')
-            ->where('i.moderation_hidden', false)->where('i.owner_hidden', false)
+            ->where('i.moderation_hidden', false)->where('i.owner_hidden', false)->where('i.ban_hidden', false)
             ->where('u.status', 'active')->where('u.moderation_hidden', false)->where('u.artist_status', 'approved');
         app(Blocks::class)->filter($q, 'i.user_id', $viewer);
         return $q;
@@ -545,6 +552,8 @@ class UsedTrades
             // 판매자에게만: 내가 숨김 · 운영자 숨김(사유 없이 「숨김됨」)
             'hidden' => $mine && (bool) $i->owner_hidden,
             'moderated' => $mine && (bool) $i->moderation_hidden,
+            // 판매자에게만: 중고거래 이용 정지 동안 숨김(정지가 끝나면 다시 보인다)
+            'ban_hidden' => $mine && (bool) ($i->ban_hidden ?? false),
             'seller' => [
                 'id' => $uid, 'nickname' => $user->nickname ?? '', 'studio_name' => $shop->studio_name ?? null,
                 'avatar_url' => $urls->url($user->avatar_path ?? null, 300),

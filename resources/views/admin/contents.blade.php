@@ -54,7 +54,7 @@
       @forelse ($items as $it)
         <article style="background: #FFFFFF; border: 1px solid #E4E0D8; border-radius: 16px; overflow: hidden; display: flex; flex-direction: column">
           <div style="{{ $it['thumb'] }}">
-            @if ($it['image'])<img src="{{ $it['image'] }}" alt="" loading="lazy" style="position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover">@endif
+            <a href="{{ $it['href'] }}" aria-label="{{ $it['title'] }} 상세" style="position: absolute; inset: 0">@if ($it['image'])<img src="{{ $it['image'] }}" alt="" loading="lazy" style="width: 100%; height: 100%; object-fit: cover">@endif</a>
             @if ($can['hide'] || $can['delete'] || $can['fit'])
               <label style="position: absolute; top: 10px; left: 10px; width: 32px; height: 32px; border-radius: 8px; background: rgba(255,255,255,0.92); display: flex; align-items: center; justify-content: center">
                 <input type="checkbox" name="ids[]" value="{{ $it['id'] }}" data-bulk-check aria-label="{{ $it['aria'] }}" style="width: 18px; height: 18px; margin: 0; accent-color: #141413">
@@ -68,7 +68,7 @@
           </div>
           <div style="padding: 14px; display: flex; flex-direction: column; gap: 6px">
             <span style="font-size: 12px; color: #66625B">{{ $it['kind'] }} · {{ $it['code'] }}@if ($it['publicHref']) · <a href="{{ $it['publicHref'] }}" target="_blank" rel="noopener" style="color: #1F4F99; font-weight: 700">공개 페이지</a>@endif</span>
-            <span style="font-size: 14px; font-weight: 700; line-height: 1.4">{{ $it['title'] }}</span>
+            <a href="{{ $it['href'] }}" style="font-size: 14px; font-weight: 700; line-height: 1.4; color: #141413; text-decoration: none">{{ $it['title'] }}</a>
             <span style="font-size: 12px; color: #66625B">@if ($it['authorHref'])<a href="{{ $it['authorHref'] }}" style="color: #141413; font-weight: 700">{{ $it['author'] }}</a>@else{{ $it['author'] }}@endif · {{ $it['date'] }}</span>
             <span style="font-size: 12px; color: #55524C">{{ $it['likesLabel'] }} · @if ($it['reportsHref'])<a href="{{ $it['reportsHref'] }}" style="color: #A3301A; font-weight: 700">신고 {{ $it['reports'] }}</a>@else 신고 {{ $it['reports'] }}@endif</span>
           </div>

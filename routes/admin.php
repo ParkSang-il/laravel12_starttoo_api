@@ -40,6 +40,12 @@ Route::prefix('admin')->name('admin.')->group(function () {
         Route::post('members/{id}/sanction', [AdminController::class, 'sanctionMember'])->whereNumber('id')->name('members.sanction');
         // 중고거래만 정지 · 해제(커뮤니티 다른 카테고리는 그대로)
         Route::post('members/{id}/used-ban', [AdminController::class, 'usedBanMember'])->whereNumber('id')->name('members.used-ban');
+        // 중고거래 관리: 검토 필요 · 사기 의심 · 거래 채팅 · 감지 단어
+        Route::get('used', [\App\Http\Controllers\Admin\AdminUsedController::class, 'index'])->name('used');
+        Route::post('used/{id}/review', [\App\Http\Controllers\Admin\AdminUsedController::class, 'decide'])->whereNumber('id')->name('used.review');
+        Route::post('used/chats/{id}/open', [\App\Http\Controllers\Admin\AdminUsedController::class, 'openChat'])->whereNumber('id')->name('used.chats.open');
+        Route::post('used/words', [\App\Http\Controllers\Admin\AdminUsedController::class, 'addWord'])->name('used.words.add');
+        Route::post('used/words/{id}/delete', [\App\Http\Controllers\Admin\AdminUsedController::class, 'deleteWord'])->whereNumber('id')->name('used.words.delete');
 
         Route::get('artists', [AdminModerationController::class, 'artistReview'])->name('artist-review');
         Route::post('artists/{id}/decide', [AdminModerationController::class, 'decideArtist'])->whereNumber('id')->name('artist-review.decide');
@@ -47,6 +53,9 @@ Route::prefix('admin')->name('admin.')->group(function () {
 
         Route::get('contents', [AdminModerationController::class, 'contents'])->name('contents');
         Route::post('contents/bulk', [AdminModerationController::class, 'bulkContents'])->name('contents.bulk');
+        // 게시물 · 작품 상세
+        Route::get('contents/{type}/{id}', [AdminModerationController::class, 'contentShow'])
+            ->whereIn('type', ['artwork', 'post', 'review', 'community', 'used'])->name('contents.show');
         // 게시물 · 작품 → 댓글 탭(작품 · 게시물 · 무빙 · 커뮤니티 댓글 숨김 · 복구 · 삭제)
         Route::get('contents/comments', [AdminCommentsController::class, 'index'])->name('contents.comments');
         Route::post('contents/comments/bulk', [AdminCommentsController::class, 'bulk'])->name('contents.comments.bulk');
