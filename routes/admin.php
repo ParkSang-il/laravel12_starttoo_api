@@ -102,6 +102,7 @@ Route::prefix('admin')->name('admin.')->group(function () {
         Route::get('ad-sales/contracts/{id}/cert', [AdminAdSalesController::class, 'cert'])->whereNumber('id')->name('ad-sales.cert');
         Route::post('ad-sales/advertisers/{id}/link', [AdminAdSalesController::class, 'advertiserLink'])->whereNumber('id')->name('ad-sales.advertiser.link');
 
+        Route::get('reservations/{id}', [AdminController::class, 'reservation'])->whereNumber('id')->name('reservations.show');
         Route::get('settings', [AdminController::class, 'settings'])->name('settings');
         Route::get('settings/logs/export', [AdminController::class, 'exportLogs'])->name('settings.logs.export');
         Route::post('settings/policies/{id}', [AdminController::class, 'togglePolicy'])->name('settings.policy');

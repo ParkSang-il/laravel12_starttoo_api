@@ -468,6 +468,15 @@ class AdminController extends AdminBaseController
                 'sub' => '최근 7일'],
         ];
 
+        // 화면 안 항목: 기존 「예약 요청 → 작가 확정」 / 결제 예약(Phase 1~) / 결제 내역
+        [$section, $sections] = Ui::sections(self::PAY_SECTIONS, ['결제 내역' => $db->table('starttoo_pay_payments')->where('status', 'cancel_pending')->count()]);
+        $gateway = app(\App\Services\Starttoo\PaymentGateway::class);
+        $common = ['section' => $section, 'sections' => $sections, 'canExport' => $this->can($request, 'export'),
+            'payMode' => !$gateway->configured() ? 'off' : (config('starttoo.portone.test_mode') ? 'test' : 'live')];
+        if ($section !== '요청 예약') {
+            return view('admin.payments', $common + ($section === '결제 예약' ? $this->reservationList($request) : $this->paymentList($request)));
+        }
+
         [$tab, $q] = $this->bookingQuery($request);
         $page = $this->page($request);
         $total = (clone $q)->count();
@@ -475,7 +484,7 @@ class AdminController extends AdminBaseController
             ->map(fn ($b) => $this->bookingRow($b) + ['pill' => Ui::pill(self::BOOKING_STATE[$b->status][1] ?? 'gray'),
                 'customerHref' => Ui::memberUrl($b->customer_id), 'artistHref' => Ui::memberUrl($b->artist_id)])->all();
 
-        return view('admin.payments', [
+        return view('admin.payments', $common + [
             'kpis' => $kpis, 'rows' => $rows,
             'tabs' => Ui::tabs(array_keys(self::BOOKING_TABS), $tab),
             'pages' => Ui::pages($page, false, (int) ceil($total / self::PER_PAGE)),
@@ -491,6 +500,135 @@ class AdminController extends AdminBaseController
         $this->audit($request, '설정', '예약 목록 내보내기', $tab . ' · ' . count($rows) . '건');
         return $this->csv('starttoo-bookings-' . now()->format('Ymd-His') . '.csv',
             ['예약번호', '고객', '작가', '시술 일시', '견적', '상태', '최근 변경'], $rows);
+    }
+
+    // ---------------------------------------------------------------- 결제 예약 · 결제 내역(Phase 1)
+
+    private const PAY_SECTIONS = ['요청 예약', '결제 예약', '결제 내역'];
+
+    private const RSV_TABS = ['전체' => null, '입금 대기' => ['awaiting_deposit'], '확정' => ['confirmed'], '시술 완료' => ['performed'],
+        '완료' => ['completed'], '노쇼' => ['no_show_pending', 'no_show'], '취소 · 만료' => ['cancelled_customer', 'cancelled_artist', 'cancelled_admin', 'expired', 'balance_unpaid']];
+    private const RSV_PILL = ['awaiting_deposit' => 'amber', 'confirmed' => 'blue', 'performed' => 'blue', 'completed' => 'green',
+        'no_show_pending' => 'amber', 'no_show' => 'red', 'balance_unpaid' => 'red', 'cancelled_customer' => 'gray', 'cancelled_artist' => 'gray',
+        'cancelled_admin' => 'gray', 'expired' => 'gray'];
+
+    private const PAY_TABS = ['전체' => null, '결제 완료' => ['paid'], '입금 대기' => ['va_issued'], '취소 대기' => ['cancel_pending'],
+        '취소' => ['cancelled', 'partial_cancelled'], '실패' => ['failed'], '결제 전' => ['ready']];
+    private const PAY_STATE = ['paid' => ['결제 완료', 'green'], 'va_issued' => ['입금 대기', 'amber'], 'cancel_pending' => ['취소 대기', 'red'],
+        'cancelled' => ['취소', 'gray'], 'partial_cancelled' => ['부분 취소', 'gray'], 'failed' => ['실패', 'red'], 'ready' => ['결제 전', 'gray']];
+    private const PAY_METHOD = ['card' => '카드', 'easy_pay' => '간편결제', 'virtual_account' => '가상계좌', 'transfer' => '계좌이체'];
+    private const CANCEL_REASON = ['quote_expired' => '견적 만료 후 결제', 'duplicate' => '중복 결제', 'amount_mismatch' => '금액 불일치',
+        'quote_closed' => '취소된 견적', 'artist_unavailable' => '작가 이용 불가', 'slot_taken' => '시간대 겹침', 'va_expired' => '입금 기한 지남'];
+
+    private function reservationList(Request $request): array
+    {
+        $db = $this->db();
+        $tab = array_key_exists((string) $request->query('tab'), self::RSV_TABS) ? (string) $request->query('tab') : '전체';
+        $q = $db->table('starttoo_rsv_reservations as r')
+            ->leftJoin('starttoo_users as c', 'c.id', '=', 'r.customer_id')
+            ->leftJoin('starttoo_users as a', 'a.id', '=', 'r.artist_id')
+            ->leftJoin('starttoo_quotes as qt', 'qt.id', '=', 'r.quote_id')
+            ->select('r.*', 'c.nickname as customer_nickname', 'a.nickname as artist_nickname', 'qt.subject');
+        if (self::RSV_TABS[$tab]) $q->whereIn('r.status', self::RSV_TABS[$tab]);
+        if (ctype_digit((string) $request->query('member', ''))) {
+            $member = (int) $request->query('member');
+            $q->where(fn ($w) => $w->where('r.customer_id', $member)->orWhere('r.artist_id', $member));
+        }
+        $page = $this->page($request);
+        $total = (clone $q)->count();
+        $states = app(\App\Services\Starttoo\ReservationStates::class);
+        $rows = $q->orderByDesc('r.id')->offset(($page - 1) * self::PER_PAGE)->limit(self::PER_PAGE)->get()->map(fn ($r) => [
+            'id' => 'R-' . $r->id, 'href' => route('admin.reservations.show', $r->id),
+            'customer' => $r->customer_nickname ?? ('U-' . $r->customer_id), 'customerHref' => Ui::memberUrl($r->customer_id),
+            'artist' => $r->artist_nickname ?? ('U-' . $r->artist_id), 'artistHref' => Ui::memberUrl($r->artist_id),
+            'subject' => $r->subject ?? '-', 'when' => Ui::date($r->starts_at, 'Y.m.d H:i'),
+            'total' => Ui::won((int) $r->total), 'deposit' => Ui::won((int) $r->deposit),
+            'fee' => $r->fee_rate !== null ? rtrim(rtrim(number_format((float) $r->fee_rate * 100, 2), '0'), '.') . '%' : '-',
+            'state' => $states->label($r->status), 'pill' => Ui::pill(self::RSV_PILL[$r->status] ?? 'gray'),
+            'updated' => Ui::ago($r->updated_at),
+        ])->all();
+        $today = now()->startOfDay();
+        $kpis = [
+            ['label' => '오늘 확정', 'value' => number_format($db->table('starttoo_rsv_reservations')->where('confirmed_at', '>=', $today)->count()), 'sub' => '예약금 결제 완료'],
+            ['label' => '입금 대기', 'value' => number_format($db->table('starttoo_rsv_reservations')->where('status', 'awaiting_deposit')->count()), 'sub' => '가상계좌 발급 후 입금 전'],
+            ['label' => '다가오는 시술', 'value' => number_format($db->table('starttoo_rsv_reservations')->where('status', 'confirmed')->where('starts_at', '>=', now())->count()), 'sub' => '확정 · 시술 전'],
+            ['label' => '오늘 예약금 결제', 'value' => Ui::won((int) $db->table('starttoo_pay_payments')->where('status', 'paid')->where('paid_at', '>=', $today)->sum('amount')), 'sub' => '결제 완료 기준'],
+        ];
+        return ['kpis' => $kpis, 'rsvRows' => $rows, 'tabs' => Ui::tabs(array_keys(self::RSV_TABS), $tab),
+            'pages' => Ui::pages($page, false, (int) ceil($total / self::PER_PAGE))];
+    }
+
+    private function paymentList(Request $request): array
+    {
+        $db = $this->db();
+        $tab = array_key_exists((string) $request->query('tab'), self::PAY_TABS) ? (string) $request->query('tab') : '전체';
+        $q = $db->table('starttoo_pay_payments as p')->leftJoin('starttoo_users as c', 'c.id', '=', 'p.customer_id')
+            ->select('p.*', 'c.nickname as customer_nickname');
+        if (self::PAY_TABS[$tab]) $q->whereIn('p.status', self::PAY_TABS[$tab]);
+        $page = $this->page($request);
+        $total = (clone $q)->count();
+        $rows = $q->orderByDesc('p.id')->offset(($page - 1) * self::PER_PAGE)->limit(self::PER_PAGE)->get()->map(fn ($p) => [
+            'order' => $p->order_id, 'kind' => $p->kind === 'deposit' ? '예약금' : '잔금',
+            'reservation' => $p->reservation_id ? 'R-' . $p->reservation_id : '-',
+            'reservationHref' => $p->reservation_id ? route('admin.reservations.show', $p->reservation_id) : null,
+            'customer' => $p->customer_id ? ($p->customer_nickname ?? 'U-' . $p->customer_id) : '-', 'customerHref' => Ui::memberUrl($p->customer_id),
+            'method' => self::PAY_METHOD[$p->method] ?? ($p->method ?? '-'), 'amount' => Ui::won((int) $p->amount),
+            'state' => self::PAY_STATE[$p->status][0] ?? $p->status, 'pill' => Ui::pill(self::PAY_STATE[$p->status][1] ?? 'gray'),
+            'reason' => $p->cancel_reason ? (self::CANCEL_REASON[$p->cancel_reason] ?? $p->cancel_reason) : '',
+            'at' => Ui::date($p->paid_at ?? $p->created_at, 'm.d H:i'),
+        ])->all();
+        $today = now()->startOfDay();
+        $kpis = [
+            ['label' => '오늘 결제', 'value' => Ui::won((int) $db->table('starttoo_pay_payments')->where('status', 'paid')->where('paid_at', '>=', $today)->sum('amount')),
+                'sub' => number_format($db->table('starttoo_pay_payments')->where('status', 'paid')->where('paid_at', '>=', $today)->count()) . '건'],
+            ['label' => '입금 대기', 'value' => number_format($db->table('starttoo_pay_payments')->where('status', 'va_issued')->count()), 'sub' => '가상계좌'],
+            ['label' => '취소 대기', 'value' => number_format($db->table('starttoo_pay_payments')->where('status', 'cancel_pending')->count()), 'sub' => '자동 취소 실패 · 확인 필요'],
+            ['label' => '최근 7일 자동 취소', 'value' => number_format($db->table('starttoo_pay_payments')->where('status', 'cancelled')->whereNotNull('cancel_reason')->where('updated_at', '>=', now()->subDays(7))->count()), 'sub' => '만료 · 중복 · 금액 불일치 등'],
+        ];
+        return ['kpis' => $kpis, 'payRows' => $rows, 'tabs' => Ui::tabs(array_keys(self::PAY_TABS), $tab),
+            'pages' => Ui::pages($page, false, (int) ceil($total / self::PER_PAGE))];
+    }
+
+    /** 결제 예약 상세: 예약 정보 · 결제 · 상태 이력(분쟁 자료) */
+    public function reservation(Request $request, int $id): View
+    {
+        $db = $this->db();
+        $r = $db->table('starttoo_rsv_reservations')->where('id', $id)->first() ?? abort(404);
+        $states = app(\App\Services\Starttoo\ReservationStates::class);
+        $users = $db->table('starttoo_users')->whereIn('id', [$r->customer_id, $r->artist_id])->pluck('nickname', 'id');
+        $quote = $r->quote_id ? $db->table('starttoo_quotes')->where('id', $r->quote_id)->first() : null;
+        $actor = ['customer' => '고객', 'artist' => '작가', 'admin' => '운영', 'system' => '자동'];
+        $events = $db->table('starttoo_rsv_events')->where('reservation_id', $id)->orderBy('id')->get()->map(fn ($e) => [
+            'at' => Ui::date($e->created_at, 'Y.m.d H:i:s'),
+            'change' => ($e->from_status ? $states->label($e->from_status) . ' → ' : '') . $states->label($e->to_status),
+            'cause' => $e->cause, 'actor' => ($actor[$e->actor_type] ?? $e->actor_type) . ($e->actor_id ? ' · U-' . $e->actor_id : ''),
+        ])->all();
+        $payments = $db->table('starttoo_pay_payments')->where('reservation_id', $id)->orderBy('id')->get()->map(fn ($p) => [
+            'order' => $p->order_id, 'kind' => $p->kind === 'deposit' ? '예약금' : '잔금', 'method' => self::PAY_METHOD[$p->method] ?? ($p->method ?? '-'),
+            'amount' => Ui::won((int) $p->amount), 'state' => self::PAY_STATE[$p->status][0] ?? $p->status, 'pill' => Ui::pill(self::PAY_STATE[$p->status][1] ?? 'gray'),
+            'paid' => Ui::date($p->paid_at, 'Y.m.d H:i'), 'reason' => $p->cancel_reason ? (self::CANCEL_REASON[$p->cancel_reason] ?? $p->cancel_reason) : '',
+            'consent' => ($c = json_decode((string) $p->consent, true)) ? '동의 ' . Ui::date($c['agreed_at'] ?? null, 'Y.m.d H:i:s') : '-',
+        ])->all();
+        $rules = json_decode((string) $r->rules_snapshot, true) ?: [];
+        $policies = json_decode((string) $r->policy_versions, true) ?: [];
+        $this->audit($request, '결제', '예약 상세 열람', 'R-' . $id);
+        return view('admin.reservation', [
+            'r' => [
+                'id' => 'R-' . $r->id, 'state' => $states->label($r->status), 'pill' => Ui::pill(self::RSV_PILL[$r->status] ?? 'gray'),
+                'subject' => $quote->subject ?? '-', 'payType' => ['fixed' => '정찰', 'box' => '박스페이', 'hourly' => '타임제', 'retouch' => '리터치'][$r->pay_type] ?? $r->pay_type,
+                'customer' => $users[$r->customer_id] ?? 'U-' . $r->customer_id, 'customerHref' => Ui::memberUrl($r->customer_id),
+                'artist' => $users[$r->artist_id] ?? 'U-' . $r->artist_id, 'artistHref' => Ui::memberUrl($r->artist_id),
+                'when' => Ui::date($r->starts_at, 'Y.m.d H:i') . ' ~ ' . Ui::date($r->ends_at, 'H:i'),
+                'total' => Ui::won((int) $r->total), 'deposit' => Ui::won((int) $r->deposit), 'balance' => Ui::won((int) $r->balance),
+                'fee' => $r->fee_rate !== null ? rtrim(rtrim(number_format((float) $r->fee_rate * 100, 2), '0'), '.') . '% (' . ($r->fee_reason ?? '-') . ')' : '-',
+                'confirmed' => Ui::date($r->confirmed_at, 'Y.m.d H:i'), 'receipt' => Ui::date($r->receipt_sent_at, 'Y.m.d H:i'),
+                'room' => $quote ? '상담방 ' . $quote->consultation_id . ' · 견적 v' . $quote->version : '-',
+            ],
+            'rules' => collect($rules)->map(fn ($v, $k) => ['key' => $k, 'label' => \App\Services\Starttoo\RuleValues::CATALOG[$k][1] ?? $k,
+                'value' => $v . ' ' . (\App\Services\Starttoo\RuleValues::CATALOG[$k][3] ?? '')])->values()->all(),
+            'policies' => collect($policies)->map(fn ($v, $k) => $k . ' ' . (is_array($v) ? ($v['version'] ?? '') : $v))->values()->all(),
+            'events' => $events, 'payments' => $payments,
+        ]);
     }
 
     // ================================================================ M-08 광고
