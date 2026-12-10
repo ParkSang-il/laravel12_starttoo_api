@@ -11,7 +11,7 @@ use Illuminate\Support\Carbon;
  */
 class AdminAudit
 {
-    public const CATEGORIES = ['접속', '심사', '제재', '콘텐츠', '설정'];
+    public const CATEGORIES = ['접속', '심사', '제재', '콘텐츠', '설정', '결제', '정산'];
 
     private function db() { return app(ProjectDatabase::class)->database(); }
 

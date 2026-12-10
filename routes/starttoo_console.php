@@ -497,3 +497,91 @@ Artisan::command('starttoo:ad-contracts', function () {
     return 0;
 })->purpose('외부 광고 계약 시작 · 종료 · 문의 정리');
 \Illuminate\Support\Facades\Schedule::command('starttoo:ad-contracts')->hourly()->withoutOverlapping();
+
+// ── 예약 · 결제 · 정산 Phase 0 ────────────────────────────────
+// 만료된 타이머(가상계좌 3시간 · 노쇼 이의 48시간 · 잔금 72시간 …)를 1분마다 처리한다. 처리기는 멱등.
+Artisan::command('starttoo:timers {--limit=200}', function () {
+    [$done, $failed] = app(ProjectDatabase::class)->run('starttoo',
+        fn () => app(\App\Services\Starttoo\Timers::class)->runDue(max(1, min(1000, (int) $this->option('limit')))));
+    if ($done || $failed) $this->info("타이머 처리 {$done}건 · 실패 {$failed}건");
+    return 0;
+})->purpose('예약 타이머(만료 시각) 처리');
+\Illuminate\Support\Facades\Schedule::command('starttoo:timers')->everyMinute()->withoutOverlapping();
+
+// Phase 0 완료 기준 자체 점검(개발 플랜): 시험 예약이 타이머로 상태가 바뀌고 이력이 남는가,
+// 설정 변경이 적용 시각 이후 건에만 적용되는가, 암호화 · 영업일 · 결제대행 키가 동작하는가.
+// 시험 데이터는 끝나면 지운다(--keep 이면 남김). 운영 DB 에서 돌려도 시험 예약 1건만 만들고 지운다.
+Artisan::command('starttoo:phase0-check {--keep}', function () {
+    return app(ProjectDatabase::class)->run('starttoo', function () {
+        $db = app(ProjectDatabase::class)->database();
+        $ok = true;
+        $check = function (string $name, bool $pass, string $detail = '') use (&$ok) {
+            $ok = $ok && $pass;
+            $this->line(($pass ? '<info>통과</info> ' : '<error>실패</error> ').$name.($detail !== '' ? " — {$detail}" : ''));
+        };
+        $states = app(\App\Services\Starttoo\ReservationStates::class);
+        $timers = app(\App\Services\Starttoo\Timers::class);
+        $rules = app(\App\Services\Starttoo\RuleValues::class);
+        $rsv = null;
+        try {
+            // 1) 시험 예약 → 타이머 → 상태 전이 + 이력
+            $rsv = $states->create(['artist_id' => 0, 'customer_id' => 0, 'pay_type' => 'fixed', 'status' => 'awaiting_deposit',
+                'starts_at' => now()->addDays(10), 'ends_at' => now()->addDays(10)->addHours(2), 'total' => 100000, 'deposit' => 10000,
+                'balance' => 90000, 'fee_rate' => 0.05, 'fee_reason' => 'selftest'], 'selftest.create', ['actor_type' => 'system']);
+            $timers->schedule('selftest', 'reservation', (int) $rsv->id, now()->subSecond(), ['to' => 'expired']);
+            $timers->runDue(50);
+            $after = $db->table('starttoo_rsv_reservations')->where('id', $rsv->id)->value('status');
+            $check('타이머로 상태 전이', $after === 'expired', "awaiting_deposit → {$after}");
+            $events = $db->table('starttoo_rsv_events')->where('reservation_id', $rsv->id)->count();
+            $check('상태 이력 기록', $events === 2, "{$events}건");
+
+            // 2) 같은 전이 반복 → 409(멱등)
+            $timers->schedule('selftest', 'reservation', (int) $rsv->id, now()->subSecond(), ['to' => 'expired'], 'again');
+            $timers->runDue(50);
+            $events2 = $db->table('starttoo_rsv_events')->where('reservation_id', $rsv->id)->count();
+            $check('중복 타이머는 무시(멱등)', $events2 === 2);
+
+            // 3) 규칙값: 미래 적용 값은 지금 건에 영향 없음
+            $now = $rules->int('quote.valid_hours');
+            $db->table('starttoo_rule_values')->insert(['key' => 'quote.valid_hours', 'value' => json_encode($now + 1),
+                'effective_from' => now()->addHour(), 'reason' => 'phase0-check', 'admin_id' => null, 'created_at' => now()]);
+            $fresh = new \App\Services\Starttoo\RuleValues();
+            $check('규칙값 적용 시각 전에는 이전 값', $fresh->int('quote.valid_hours') === $now
+                && $fresh->int('quote.valid_hours', now()->addHours(2)) === $now + 1);
+            $db->table('starttoo_rule_values')->where('reason', 'phase0-check')->delete();
+
+            // 4) 영업일 계산(토 · 일 제외)
+            $friday = \Illuminate\Support\Carbon::parse('2027-01-08 10:00', 'Asia/Seoul');
+            $bank = app(\App\Services\Starttoo\BusinessDays::class)->addBankDays($friday, 1)->format('Y-m-d');
+            $check('은행 영업일(금 + 1 = 월)', $bank === '2027-01-11', $bank);
+
+            // 5) 개인정보 암호화 · 해시
+            $pii = app(\App\Services\Starttoo\Pii::class);
+            $cipher = $pii->encrypt('110-123-456789');
+            $check('개인정보 암호화(AES-256-GCM)', $cipher !== '110-123-456789' && $pii->decrypt($cipher) === '110-123-456789');
+            $check('검색 해시(HMAC)', $pii->hash('010-1234-5678') === $pii->hash('01012345678'));
+            if (config('starttoo.pii_key') === '' || config('starttoo.hmac_key') === '') {
+                $this->warn('주의: STARTTOO_PII_KEY · STARTTOO_HMAC_KEY 가 비어 APP_KEY 로 대신했어요. 운영 전에 꼭 넣어 주세요.');
+            }
+
+            // 6) 결제대행 키(설정돼 있으면 인증만 확인)
+            $gateway = app(\App\Services\Starttoo\PaymentGateway::class);
+            if ($gateway->configured()) {
+                $ping = $gateway->ping();
+                $check('결제대행 API 인증', $ping['ok'], 'HTTP '.$ping['status'].($ping['error'] ? ' '.$ping['error'] : ''));
+            } else {
+                $this->warn('건너뜀: 결제대행 키(STARTTOO_PORTONE_STORE_ID · API_SECRET) 미설정');
+            }
+        } catch (\Throwable $e) {
+            $check('점검 중 오류', false, $e->getMessage());
+        } finally {
+            if ($rsv && !$this->option('keep')) {
+                $db->table('starttoo_timers')->where('subject_type', 'reservation')->where('subject_id', $rsv->id)->where('kind', 'selftest')->delete();
+                $db->table('starttoo_rsv_events')->where('reservation_id', $rsv->id)->delete();
+                $db->table('starttoo_rsv_reservations')->where('id', $rsv->id)->delete();
+            }
+        }
+        $this->line($ok ? '<info>Phase 0 점검 모두 통과</info>' : '<error>실패 항목이 있어요</error>');
+        return $ok ? 0 : 1;
+    });
+})->purpose('예약 · 결제 · 정산 Phase 0 완료 기준 점검');

@@ -16,7 +16,9 @@ use PragmaRX\Google2FA\Google2FA;
  */
 class AdminAccounts
 {
-    public const ROLES = ['super' => '최고 관리자', 'operator' => '운영자', 'cs' => 'CS 담당', 'viewer' => '열람 전용'];
+    // 예약 · 결제 · 정산(기획안 F11 역할과 권한): 정산 담당 · 정산 승인자 · 콘텐츠 검수 추가(2026-12-10)
+    public const ROLES = ['super' => '최고 관리자', 'operator' => '운영자', 'cs' => 'CS 담당',
+        'settlement' => '정산 담당', 'settlement_approver' => '정산 승인자', 'content' => '콘텐츠 검수', 'viewer' => '열람 전용'];
     public const MAX_FAILURES = 5;
     public const LOCK_MINUTES = 30;
 
@@ -32,7 +34,14 @@ class AdminAccounts
             // 중고거래(2026-12-08): 이용 정지 · 해제(회원 정지와 따로) · 검토 처리 · 감지 단어 관리 · 거래 채팅 열람
             'used.ban', 'used.review', 'used.chat'],
         'cs' => ['report.dismiss', 'report.hide', 'report.warn', 'content.hide', 'license.view', 'inquiry.answer', 'used.review'],
+        // 정산 담당: 원장 조회 · 조정 · 보류 등록 · 지급 배치 준비 · 대사(자기가 등록한 조정 승인은 못 함)
+        'settlement' => ['settle.view', 'settle.adjust', 'settle.hold', 'settle.batch', 'settle.reconcile', 'export'],
+        // 정산 승인자: 조정 · 환불 · 지급 배치 승인, 보류 해제(자기가 등록한 건 승인은 서비스에서 막는다)
+        'settlement_approver' => ['settle.view', 'settle.approve', 'settle.release', 'refund.approve', 'export'],
+        // 콘텐츠 검수: 리뷰 · 게시물 숨김 · 삭제, 금칙어(결제 · 정산 메뉴는 못 봄)
+        'content' => ['content.hide', 'content.delete', 'report.hide', 'search.manage'],
         'viewer' => [],
+        // 규칙값(rules.manage) · 휴일(holidays.manage) 변경은 최고 관리자만(* 로 포함)
     ];
 
     private function db() { return app(ProjectDatabase::class)->database(); }

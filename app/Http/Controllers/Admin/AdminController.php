@@ -861,9 +861,9 @@ class AdminController extends AdminBaseController
 
     // ================================================================ M-09 설정 · 감사 로그
 
-    private const SETTINGS_SECTIONS = ['관리자 계정 · 권한', '운영 정책', '감사 로그'];
+    private const SETTINGS_SECTIONS = ['관리자 계정 · 권한', '운영 정책', '규칙값', '휴일', '감사 로그'];
 
-    private const LOG_TABS = ['전체', '접속', '심사', '제재', '콘텐츠', '설정'];
+    private const LOG_TABS = ['전체', '접속', '심사', '제재', '콘텐츠', '설정', '결제', '정산'];
 
     public function settings(Request $request): View
     {
@@ -871,7 +871,7 @@ class AdminController extends AdminBaseController
         $accounts = app(AdminAccounts::class);
         $settings = app(Settings::class);
         $isSuper = $this->can($request, 'settings.policy');
-        $kinds = ['심사' => 'amber', '제재' => 'red', '콘텐츠' => 'blue', '설정' => 'ink', '접속' => 'gray'];
+        $kinds = ['심사' => 'amber', '제재' => 'red', '콘텐츠' => 'blue', '설정' => 'ink', '접속' => 'gray', '결제' => 'green', '정산' => 'green'];
 
         $admins = $this->db()->table('starttoo_admins')->orderBy('id')->get()->map(fn ($a) => [
             'name' => $a->name . ($a->disabled_at ? ' (사용 중지)' : ''),
@@ -898,9 +898,17 @@ class AdminController extends AdminBaseController
 
         // 설정 항목별 탭(?section=). 감사 로그 분류는 그 탭 안의 ?tab=
         [$section, $sections] = Ui::sections(self::SETTINGS_SECTIONS);
+        // 규칙값(M-SYS-02) · 휴일(M-SYS-01) — 예약 · 결제 · 정산 Phase 0
+        $year = (int) ($request->query('year') ?: now()->timezone('Asia/Seoul')->year);
         return view('admin.settings', [
             'section' => $section, 'sections' => $sections,
             'admins' => $admins, 'policies' => $policies, 'logs' => $logs,
+            'rules' => $section === '규칙값' ? app(\App\Services\Starttoo\RuleValues::class)->listing() : [],
+            'canRules' => $this->can($request, 'rules.manage'),
+            'holidayYear' => $year,
+            'holidays' => $section === '휴일' ? app(\App\Services\Starttoo\BusinessDays::class)->listing($year) : [],
+            'holidayKinds' => \App\Services\Starttoo\BusinessDays::KINDS,
+            'canHolidays' => $this->can($request, 'holidays.manage'),
             'tabs' => Ui::tabs(self::LOG_TABS, $tab),
             'pages' => Ui::pages($page, false, (int) ceil($total / self::PER_PAGE)),
             'canExport' => $this->can($request, 'export'),
@@ -928,5 +936,42 @@ class AdminController extends AdminBaseController
         $this->audit($request, '설정', $def['label'] . (!$before ? ' 켜기' : ' 끄기'), '운영 정책', [$id => [$before, !$before]]);
 
         return back()->with('status', $def['label'] . (!$before ? '을(를) 켰어요' : '을(를) 껐어요'));
+    }
+
+    /** M-SYS-02 규칙값 변경 — 적용 시작 시각 이후 생기는 건에만 적용 */
+    public function saveRule(Request $request): RedirectResponse
+    {
+        $this->need($request, 'rules.manage');
+        $data = $request->validate([
+            'key' => ['required', 'string', 'max:60'], 'value' => ['required', 'string', 'max:100'],
+            'effective_from' => ['required', 'date'], 'reason' => ['required', 'string', 'max:500'],
+        ]);
+        try {
+            app(\App\Services\Starttoo\RuleValues::class)->set($data['key'], $data['value'],
+                Carbon::parse($data['effective_from'], 'Asia/Seoul'), $data['reason'], $this->admin($request));
+        } catch (\Illuminate\Http\Exceptions\HttpResponseException $e) {
+            return back()->withErrors(['rule' => $e->getResponse()->getData(true)['message'] ?? '저장하지 못했어요.'])->withInput();
+        }
+        return back()->with('status', '규칙값을 예약했어요. 적용 시작 시각 이후 생기는 건부터 적용돼요.');
+    }
+
+    /** M-SYS-01 휴일 지정 · 해제 */
+    public function addHoliday(Request $request): RedirectResponse
+    {
+        $this->need($request, 'holidays.manage');
+        $data = $request->validate(['day' => ['required', 'date_format:Y-m-d'], 'kind' => ['required', 'string'], 'name' => ['nullable', 'string', 'max:50']]);
+        try {
+            app(\App\Services\Starttoo\BusinessDays::class)->add($data['day'], $data['kind'], $data['name'] ?? null, $this->admin($request));
+        } catch (\Illuminate\Http\Exceptions\HttpResponseException $e) {
+            return back()->withErrors(['holiday' => $e->getResponse()->getData(true)['message'] ?? '저장하지 못했어요.'])->withInput();
+        }
+        return back()->with('status', '휴일을 지정했어요. 이미 계산된 기한은 바뀌지 않아요.');
+    }
+
+    public function removeHoliday(Request $request, int $id): RedirectResponse
+    {
+        $this->need($request, 'holidays.manage');
+        app(\App\Services\Starttoo\BusinessDays::class)->remove($id, $this->admin($request));
+        return back()->with('status', '휴일을 해제했어요.');
     }
 }

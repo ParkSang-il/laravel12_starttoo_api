@@ -105,6 +105,10 @@ Route::prefix('admin')->name('admin.')->group(function () {
         Route::get('settings', [AdminController::class, 'settings'])->name('settings');
         Route::get('settings/logs/export', [AdminController::class, 'exportLogs'])->name('settings.logs.export');
         Route::post('settings/policies/{id}', [AdminController::class, 'togglePolicy'])->name('settings.policy');
+        // 예약 · 결제 · 정산 Phase 0: 규칙값(M-SYS-02) · 휴일(M-SYS-01)
+        Route::post('settings/rules', [AdminController::class, 'saveRule'])->name('settings.rules');
+        Route::post('settings/holidays', [AdminController::class, 'addHoliday'])->name('settings.holidays.add');
+        Route::post('settings/holidays/{id}/delete', [AdminController::class, 'removeHoliday'])->whereNumber('id')->name('settings.holidays.delete');
 
         // M-10 ~ M-13 AI 서비스
         Route::get('ai/usage', [AdminAiController::class, 'usage'])->name('ai-usage');

@@ -118,4 +118,23 @@ return [
         // 탈퇴한 회원 정보 보관 일수(부정 이용 · 분쟁 대응). 지난 뒤 파기
         'withdrawn_keep_days' => (int) env('STARTTOO_PRIVACY_WITHDRAWN_KEEP_DAYS', 30),
     ],
+
+    // 예약 · 결제 · 정산(Phase 0~) — 개인정보 암호화 키는 APP_KEY 와 따로 둔다(기술검토 6.1).
+    // 만들기: php -r "echo 'base64:'.base64_encode(random_bytes(32)), PHP_EOL;" — 한 번 정하면 바꾸지 않는다(바꾸면 기존 암호문을 못 읽음)
+    'pii_key' => env('STARTTOO_PII_KEY', ''),
+    'hmac_key' => env('STARTTOO_HMAC_KEY', ''),
+
+    // 결제대행(포트원 V2 경유). 비밀값은 서버 .env 에만 둔다(저장소 · 앱에 넣지 않는다).
+    'portone' => [
+        'base_url' => env('STARTTOO_PORTONE_BASE_URL', 'https://api.portone.io'),
+        'store_id' => env('STARTTOO_PORTONE_STORE_ID', ''),
+        'api_secret' => env('STARTTOO_PORTONE_API_SECRET', ''),
+        'webhook_secret' => env('STARTTOO_PORTONE_WEBHOOK_SECRET', ''),
+        // 결제 수단별 채널 키(포트원 콘솔 「채널 관리」). 테스트 채널부터 넣는다
+        'channel_card' => env('STARTTOO_PORTONE_CHANNEL_CARD', ''),
+        'channel_easy_pay' => env('STARTTOO_PORTONE_CHANNEL_EASY_PAY', ''),
+        'channel_virtual_account' => env('STARTTOO_PORTONE_CHANNEL_VIRTUAL_ACCOUNT', ''),
+        'channel_transfer' => env('STARTTOO_PORTONE_CHANNEL_TRANSFER', ''),
+        'test_mode' => (bool) env('STARTTOO_PORTONE_TEST_MODE', true),
+    ],
 ];
