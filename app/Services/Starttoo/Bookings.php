@@ -160,6 +160,8 @@ class Bookings
         if (!$quote || (int) $quote->case_id !== (int) $room->current_case_id || $this->consult()->quoteState($quote) !== 'active') {
             $this->fail(409, 'QUOTE_NOT_BOOKABLE', '이 견적으로는 예약할 수 없어요. 최신 견적을 확인해주세요.');
         }
+        // 결제 예약 견적(일시가 정해진 견적)은 예약 요청이 아니라 예약금 결제로 확정한다
+        if (!empty($quote->pay_type)) $this->fail(409, 'QUOTE_NEEDS_PAYMENT', '이 견적은 예약금을 결제하면 바로 확정돼요.');
         $id = $this->db()->transaction(function () use ($viewer, $room, $quote, $at, $input) {
             // 같은 건에 진행 중인 예약은 하나만
             $this->db()->table('starttoo_consultation_cases')->where('id', $room->current_case_id)->lockForUpdate()->first();

@@ -1,0 +1,581 @@
+<?php
+
+namespace App\Services\Starttoo;
+
+use App\Services\ProjectDatabase;
+use Illuminate\Http\Exceptions\HttpResponseException;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Log;
+
+/**
+ * 결제 예약(기획안 F02, 개발 플랜 Phase 1): 견적 → 고지 동의 → 예약금 결제 → 예약 확정.
+ *
+ * 흐름
+ *  1) 작가가 결제 예약 견적을 보낸다(Consultations::quote, pay_type). 그 시간대를 24시간 잡아둔다.
+ *  2) 고객이 checkout 으로 금액 · 취소 기준 · 판매자 · 중개자 고지를 보고, 두 가지에 동의하면 prepare 로 결제 ID 를 받는다.
+ *  3) 앱이 결제창(포트원 SDK)을 띄운다. 끝나면 complete 를 부르고, 결제대행사도 웹훅을 보낸다.
+ *  4) sync 가 결제대행사에 결제를 다시 조회해(앱 · 웹훅 내용은 믿지 않는다) 금액 · 견적 유효성 · 중복을 확인하고 예약을 확정한다.
+ *     승인은 됐는데 확정할 수 없으면(만료 · 중복 · 금액 다름) 바로 결제를 취소한다.
+ *  가상계좌: 발급되면 「입금 대기」 예약을 만들어 시간대를 잡고, 3시간(견적 유효기간이 더 짧으면 그때까지) 안에 입금되면 확정한다.
+ */
+class Reservations
+{
+    /** Phase 1 은 정찰만. 박스페이 · 타임제 · 리터치는 Phase 3 */
+    public const QUOTE_PAY_TYPES = ['fixed'];
+
+    public const METHODS = ['card' => 'CARD', 'easy_pay' => 'EASY_PAY', 'virtual_account' => 'VIRTUAL_ACCOUNT', 'transfer' => 'TRANSFER'];
+
+    /** 시간대를 잡고 있는 예약 상태 */
+    private const HOLDING = ['awaiting_deposit', 'confirmed', 'no_show_pending'];
+
+    /** 예약 확정 때 함께 저장하는 규칙값(이후 규칙이 바뀌어도 이 예약은 그대로) */
+    private const SNAPSHOT_RULES = [
+        'cancel.withdrawal_days', 'cancel.window1_hours', 'cancel.window2_hours', 'cancel.penalty_mid_pct', 'cancel.penalty_late_pct',
+        'reschedule.before_hours', 'reschedule.max', 'reschedule.reply_hours', 'noshow.open_minutes', 'noshow.appeal_hours',
+        'balance.due_hours', 'refund.due_service_days', 'refund.delay_rate_pct', 'points.earn_pct',
+    ];
+
+    private function db() { return app(ProjectDatabase::class)->database(); }
+
+    private function rules(): RuleValues { return app(RuleValues::class); }
+
+    // ── 견적(작가) ───────────────────────────────
+
+    /** 견적 입력 검증 + 예약금 · 시간대 · 유효기간 계산 */
+    public function planQuote(string $payType, int $total, int $depositPct, string $startsAt, int $minutes): array
+    {
+        if (!in_array($payType, self::QUOTE_PAY_TYPES, true)) $this->fail(422, 'PAY_TYPE_UNAVAILABLE', '아직 지원하지 않는 결제 방식이에요.');
+        $min = $this->rules()->int('quote.deposit_min_pct');
+        $max = $this->rules()->int('quote.deposit_max_pct');
+        if ($depositPct < $min || $depositPct > $max) $this->fail(422, 'INVALID_DEPOSIT_PCT', "예약금 비율은 {$min}~{$max}% 사이로 정해 주세요.");
+        if ($minutes % 30 !== 0) $this->fail(422, 'INVALID_DURATION', '소요 시간은 30분 단위로 정해 주세요.');
+        try {
+            $start = Carbon::parse($startsAt, 'Asia/Seoul')->timezone(config('app.timezone'))->seconds(0);
+        } catch (\Throwable) {
+            $this->fail(422, 'INVALID_START', '시술 일시를 확인해 주세요.');
+        }
+        $validUntil = now()->addHours($this->rules()->int('quote.valid_hours'))->seconds(0);
+        // 견적이 유효한 동안 결제하고 나서도 시술 전이어야 한다
+        if ($start->lte($validUntil)) $this->fail(422, 'START_TOO_SOON', '시술 일시는 견적 유효기간(24시간) 이후로 정해 주세요.');
+        if ($start->gt(now()->addDays(365))) $this->fail(422, 'START_TOO_LATE', '시술 일시는 1년 안으로 정해 주세요.');
+        return [
+            // 총액 × 비율, 원 미만 버림
+            'deposit' => intdiv($total * $depositPct, 100),
+            'starts_at' => $start, 'ends_at' => $start->copy()->addMinutes($minutes), 'valid_until' => $validUntil,
+        ];
+    }
+
+    /** 작가 단위 잠금(트랜잭션 안에서). 같은 작가의 시간대 확인 · 결제 확정을 한 줄로 세운다 */
+    public function lockArtist(int $artist): void
+    {
+        $this->db()->table('starttoo_users')->where('id', $artist)->lockForUpdate()->first(['id']);
+    }
+
+    /** 같은 작가의 (시작~끝)이 확정 · 입금 대기 예약이나 유효한 결제 예약 견적과 겹치면 막는다 */
+    public function assertSlotFree(int $artist, Carbon $start, Carbon $end, ?int $exceptQuote = null): void
+    {
+        $reserved = $this->db()->table('starttoo_rsv_reservations')->where('artist_id', $artist)->whereIn('status', self::HOLDING)
+            ->where('starts_at', '<', $end)->whereRaw('COALESCE(ends_at, starts_at) > ?', [$start])->exists();
+        $held = $this->db()->table('starttoo_quotes')->where('artist_id', $artist)->whereNotNull('pay_type')
+            ->whereNull('superseded_at')->whereNull('cancelled_at')->whereNull('reservation_id')->where('valid_until', '>', now())
+            ->when($exceptQuote, fn ($q) => $q->where('id', '!=', $exceptQuote))
+            ->where('starts_at', '<', $end)->where('ends_at', '>', $start)->exists();
+        // 기존 방식 예약(작가 확정)도 같은 시작 시각대를 피한다
+        $legacy = $this->db()->table('starttoo_bookings')->where('artist_id', $artist)->whereIn('status', ['confirmed', 'change_requested'])
+            ->where('starts_at', '>=', $start)->where('starts_at', '<', $end)->exists();
+        if ($reserved || $held || $legacy) $this->fail(409, 'SLOT_TAKEN', '그 시간에는 이미 다른 예약이나 견적이 있어요. 다른 시간을 골라 주세요.');
+    }
+
+    /** 작가가 보낸 결제 예약 견적을 취소(결제 전만). 시간대가 풀린다 */
+    public function cancelQuote(int $viewer, int $quoteId): array
+    {
+        $quote = $this->db()->transaction(function () use ($viewer, $quoteId) {
+            $q = $this->db()->table('starttoo_quotes')->where('id', $quoteId)->lockForUpdate()->first();
+            if (!$q || (int) $q->artist_id !== $viewer || empty($q->pay_type)) $this->fail(404, 'QUOTE_NOT_FOUND', '견적을 찾을 수 없어요.');
+            if ($q->reservation_id) $this->fail(409, 'QUOTE_RESERVED', '결제가 진행된 견적은 취소할 수 없어요.');
+            if ($q->cancelled_at || $q->superseded_at) $this->fail(409, 'ALREADY_HANDLED', '이미 처리된 견적이에요.');
+            $this->db()->table('starttoo_quotes')->where('id', $q->id)->update(['cancelled_at' => now()]);
+            app(Timers::class)->cancel('quote_expire', 'quote', (int) $q->id);
+            app(Consultations::class)->systemMessage((int) $q->consultation_id, $viewer, '작가가 견적을 취소했어요.',
+                ['event' => 'quote_cancelled', 'quote_id' => (int) $q->id], $this->quotedCase($q), 'consulting');
+            return $q;
+        }, 3);
+        return ['quote_id' => (int) $quote->id, 'state' => 'cancelled'];
+    }
+
+    /** 타이머: 24시간 동안 결제가 없으면 만료 안내(시간대는 valid_until 이 지나면 자동으로 풀린다) */
+    public function expireQuote(int $quoteId): void
+    {
+        $this->db()->transaction(function () use ($quoteId) {
+            $q = $this->db()->table('starttoo_quotes')->where('id', $quoteId)->lockForUpdate()->first();
+            if (!$q || $q->reservation_id || $q->cancelled_at || $q->superseded_at) return;
+            if (Carbon::parse($q->valid_until)->gt(now())) return;
+            app(Consultations::class)->systemMessage((int) $q->consultation_id, (int) $q->artist_id, '견적 유효기간이 지나 만료됐어요.',
+                ['event' => 'quote_expired', 'quote_id' => (int) $q->id], $this->quotedCase($q), 'consulting');
+        }, 3);
+    }
+
+    /** 상담 건이 「견적 도착」일 때만 「상담 중」으로 되돌린다(종료된 건을 다시 열지 않게) */
+    private function quotedCase(object $q): ?int
+    {
+        if (!$q->case_id) return null;
+        $status = $this->db()->table('starttoo_consultation_cases')->where('id', $q->case_id)->value('status');
+        return $status === 'quoted' ? (int) $q->case_id : null;
+    }
+
+    // ── 결제 전(고객) ─────────────────────────────
+
+    /** C-RSV-01 견적 확인: 금액 · 남은 시간 · 취소 기준 · 판매자 · 고지 · 결제 가능 여부 */
+    public function checkout(int $viewer, int $quoteId): array
+    {
+        $q = $this->quoteFor($viewer, $quoteId);
+        $reason = $this->unpayableReason($q, $viewer);
+        $start = Carbon::parse($q->starts_at);
+        $gateway = app(PaymentGateway::class);
+        return [
+            'quote' => app(Consultations::class)->quoteDetail($viewer, (int) $q->consultation_id, (int) $q->id)['quote'],
+            'amounts' => ['total' => (int) $q->total, 'deposit' => (int) $q->deposit, 'balance' => (int) $q->total - (int) $q->deposit,
+                // 적립금은 Phase 2. 그전에는 사용 불가(0)
+                'points_available' => 0, 'points_max' => intdiv((int) $q->deposit * $this->rules()->int('points.use_max_pct'), 100)],
+            'cancel_policy' => $this->cancelTable($start, now()),
+            'seller' => $this->seller((int) $q->artist_id),
+            'notices' => $this->notices(),
+            'payable' => $reason === null, 'unpayable_reason' => $reason,
+            'methods' => array_keys(array_filter($gateway->clientConfig()['channels'])),
+        ];
+    }
+
+    /**
+     * 결제 준비: 동의 두 가지를 기록하고 결제 ID 를 만든다. 두 기기에서 동시에 준비해도 되고, 먼저 승인된 하나만 확정된다.
+     * 반환값으로 앱이 결제창을 띄운다(비밀값 없음).
+     */
+    public function prepare(int $viewer, int $quoteId, array $input): array
+    {
+        if (($input['agree_notice'] ?? false) !== true || ($input['agree_terms'] ?? false) !== true) {
+            $this->fail(422, 'CONSENT_REQUIRED', '안내 내용과 약관에 동의해야 결제할 수 있어요.');
+        }
+        $method = (string) ($input['method'] ?? '');
+        if (!isset(self::METHODS[$method])) $this->fail(422, 'INVALID_METHOD', '결제 수단을 골라 주세요.');
+        if ((int) ($input['points'] ?? 0) !== 0) $this->fail(422, 'POINTS_UNAVAILABLE', '적립금은 아직 사용할 수 없어요.');
+        $gateway = app(PaymentGateway::class);
+        $channel = $gateway->clientConfig()['channels'][$method] ?? null;
+        if (!$gateway->configured() || !$channel) $this->fail(503, 'PAYMENT_UNAVAILABLE', '지금은 이 결제 수단을 쓸 수 없어요.');
+
+        return $this->db()->transaction(function () use ($viewer, $quoteId, $method, $channel, $gateway) {
+            $q = $this->db()->table('starttoo_quotes')->where('id', $quoteId)->lockForUpdate()->first();
+            if (!$q || (int) $q->customer_id !== $viewer || empty($q->pay_type)) $this->fail(404, 'QUOTE_NOT_FOUND', '견적을 찾을 수 없어요.');
+            $reason = $this->unpayableReason($q, $viewer);
+            if ($reason !== null) $this->fail(409, 'QUOTE_UNPAYABLE', $this->reasonMessage($reason), ['reason' => $reason]);
+            $amount = (int) $q->deposit;
+            if ($amount < 100) $this->fail(422, 'DEPOSIT_TOO_SMALL', '예약금이 너무 적어 결제할 수 없어요.');
+            $attempt = (int) $this->db()->table('starttoo_pay_payments')->where('quote_id', $q->id)->count() + 1;
+            $orderId = $gateway->newOrderId('deposit', (int) $q->id, $attempt);
+            $now = now();
+            // 가상계좌 입금 기한: 3시간, 견적 유효기간이 더 짧으면 그때까지
+            $vaDue = $now->copy()->addHours($this->rules()->int('payment.va_hours'));
+            if ($vaDue->gt(Carbon::parse($q->valid_until))) $vaDue = Carbon::parse($q->valid_until);
+            $this->db()->table('starttoo_pay_payments')->insert([
+                'reservation_id' => null, 'quote_id' => $q->id, 'customer_id' => $viewer, 'kind' => 'deposit', 'order_id' => $orderId,
+                'provider' => 'portone', 'method' => $method, 'amount' => $amount, 'points_used' => 0, 'status' => 'ready',
+                'va_due_at' => $method === 'virtual_account' ? $vaDue : null,
+                'consent' => json_encode([
+                    'agreed_at' => $now->toIso8601String(), 'notice' => true, 'terms' => true,
+                    'policy_versions' => $this->policyVersions(), 'notice_items' => array_column($this->notices(), 'key'),
+                ], JSON_UNESCAPED_UNICODE),
+                'created_at' => $now, 'updated_at' => $now,
+            ]);
+            $client = $gateway->clientConfig();
+            return [
+                'payment_id' => $orderId, 'store_id' => $client['store_id'], 'channel_key' => $channel,
+                'pay_method' => self::METHODS[$method], 'order_name' => mb_substr('스타투 예약금 · '.$q->subject, 0, 50),
+                'total_amount' => $amount, 'currency' => 'KRW',
+                'virtual_account_due' => $method === 'virtual_account' ? $vaDue->toIso8601String() : null,
+                'customer_id' => (string) $viewer, 'quote_valid_until' => Carbon::parse($q->valid_until)->toIso8601String(),
+            ];
+        }, 3);
+    }
+
+    /** 앱이 결제창을 닫은 뒤 부른다. 결과는 결제대행사 조회로 정한다 */
+    public function complete(int $viewer, string $orderId): array
+    {
+        $p = $this->db()->table('starttoo_pay_payments')->where('order_id', $orderId)->first();
+        if (!$p || (int) $p->customer_id !== $viewer) $this->fail(404, 'PAYMENT_NOT_FOUND', '결제를 찾을 수 없어요.');
+        $this->sync($orderId);
+        return $this->paymentView($this->db()->table('starttoo_pay_payments')->where('order_id', $orderId)->first());
+    }
+
+    // ── 결제 반영(앱 완료 · 웹훅 공통, 멱등) ─────────
+
+    public function sync(string $orderId): void
+    {
+        $local = $this->db()->table('starttoo_pay_payments')->where('order_id', $orderId)->first();
+        if (!$local) {
+            // 우리가 만들지 않은 결제 ID(고아 결제) — 기록만 하고 운영 대사(Phase 4)에서 본다
+            Log::warning('starttoo payment sync: unknown order', ['order_id' => $orderId]);
+            return;
+        }
+        $remote = app(PaymentGateway::class)->find($orderId);
+        if ($remote === null) return; // 결제창만 열고 닫음
+        $status = (string) ($remote['status'] ?? '');
+
+        $toCancel = null;
+        $this->db()->transaction(function () use ($orderId, $remote, $status, &$toCancel) {
+            $p = $this->db()->table('starttoo_pay_payments')->where('order_id', $orderId)->lockForUpdate()->first();
+            if (in_array($p->status, ['paid', 'cancelled', 'failed', 'cancel_pending'], true) && $status !== 'CANCELLED') return;
+            $q = $this->db()->table('starttoo_quotes')->where('id', $p->quote_id)->lockForUpdate()->first();
+            $this->lockArtist((int) $q->artist_id);
+            $base = ['provider_payment_id' => $remote['transactionId'] ?? $p->provider_payment_id, 'raw' => json_encode($this->safeRaw($remote), JSON_UNESCAPED_UNICODE), 'updated_at' => now()];
+
+            switch ($status) {
+                case 'VIRTUAL_ACCOUNT_ISSUED':
+                    if ($p->status !== 'ready') return;
+                    $problem = $this->confirmProblem($p, $q, $remote, now());
+                    if ($problem) { $toCancel = $problem; $this->markCancelPending($p, $problem, $base); return; }
+                    $va = $remote['method'] ?? [];
+                    $rsv = $this->createReservation($q, 'awaiting_deposit', 'payment.va_issued');
+                    $this->db()->table('starttoo_pay_payments')->where('id', $p->id)->update($base + [
+                        'status' => 'va_issued', 'reservation_id' => $rsv->id,
+                        'va_info' => app(Pii::class)->encryptJson(['bank' => $va['bank'] ?? null, 'account' => $va['accountNumber'] ?? null,
+                            'holder' => $va['remitteeName'] ?? null, 'expired_at' => $va['expiredAt'] ?? null]),
+                    ]);
+                    app(Timers::class)->schedule('va_expire', 'reservation', (int) $rsv->id, Carbon::parse($p->va_due_at ?? now()->addHours(3)));
+                    return;
+
+                case 'PAID':
+                    $paidAt = isset($remote['paidAt']) ? Carbon::parse($remote['paidAt']) : now();
+                    $problem = $this->confirmProblem($p, $q, $remote, $paidAt);
+                    if ($problem) { $toCancel = $problem; $this->markCancelPending($p, $problem, $base); return; }
+                    if ($p->status === 'va_issued' && $p->reservation_id) {
+                        // 가상계좌 입금 → 입금 대기 예약 확정
+                        $this->db()->table('starttoo_pay_payments')->where('id', $p->id)->update($base + ['status' => 'paid', 'paid_at' => $paidAt]);
+                        app(ReservationStates::class)->transition((int) $p->reservation_id, 'confirmed', 'payment.paid', ['actor_type' => 'customer', 'actor_id' => (int) $p->customer_id]);
+                        app(Timers::class)->cancel('va_expire', 'reservation', (int) $p->reservation_id);
+                        $this->afterConfirmed((int) $p->reservation_id, $q);
+                        return;
+                    }
+                    $rsv = $this->createReservation($q, 'confirmed', 'payment.paid');
+                    $this->db()->table('starttoo_pay_payments')->where('id', $p->id)->update($base + ['status' => 'paid', 'paid_at' => $paidAt, 'reservation_id' => $rsv->id]);
+                    $this->afterConfirmed((int) $rsv->id, $q);
+                    return;
+
+                case 'FAILED':
+                    if ($p->status === 'ready') $this->db()->table('starttoo_pay_payments')->where('id', $p->id)->update($base + ['status' => 'failed']);
+                    return;
+
+                case 'CANCELLED':
+                    if ($p->status !== 'cancelled') {
+                        $this->db()->table('starttoo_pay_payments')->where('id', $p->id)->update($base + ['status' => 'cancelled']);
+                        // 입금 대기 중 가상계좌가 취소되면 예약도 끝낸다(시간대 해제)
+                        if ($p->status === 'va_issued' && $p->reservation_id) $this->releaseAwaiting((int) $p->reservation_id, $q, 'timer.va_expire');
+                    }
+                    return;
+            }
+        }, 3);
+
+        if ($toCancel) $this->cancelAtGateway($orderId, $toCancel, $status === 'VIRTUAL_ACCOUNT_ISSUED');
+    }
+
+    /** 타이머: 가상계좌 입금 기한이 지남 → 예약 만료, 가상계좌 발급 취소, 견적이 유효하면 다시 결제 가능 */
+    public function onVaExpired(int $reservationId): void
+    {
+        $orderId = null;
+        $this->db()->transaction(function () use ($reservationId, &$orderId) {
+            $r = $this->db()->table('starttoo_rsv_reservations')->where('id', $reservationId)->first();
+            if (!$r || $r->status !== 'awaiting_deposit') return;
+            $q = $this->db()->table('starttoo_quotes')->where('id', $r->quote_id)->lockForUpdate()->first();
+            $p = $this->db()->table('starttoo_pay_payments')->where('reservation_id', $reservationId)->where('status', 'va_issued')->lockForUpdate()->first();
+            if ($p) {
+                $this->db()->table('starttoo_pay_payments')->where('id', $p->id)->update(['status' => 'cancelled', 'cancel_reason' => 'va_expired', 'updated_at' => now()]);
+                $orderId = $p->order_id;
+            }
+            $this->releaseAwaiting($reservationId, $q, 'timer.va_expire');
+        }, 3);
+        if ($orderId) {
+            try {
+                app(PaymentGateway::class)->cancelVirtualAccount($orderId);
+            } catch (\Throwable $e) {
+                Log::warning('starttoo va cancel failed', ['order_id' => $orderId, 'error' => $e->getMessage()]);
+            }
+        }
+    }
+
+    // ── 예약 조회 ───────────────────────────────
+
+    /** C-RSV-02 · C-RSV-10 · 작가 예약 상세 = 예약 확인서(앱 문서) */
+    public function detail(int $viewer, int $id): array
+    {
+        $r = $this->db()->table('starttoo_rsv_reservations')->where('id', $id)->first();
+        if (!$r || ((int) $r->customer_id !== $viewer && (int) $r->artist_id !== $viewer)) $this->fail(404, 'RESERVATION_NOT_FOUND', '예약을 찾을 수 없어요.');
+        return $this->view($r, $viewer, true);
+    }
+
+    /** 내 예약 목록(role=customer | artist) */
+    public function list(int $viewer, array $input): array
+    {
+        $role = ($input['role'] ?? 'customer') === 'artist' ? 'artist_id' : 'customer_id';
+        $rows = $this->db()->table('starttoo_rsv_reservations')->where($role, $viewer)
+            ->orderByDesc('starts_at')->limit(50)->get();
+        return ['items' => $rows->map(fn ($r) => $this->view($r, $viewer, false))->all()];
+    }
+
+    // ── 내부 ────────────────────────────────────
+
+    private function quoteFor(int $viewer, int $quoteId): object
+    {
+        $q = $this->db()->table('starttoo_quotes')->where('id', $quoteId)->first();
+        if (!$q || empty($q->pay_type) || ((int) $q->customer_id !== $viewer && (int) $q->artist_id !== $viewer)) {
+            $this->fail(404, 'QUOTE_NOT_FOUND', '견적을 찾을 수 없어요.');
+        }
+        return $q;
+    }
+
+    /** null 이면 결제 가능 */
+    private function unpayableReason(object $q, int $viewer): ?string
+    {
+        if ((int) $q->customer_id !== $viewer) return 'not_customer';
+        if ((int) $q->artist_id === $viewer) return 'self';
+        if ($q->reservation_id) {
+            $status = $this->db()->table('starttoo_rsv_reservations')->where('id', $q->reservation_id)->value('status');
+            return $status === 'awaiting_deposit' ? 'awaiting_deposit' : 'reserved';
+        }
+        if ($q->cancelled_at) return 'cancelled';
+        if ($q->superseded_at) return 'superseded';
+        if (Carbon::parse($q->valid_until)->lte(now())) return 'expired';
+        $artistStatus = $this->db()->table('starttoo_users')->where('id', $q->artist_id)->value('status');
+        if ($artistStatus !== 'active') return 'artist_unavailable';
+        $customerStatus = $this->db()->table('starttoo_users')->where('id', $viewer)->value('status');
+        if ($customerStatus !== 'active') return 'customer_restricted';
+        return null;
+    }
+
+    private function reasonMessage(string $reason): string
+    {
+        return match ($reason) {
+            'expired' => '견적이 만료됐어요.',
+            'superseded' => '새 견적이 도착했어요. 새 견적을 확인해 주세요.',
+            'cancelled' => '작가가 견적을 취소했어요.',
+            'reserved' => '이미 결제된 견적이에요.',
+            'awaiting_deposit' => '입금 대기 중인 가상계좌가 있어요.',
+            'artist_unavailable' => '지금은 이 작가에게 예약할 수 없어요.',
+            'customer_restricted' => '지금은 예약할 수 없는 상태예요.',
+            'self' => '본인 견적은 결제할 수 없어요.',
+            default => '결제할 수 없는 견적이에요.',
+        };
+    }
+
+    /** 결제 승인 뒤 확정 전 확인. 문제가 있으면 사유 코드(→ 결제 취소) */
+    private function confirmProblem(object $p, object $q, array $remote, Carbon $at): ?string
+    {
+        $amount = (int) ($remote['amount']['total'] ?? -1);
+        if (($remote['currency'] ?? 'KRW') !== 'KRW' || $amount !== (int) $p->amount) return 'amount_mismatch';
+        if ((int) $q->deposit !== (int) $p->amount + (int) $p->points_used) return 'amount_mismatch';
+        // 가상계좌 입금 대기로 이미 이 결제가 잡고 있는 경우는 통과
+        if ($q->reservation_id && (int) $q->reservation_id !== (int) $p->reservation_id) return 'duplicate';
+        if ($q->cancelled_at || $q->superseded_at) return 'quote_closed';
+        if (!$p->reservation_id && Carbon::parse($q->valid_until)->lt($at)) return 'quote_expired';
+        if ($this->db()->table('starttoo_users')->where('id', $q->artist_id)->value('status') !== 'active') return 'artist_unavailable';
+        if (!$p->reservation_id) {
+            try {
+                $this->assertSlotFree((int) $q->artist_id, Carbon::parse($q->starts_at), Carbon::parse($q->ends_at), (int) $q->id);
+            } catch (HttpResponseException) {
+                return 'slot_taken';
+            }
+        }
+        return null;
+    }
+
+    private function markCancelPending(object $p, string $reason, array $base): void
+    {
+        $this->db()->table('starttoo_pay_payments')->where('id', $p->id)->update($base + ['status' => 'cancel_pending', 'cancel_reason' => $reason]);
+    }
+
+    /** 확정할 수 없는 결제는 바로 전액 취소. 실패하면 cancel_pending 으로 남아 운영 대사(고아 결제)에서 처리 */
+    private function cancelAtGateway(string $orderId, string $reason, bool $unpaidVirtualAccount = false): void
+    {
+        try {
+            // 입금 전 가상계좌는 「발급 취소」, 승인된 결제는 전액 취소
+            $unpaidVirtualAccount
+                ? app(PaymentGateway::class)->cancelVirtualAccount($orderId)
+                : app(PaymentGateway::class)->cancel($orderId, null, '예약 확정 불가('.$reason.')');
+            $this->db()->table('starttoo_pay_payments')->where('order_id', $orderId)->update(['status' => 'cancelled', 'updated_at' => now()]);
+        } catch (\Throwable $e) {
+            Log::error('starttoo auto cancel failed', ['order_id' => $orderId, 'reason' => $reason, 'error' => $e->getMessage()]);
+        }
+    }
+
+    private function createReservation(object $q, string $status, string $cause): object
+    {
+        [$feePct, $feeReason] = $this->feeFor(now());
+        $rsv = app(ReservationStates::class)->create([
+            'quote_id' => $q->id, 'artist_id' => $q->artist_id, 'customer_id' => $q->customer_id, 'pay_type' => $q->pay_type,
+            'status' => $status, 'starts_at' => $q->starts_at, 'ends_at' => $q->ends_at,
+            'total' => $q->total, 'deposit' => $q->deposit, 'balance' => (int) $q->total - (int) $q->deposit,
+            'fee_rate' => $feePct / 100, 'fee_reason' => $feeReason,
+            'policy_versions' => json_encode($this->policyVersions(), JSON_UNESCAPED_UNICODE),
+            'rules_snapshot' => json_encode($this->rules()->snapshot(self::SNAPSHOT_RULES), JSON_UNESCAPED_UNICODE),
+        ], $cause, ['actor_type' => 'customer', 'actor_id' => (int) $q->customer_id]);
+        $this->db()->table('starttoo_quotes')->where('id', $q->id)->update(['reservation_id' => $rsv->id]);
+        app(Timers::class)->cancel('quote_expire', 'quote', (int) $q->id);
+        return $rsv;
+    }
+
+    /** 확정 후: 확인서 발송 시각(청약철회 7일 시작) · 채팅 안내 · 상담 건 「예약 확정」 · 알림 */
+    private function afterConfirmed(int $reservationId, object $q): void
+    {
+        $this->db()->table('starttoo_rsv_reservations')->where('id', $reservationId)->update(['receipt_sent_at' => now(), 'updated_at' => now()]);
+        app(Consultations::class)->systemMessage((int) $q->consultation_id, (int) $q->customer_id, '예약금 결제가 끝나 예약이 확정됐어요.',
+            ['event' => 'reservation_confirmed', 'reservation_id' => $reservationId, 'quote_id' => (int) $q->id],
+            $q->case_id ? (int) $q->case_id : null, 'booked');
+        $notifier = app(ReservationNotifier::class);
+        $this->db()->afterCommit(function () use ($notifier, $q, $reservationId) {
+            $notifier->send((int) $q->customer_id, 'reservation_confirmed_customer', ['push', 'alimtalk'], [], $reservationId);
+            $notifier->send((int) $q->artist_id, 'reservation_confirmed_artist', ['push', 'alimtalk'], [], $reservationId);
+        });
+    }
+
+    /** 입금 대기 예약을 끝내고, 견적이 아직 유효하면 다시 결제할 수 있게 연결을 푼다 */
+    private function releaseAwaiting(int $reservationId, ?object $q, string $cause): void
+    {
+        try {
+            app(ReservationStates::class)->transition($reservationId, 'expired', $cause, ['actor_type' => 'system']);
+        } catch (HttpResponseException $e) {
+            if ($e->getResponse()->getStatusCode() !== 409) throw $e;
+        }
+        if ($q && (int) $q->reservation_id === $reservationId) {
+            $this->db()->table('starttoo_quotes')->where('id', $q->id)->update(['reservation_id' => null]);
+            if (Carbon::parse($q->valid_until)->gt(now())) {
+                app(Timers::class)->schedule('quote_expire', 'quote', (int) $q->id, Carbon::parse($q->valid_until), [], 'r'.$reservationId);
+            }
+        }
+    }
+
+    /** [요율(%), 사유] — 베타 기간(fee.beta_until 전 확정)은 베타 요율 */
+    private function feeFor(Carbon $at): array
+    {
+        $until = Carbon::parse((string) $this->rules()->get('fee.beta_until', $at));
+        return $at->lt($until) ? [$this->rules()->int('fee.beta_pct', $at), 'beta'] : [$this->rules()->int('fee.base_pct', $at), 'base'];
+    }
+
+    /** 지금 게시된 약관 버전(종류별 최신). 아직 등록 전이면 시행일만 */
+    private function policyVersions(): array
+    {
+        $rows = $this->db()->table('starttoo_policy_versions')->whereNotNull('published_at')->where('effective_at', '<=', now())
+            ->orderByDesc('effective_at')->get(['id', 'kind', 'version']);
+        $out = [];
+        foreach ($rows as $r) $out[$r->kind] ??= ['id' => (int) $r->id, 'version' => $r->version];
+        return $out ?: ['terms_effective' => (string) config('starttoo.privacy.effective')];
+    }
+
+    /** 취소 기준 표(지금 결제하면 날짜별 환불액). 청약철회 7일은 확인서 발송부터 */
+    private function cancelTable(Carbon $start, Carbon $from): array
+    {
+        $w1 = $this->rules()->int('cancel.window1_hours');
+        $w2 = $this->rules()->int('cancel.window2_hours');
+        $mid = $this->rules()->int('cancel.penalty_mid_pct');
+        $late = $this->rules()->int('cancel.penalty_late_pct');
+        $withdrawal = $this->rules()->int('cancel.withdrawal_days');
+        return [
+            'withdrawal_days' => $withdrawal,
+            'withdrawal_until' => $from->copy()->addDays($withdrawal)->toIso8601String(),
+            'rows' => [
+                ['until' => $start->copy()->subHours($w1)->toIso8601String(), 'label' => "시술 ".intdiv($w1, 24)."일 전까지", 'penalty_pct' => 0],
+                ['until' => $start->copy()->subHours($w2)->toIso8601String(), 'label' => "시술 ".intdiv($w2, 24)."일 전까지", 'penalty_pct' => $mid],
+                ['until' => $start->toIso8601String(), 'label' => '그 이후 · 노쇼', 'penalty_pct' => $late],
+            ],
+            'note' => "예약 확인서를 받은 날부터 {$withdrawal}일 안에는 시술 전이라면 위약금 없이 취소할 수 있어요(시술일이 가까우면 위 기준이 적용돼요).",
+        ];
+    }
+
+    /** 판매자(작가) 표시. 사업자 정보는 판매자 등록(A-SET-01) 후 채워진다 */
+    private function seller(int $artist): array
+    {
+        $u = $this->db()->table('starttoo_users')->where('id', $artist)->first(['id', 'nickname']);
+        $account = $this->db()->table('starttoo_seller_accounts')->where('artist_id', $artist)->first(['seller_type', 'status']);
+        return [
+            'artist_id' => $artist, 'name' => $u->nickname ?? '',
+            'seller_type' => $account->seller_type ?? null, // business · individual · null(등록 전)
+            'business' => null, // Phase 1 판매자 등록 후: 상호 · 대표자 · 사업자등록번호 · 연락처
+        ];
+    }
+
+    /** 결제 버튼 위 고지(서비스 제17조 제1항). key 는 동의 기록에 남긴다 */
+    private function notices(): array
+    {
+        return [
+            ['key' => 'intermediary', 'text' => '스타투는 통신판매중개자이며, 시술의 당사자는 작가(판매자)예요. 시술에 대한 책임은 작가에게 있어요.'],
+            ['key' => 'deposit', 'text' => '지금은 예약금만 결제하고, 잔금은 시술 후 앱에서 결제해요.'],
+            ['key' => 'cancel', 'text' => '취소하면 위 취소 기준에 따라 환불돼요.'],
+            ['key' => 'offline', 'text' => '앱 밖에서 따로 결제하면 보호를 받을 수 없어요.'],
+        ];
+    }
+
+    private function view(object $r, int $viewer, bool $full): array
+    {
+        $states = app(ReservationStates::class);
+        $quote = $r->quote_id ? $this->db()->table('starttoo_quotes')->where('id', $r->quote_id)->first(['id', 'subject', 'consultation_id']) : null;
+        $out = [
+            'id' => (int) $r->id, 'status' => $r->status, 'status_label' => $states->label($r->status),
+            'role' => (int) $r->artist_id === $viewer ? 'artist' : 'customer',
+            'pay_type' => $r->pay_type, 'subject' => $quote->subject ?? null, 'consultation_id' => $quote ? (int) $quote->consultation_id : null,
+            'starts_at' => Carbon::parse($r->starts_at)->toIso8601String(), 'ends_at' => $r->ends_at ? Carbon::parse($r->ends_at)->toIso8601String() : null,
+            'total' => (int) $r->total, 'deposit' => (int) $r->deposit, 'balance' => (int) $r->balance,
+            'artist' => $this->seller((int) $r->artist_id),
+        ];
+        if (!$full) return $out;
+        $payments = $this->db()->table('starttoo_pay_payments')->where('reservation_id', $r->id)->orderBy('id')->get();
+        $rules = $r->rules_snapshot ? json_decode($r->rules_snapshot, true) : [];
+        return $out + [
+            'confirmed_at' => $r->confirmed_at ? Carbon::parse($r->confirmed_at)->toIso8601String() : null,
+            'receipt_sent_at' => $r->receipt_sent_at ? Carbon::parse($r->receipt_sent_at)->toIso8601String() : null,
+            'payments' => $payments->map(fn ($p) => $this->paymentView($p, (int) $r->customer_id === $viewer))->all(),
+            'cancel_policy' => $this->cancelTableFrom($rules, Carbon::parse($r->starts_at), Carbon::parse($r->receipt_sent_at ?? $r->created_at)),
+            'notices' => $this->notices(),
+            // 수수료율은 작가에게만
+            'fee_pct' => (int) $r->artist_id === $viewer && $r->fee_rate !== null ? round((float) $r->fee_rate * 100, 2) : null,
+        ];
+    }
+
+    /** 예약에 저장된 규칙(rules_snapshot)으로 만든 취소 기준 표 */
+    private function cancelTableFrom(array $rules, Carbon $start, Carbon $receipt): array
+    {
+        $w1 = (int) ($rules['cancel.window1_hours'] ?? 168);
+        $w2 = (int) ($rules['cancel.window2_hours'] ?? 72);
+        $withdrawal = (int) ($rules['cancel.withdrawal_days'] ?? 7);
+        return [
+            'withdrawal_days' => $withdrawal, 'withdrawal_until' => $receipt->copy()->addDays($withdrawal)->toIso8601String(),
+            'rows' => [
+                ['until' => $start->copy()->subHours($w1)->toIso8601String(), 'label' => '시술 '.intdiv($w1, 24).'일 전까지', 'penalty_pct' => 0],
+                ['until' => $start->copy()->subHours($w2)->toIso8601String(), 'label' => '시술 '.intdiv($w2, 24).'일 전까지', 'penalty_pct' => (int) ($rules['cancel.penalty_mid_pct'] ?? 50)],
+                ['until' => $start->toIso8601String(), 'label' => '그 이후 · 노쇼', 'penalty_pct' => (int) ($rules['cancel.penalty_late_pct'] ?? 100)],
+            ],
+        ];
+    }
+
+    private function paymentView(object $p, bool $withAccount = true): array
+    {
+        $va = $withAccount && $p->va_info ? app(Pii::class)->decryptJson($p->va_info) : null;
+        return [
+            'payment_id' => $p->order_id, 'kind' => $p->kind, 'method' => $p->method, 'amount' => (int) $p->amount,
+            'status' => $p->status, 'paid_at' => $p->paid_at ? Carbon::parse($p->paid_at)->toIso8601String() : null,
+            'reservation_id' => $p->reservation_id ? (int) $p->reservation_id : null,
+            'virtual_account' => $va && $p->status === 'va_issued' ? $va + ['due_at' => $p->va_due_at ? Carbon::parse($p->va_due_at)->toIso8601String() : null] : null,
+            'cancel_reason' => $p->cancel_reason,
+        ];
+    }
+
+    /** 결제대행사 응답에서 카드번호 · 계좌번호 등을 빼고 저장 */
+    private function safeRaw(array $remote): array
+    {
+        return [
+            'id' => $remote['id'] ?? null, 'status' => $remote['status'] ?? null, 'transactionId' => $remote['transactionId'] ?? null,
+            'amount' => $remote['amount'] ?? null, 'currency' => $remote['currency'] ?? null, 'paidAt' => $remote['paidAt'] ?? null,
+            'method_type' => $remote['method']['type'] ?? null, 'pgProvider' => $remote['channel']['pgProvider'] ?? null,
+            'receiptUrl' => $remote['receiptUrl'] ?? null,
+        ];
+    }
+
+    private function fail(int $status, string $code, string $message, array $extra = []): never
+    {
+        throw new HttpResponseException(response()->json(['code' => $code, 'message' => $message] + $extra, $status));
+    }
+}

@@ -15,6 +15,7 @@ require __DIR__.'/starttoo_artist.php';
 require __DIR__.'/starttoo_discover.php';
 require __DIR__.'/starttoo_consult.php';
 require __DIR__.'/starttoo_booking.php';
+require __DIR__.'/starttoo_reservations.php';
 require __DIR__.'/starttoo_fit.php';
 require __DIR__.'/starttoo_reviews.php';
 require __DIR__.'/starttoo_community.php';

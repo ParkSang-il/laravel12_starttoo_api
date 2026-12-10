@@ -413,8 +413,13 @@ class Consultations
             'items' => ['required', 'array', 'min:1', 'max:10'],
             'items.*.label' => ['required', 'string', 'min:1', 'max:30'],
             'items.*.amount' => ['required', 'integer', 'min:1', 'max:100000000'],
-            'deposit' => ['required', 'integer', 'min:0'],
-            'valid_days' => ['required', 'integer', Rule::in(self::QUOTE_DAYS)],
+            // 결제 예약 견적(기획안 F02, 2026-12-10~): pay_type 이 있으면 작가가 일시를 정하고, 예약금은 비율로 계산한다.
+            'pay_type' => ['nullable', Rule::in(Reservations::QUOTE_PAY_TYPES)],
+            'deposit_pct' => ['required_with:pay_type', 'integer', 'min:0', 'max:100'],
+            'starts_at' => ['required_with:pay_type', 'date'],
+            'duration_minutes' => ['required_with:pay_type', 'integer', 'min:30', 'max:720'],
+            'deposit' => ['required_without:pay_type', 'integer', 'min:0'],
+            'valid_days' => ['required_without:pay_type', 'integer', Rule::in(self::QUOTE_DAYS)],
             'duration' => ['nullable', 'string', 'max:40'],
             'includes' => ['nullable', 'string', 'max:300'],
             'memo' => ['nullable', 'string', 'max:500'],
@@ -431,8 +436,13 @@ class Consultations
         $items = array_map(fn ($i) => ['label' => trim($i['label']), 'amount' => (int) $i['amount']], $in['items']);
         $total = array_sum(array_column($items, 'amount'));
         if ($total > 100000000) $this->fail(422, 'INVALID_QUOTE', '견적 총액이 너무 커요.');
+        // 결제 예약 견적이면 예약금 · 시간대 · 유효기간(24시간)을 규칙값으로 계산한다
+        $plan = !empty($in['pay_type'])
+            ? app(Reservations::class)->planQuote($in['pay_type'], $total, (int) $in['deposit_pct'], (string) $in['starts_at'], (int) $in['duration_minutes'])
+            : null;
+        if ($plan) $in['deposit'] = $plan['deposit'];
         if ((int) $in['deposit'] > $total) $this->fail(422, 'INVALID_QUOTE_DEPOSIT', '예약금은 총액보다 클 수 없어요.');
-        $messageId = $this->db()->transaction(function () use ($viewer, $room, $in, $items, $total) {
+        $messageId = $this->db()->transaction(function () use ($viewer, $room, $in, $items, $total, $plan) {
             $locked = $this->db()->table('starttoo_consultations')->where('id', $room->id)->lockForUpdate()->first();
             // 견적은 진행 중인 상담 건에만 보낼 수 있다.
             $case = $this->activeCase($locked, true);
@@ -440,6 +450,18 @@ class Consultations
                 $this->fail(409, 'NO_OPEN_CONSULTATION', '진행 중인 상담이 없어요. 고객이 새 요청서를 보내면 견적을 보낼 수 있어요.');
             }
             $now = now();
+            // 결제(가상계좌 입금 대기 포함)가 걸린 견적이 있으면 새 견적으로 바꿀 수 없다
+            if ($this->db()->table('starttoo_quotes')->where('consultation_id', $locked->id)->whereNull('superseded_at')
+                ->whereNotNull('reservation_id')->exists()) {
+                $this->fail(409, 'QUOTE_RESERVED', '결제가 진행 중인 견적이 있어 새 견적을 보낼 수 없어요.');
+            }
+            if ($plan) {
+                // 같은 작가의 시간대 겹침은 작가 단위 잠금 안에서 확인한다(동시에 두 견적이 같은 시간을 잡지 못하게)
+                $reservations = app(Reservations::class);
+                $reservations->lockArtist($viewer);
+                $current = $this->db()->table('starttoo_quotes')->where('consultation_id', $locked->id)->whereNull('superseded_at')->value('id');
+                $reservations->assertSlotFree($viewer, $plan['starts_at'], $plan['ends_at'], $current ? (int) $current : null);
+            }
             $version = (int) $this->db()->table('starttoo_quotes')->where('consultation_id', $locked->id)->max('version') + 1;
             // 이전 버전은 대체 처리(이력은 남긴다)
             $this->db()->table('starttoo_quotes')->where('consultation_id', $locked->id)->whereNull('superseded_at')->update(['superseded_at' => $now]);
@@ -448,9 +470,14 @@ class Consultations
                 'items' => json_encode($items, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR), 'total' => $total,
                 'deposit' => (int) $in['deposit'], 'duration' => ($in['duration'] ?? '') ?: null,
                 'includes' => ($in['includes'] ?? '') ?: null, 'memo' => ($in['memo'] ?? '') ?: null,
-                // 마지막 날 자정까지 유효
-                'valid_until' => $now->copy()->addDays((int) $in['valid_days'])->endOfDay(), 'created_at' => $now,
-            ]);
+                // 기존 견적: 마지막 날 자정까지 유효. 결제 예약 견적: 보낸 뒤 24시간(규칙값)
+                'valid_until' => $plan ? $plan['valid_until'] : $now->copy()->addDays((int) $in['valid_days'])->endOfDay(), 'created_at' => $now,
+            ] + ($plan ? [
+                'artist_id' => $viewer, 'customer_id' => (int) $locked->customer_id, 'pay_type' => $in['pay_type'],
+                'deposit_pct' => (int) $in['deposit_pct'], 'starts_at' => $plan['starts_at'], 'ends_at' => $plan['ends_at'],
+                'duration_minutes' => (int) $in['duration_minutes'],
+            ] : []));
+            if ($plan) app(Timers::class)->schedule('quote_expire', 'quote', $quoteId, $plan['valid_until']);
             $messageId = $this->insertMessage($locked, $viewer, $in['client_id'], 'quote', null, ['quote_id' => $quoteId, 'case_id' => (int) $case->id]);
             $this->setCaseStatus($locked, 'quoted');
             return $messageId;
@@ -482,6 +509,14 @@ class Consultations
     /** active 유효 · expired 기간 지남 · superseded 새 버전으로 대체 */
     public function quoteState(object $q): string
     {
+        // 결제 예약 견적: reserved 결제로 확정 · pending_deposit 가상계좌 입금 대기 · cancelled 작가 취소
+        if (!empty($q->pay_type)) {
+            if (!empty($q->reservation_id)) {
+                $status = $this->db()->table('starttoo_rsv_reservations')->where('id', $q->reservation_id)->value('status');
+                return $status === 'awaiting_deposit' ? 'pending_deposit' : 'reserved';
+            }
+            if (!empty($q->cancelled_at)) return 'cancelled';
+        }
         if ($q->superseded_at) return 'superseded';
         // 종료된 상담 건의 견적으로는 예약할 수 없다.
         if (!empty($q->case_id) && $this->db()->table('starttoo_consultation_cases')->where('id', $q->case_id)->value('status') === 'closed') return 'closed';
@@ -496,7 +531,13 @@ class Consultations
             'deposit' => (int) $q->deposit, 'balance' => (int) $q->total - (int) $q->deposit,
             'duration' => $q->duration, 'includes' => $q->includes, 'memo' => $q->memo,
             'valid_until' => $this->time($q->valid_until), 'state' => $this->quoteState($q),
-            'latest_id' => $latest, 'created_at' => $this->time($q->created_at)];
+            'latest_id' => $latest, 'created_at' => $this->time($q->created_at),
+            // 결제 예약 견적(없으면 null — 기존 견적)
+            'pay_type' => $q->pay_type ?? null, 'deposit_pct' => isset($q->deposit_pct) ? (int) $q->deposit_pct : null,
+            'starts_at' => !empty($q->starts_at) ? $this->time($q->starts_at) : null,
+            'ends_at' => !empty($q->ends_at) ? $this->time($q->ends_at) : null,
+            'duration_minutes' => isset($q->duration_minutes) ? (int) $q->duration_minutes : null,
+            'reservation_id' => !empty($q->reservation_id) ? (int) $q->reservation_id : null];
     }
 
     // ── 실시간 ───────────────────────────────────

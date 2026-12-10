@@ -19,6 +19,7 @@ class Timers
     /** kind => 처리 메서드(이 클래스의 handleX). Phase 0 은 상태 전이만, 금액 처리는 Phase 1~4 에서 붙인다 */
     public const HANDLERS = [
         'va_expire' => 'handleVaExpire',             // 가상계좌 입금 3시간
+        'quote_expire' => 'handleQuoteExpire',       // 결제 예약 견적 24시간
         'noshow_appeal' => 'handleNoShowAppeal',     // 노쇼 이의 48시간
         'balance_due' => 'handleBalanceDue',         // 잔금 72시간
         'selftest' => 'handleSelfTest',              // starttoo:phase0-check
@@ -119,7 +120,13 @@ class Timers
 
     private function handleVaExpire(object $timer, array $payload): void
     {
-        $this->transitionIdempotent((int) $timer->subject_id, 'expired', 'timer.va_expire');
+        // 예약 만료 + 결제 취소 표시 + 가상계좌 발급 취소 + 견적 다시 결제 가능(Reservations 안에서 멱등)
+        app(Reservations::class)->onVaExpired((int) $timer->subject_id);
+    }
+
+    private function handleQuoteExpire(object $timer, array $payload): void
+    {
+        app(Reservations::class)->expireQuote((int) $timer->subject_id);
     }
 
     private function handleNoShowAppeal(object $timer, array $payload): void

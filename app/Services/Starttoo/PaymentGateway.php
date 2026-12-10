@@ -64,6 +64,35 @@ class PaymentGateway
         return $res->json();
     }
 
+    /** 입금 전 가상계좌 발급 취소 */
+    public function cancelVirtualAccount(string $orderId): array
+    {
+        $res = $this->http()->post('/payments/'.rawurlencode($orderId).'/virtual-account/cancel', ['storeId' => $this->config('store_id')]);
+        if (!$res->successful()) throw new \RuntimeException('가상계좌 발급 취소 실패: '.$this->error($res->json(), $res->status()));
+        return $res->json() ?? [];
+    }
+
+    /**
+     * 웹훅 서명 확인(Standard Webhooks: webhook-id · webhook-timestamp · webhook-signature).
+     * 서명 = base64(HMAC-SHA256(시크릿, "{id}.{timestamp}.{본문}")), 5분 넘은 요청은 거절.
+     * 웹훅 내용은 「이 결제를 다시 조회하라」는 신호로만 쓰고, 결과는 항상 결제 조회로 정한다.
+     */
+    public function verifyWebhook(string $body, ?string $id, ?string $timestamp, ?string $signatures): bool
+    {
+        $secret = $this->config('webhook_secret');
+        if ($secret === '') return !app()->environment('production');
+        if (!$id || !$timestamp || !$signatures || !ctype_digit($timestamp) || abs(time() - (int) $timestamp) > 300) return false;
+        $raw = str_starts_with($secret, 'whsec_') ? substr($secret, 6) : $secret;
+        $key = base64_decode($raw, true);
+        if ($key === false) $key = $raw;
+        $expected = base64_encode(hash_hmac('sha256', "{$id}.{$timestamp}.{$body}", $key, true));
+        foreach (preg_split('/\s+/', trim($signatures)) as $part) {
+            [$version, $sig] = array_pad(explode(',', $part, 2), 2, '');
+            if ($version === 'v1' && hash_equals($expected, $sig)) return true;
+        }
+        return false;
+    }
+
     /** 키가 맞는지 확인(없는 결제 ID 조회 → 404 면 인증 성공) */
     public function ping(): array
     {
