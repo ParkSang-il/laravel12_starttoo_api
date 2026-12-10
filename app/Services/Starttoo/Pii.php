@@ -30,11 +30,13 @@ class Pii
             $raw = (string) config('app.key');
         }
         $raw = trim($raw, " \t\r\n\"'");
-        $key = str_starts_with($raw, 'base64:') ? base64_decode(substr($raw, 7), true) : $raw;
+        if (str_starts_with($raw, 'base64:')) $raw = substr($raw, 7);
+        // base64 로 적은 32바이트 키(44글자)는 「base64:」를 빼먹어도 받아준다
+        $key = strlen($raw) === 32 ? $raw : base64_decode($raw, true);
         if (!is_string($key) || strlen($key) !== 32) {
             // 값 자체는 출력하지 않고 길이 · 형식만 알려준다
             throw new \RuntimeException("{$name} 는 32바이트(base64:) 키여야 해요. 지금: 글자 ".strlen($raw)."개, "
-                .(str_starts_with($raw, 'base64:') ? (is_string($key) ? '풀면 '.strlen($key).'바이트' : 'base64 해석 실패') : 'base64: 로 시작하지 않음'));
+                .(is_string($key) ? '풀면 '.strlen($key).'바이트' : 'base64 해석 실패'));
         }
         return $key;
     }
