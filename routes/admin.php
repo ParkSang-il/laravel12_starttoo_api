@@ -134,6 +134,7 @@ Route::prefix('admin')->name('admin.')->group(function () {
         Route::get('chats', [AdminCommsController::class, 'chats'])->name('chats');
         Route::post('chats/{id}/open', [AdminCommsController::class, 'openChat'])->whereNumber('id')->name('chats.open');
         Route::post('chats/{id}/warn', [AdminCommsController::class, 'warnChat'])->whereNumber('id')->name('chats.warn');
+        Route::post('chats/{id}/detections/resolve', [AdminCommsController::class, 'resolveDetections'])->whereNumber('id')->name('chats.detections.resolve');
         // M-15 1:1 문의(답변하면 회원에게 앱 알림)
         Route::get('inquiries', [AdminInquiryController::class, 'index'])->name('inquiries');
         Route::post('inquiries/{id}/answer', [AdminInquiryController::class, 'answer'])->whereNumber('id')->name('inquiries.answer');

@@ -293,6 +293,7 @@ class AdminReservationController extends AdminBaseController
             'state' => $states->label($r->status), 'stPill' => Ui::pill(self::PILL[$r->status] ?? 'gray'),
             'timeline' => $timeline, 'snap' => $snap, 'timers' => $timers, 'pays' => $pays, 'lines' => $lines,
             'clauses' => $clauses,
+            'detections' => $quote ? app(\App\Services\Starttoo\ChatContactGuard::class)->history((int) $quote->consultation_id) : [],
             'verLabel' => $policies ? '이 예약: ' . collect($policies)->map(fn ($v, $k) => is_array($v) ? 'v' . ($v['version'] ?? '') : $v)->implode(' · ') : '약관 버전 등록 전',
         ]);
     }

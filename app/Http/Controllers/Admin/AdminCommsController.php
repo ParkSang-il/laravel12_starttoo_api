@@ -35,11 +35,18 @@ class AdminCommsController extends AdminBaseController
     /** 상담방별 신고(상담 자체 · 그 방의 메시지) 묶음 */
     private function chatReports()
     {
-        return $this->db()->table('starttoo_reports as r')
+        $reports = $this->db()->table('starttoo_reports as r')
             ->leftJoin('starttoo_messages as m', fn ($j) => $j->on('m.id', '=', 'r.target_id')->where('r.target_type', '=', 'message'))
             ->whereIn('r.target_type', ['consultation', 'message'])
             ->selectRaw("CASE WHEN r.target_type = 'consultation' THEN CAST(r.target_id AS UNSIGNED) ELSE m.consultation_id END as room_id")
             ->selectRaw('r.id, r.status, r.reason, r.subject_user_id, r.created_at');
+        // 채팅 감지 자동 건(같은 방 3회 이상, ChatContactGuard). 신고와 구분하려고 번호를 음수로, 대상은 가장 최근에 감지된 쪽
+        $cases = $this->db()->table('starttoo_chat_detection_cases as k')
+            ->selectRaw('k.consultation_id as room_id, -k.id as id')
+            ->selectRaw("CASE WHEN k.status = 'pending' THEN 'pending' ELSE 'resolved' END as status, 'contact_detected' as reason")
+            ->selectRaw('(SELECT d.sender_id FROM starttoo_chat_detections d WHERE d.consultation_id = k.consultation_id ORDER BY d.id DESC LIMIT 1) as subject_user_id')
+            ->selectRaw('k.last_at as created_at');
+        return $reports->unionAll($cases);
     }
 
     public function chats(Request $request): View
@@ -95,6 +102,10 @@ class AdminCommsController extends AdminBaseController
                 'subjectName' => $subject === (int) $room->customer_id ? ($room->customer ?? '-') : ($room->artist ?? '-'),
                 'openAction' => route('admin.chats.open', $selId), 'warnAction' => route('admin.chats.warn', $selId),
                 'reportsHref' => Ui::memberReportsUrl($subject),
+                // 채팅 감지(F08): 기록 · 자동 건 처리
+                'detections' => app(\App\Services\Starttoo\ChatContactGuard::class)->history($selId),
+                'detectionPending' => $db->table('starttoo_chat_detection_cases')->where('consultation_id', $selId)->where('status', 'pending')->exists(),
+                'detectionResolveAction' => route('admin.chats.detections.resolve', $selId),
                 'grantText' => $opened ? '열람 사유: ' . $grant['reason'] . ' · ' . date('m.d H:i', (int) $grant['at']) . ' · ' . $this->admin($request)->name
                     . ' · ' . self::CHAT_OPEN_MINUTES . '분 동안' : null,
             ];
@@ -152,6 +163,16 @@ class AdminCommsController extends AdminBaseController
         return back();
     }
 
+    /** 채팅 감지 자동 건을 확인했고 조치할 일이 없을 때: 처리됨(다시 감지되면 다시 대기로 올라온다) */
+    public function resolveDetections(Request $request, int $id): RedirectResponse
+    {
+        $this->need($request, 'report.warn');
+        $n = $this->db()->table('starttoo_chat_detection_cases')->where('consultation_id', $id)->where('status', 'pending')
+            ->update(['status' => 'resolved', 'resolved_by' => (int) $this->admin($request)->id, 'resolved_at' => now(), 'memo' => '문제없음']);
+        if ($n) $this->audit($request, '제재', '채팅 감지 건 처리(문제없음)', "room_{$id}");
+        return back()->with('status', '감지 건을 처리했어요.');
+    }
+
     /** 신고된 회원(가장 최근 신고 기준)에게 경고 — 신고 처리의 「경고」와 같은 제재 이력 · 안내 알림 */
     public function warnChat(Request $request, int $id): RedirectResponse
     {
@@ -161,10 +182,15 @@ class AdminCommsController extends AdminBaseController
         $report = $this->db()->query()->fromSub($this->chatReports(), 'x')->where('x.room_id', $id)->orderByDesc('x.id')->first();
         abort_unless($report, 404);
         try {
-            app(\App\Services\Starttoo\Sanctions::class)->apply((int) $report->subject_user_id, '경고', '운영 콘솔 · 상담 모니터링 경고', (int) $report->id, (int) $this->admin($request)->id);
+            // 채팅 감지 자동 건(음수 번호)은 신고가 아니라 신고 번호 없이 경고
+            app(\App\Services\Starttoo\Sanctions::class)->apply((int) $report->subject_user_id, '경고', '운영 콘솔 · 상담 모니터링 경고',
+                (int) $report->id > 0 ? (int) $report->id : null, (int) $this->admin($request)->id);
         } catch (\InvalidArgumentException $e) {
             return back()->withErrors(['warn' => $e->getMessage()]);
         }
+        // 경고하면 이 방의 감지 자동 건은 처리됨
+        $this->db()->table('starttoo_chat_detection_cases')->where('consultation_id', $id)->where('status', 'pending')
+            ->update(['status' => 'resolved', 'resolved_by' => (int) $this->admin($request)->id, 'resolved_at' => now(), 'memo' => '경고']);
         $name = $this->db()->table('starttoo_users')->where('id', $report->subject_user_id)->value('nickname') ?? ('U-' . $report->subject_user_id);
         $this->audit($request, '제재', '상담 경고', "room_{$id} · {$name} (U-{$report->subject_user_id})");
 
@@ -172,7 +198,8 @@ class AdminCommsController extends AdminBaseController
     }
 
     private const REPORT_REASON = ['child' => '아동 · 청소년 안전', 'spam' => '스팸 · 광고', 'harassment' => '욕설 · 혐오 · 괴롭힘', 'sexual' => '음란 · 불쾌한 콘텐츠', 'violence' => '폭력적인 내용',
-        'illegal' => '불법 정보', 'rights' => '저작권 침해', 'fraud' => '사기 · 외부 거래 유도', 'privacy' => '개인정보 노출', 'other' => '기타'];
+        'illegal' => '불법 정보', 'rights' => '저작권 침해', 'fraud' => '사기 · 외부 거래 유도', 'privacy' => '개인정보 노출', 'other' => '기타',
+        'contact_detected' => '연락처 · 계좌 감지 3회 이상(자동)'];
 
     // ================================================================ M-17 공지사항
 

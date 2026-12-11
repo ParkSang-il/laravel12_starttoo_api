@@ -71,7 +71,20 @@
               <form method="POST" action="{{ $sel['warnAction'] }}" style="display: contents">@csrf<button type="submit" data-confirm="{{ $sel['subjectName'] }}님에게 운영 정책 위반 경고를 보낼까요? 제재 이력에 남고 앱 알림이 가요." style="height: 40px; padding: 0 16px; border-radius: 10px; font-size: 14px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; gap: 6px; border: 1px solid #D9D4CB; background: #FFFFFF; color: #141413; flex: 1 1 110px">{{ $sel['subjectName'] }}님 경고</button></form>
             @endif
             <a href="{{ $sel['reportsHref'] }}" class="btn-a" style="height: 40px; padding: 0 16px; border-radius: 10px; font-size: 14px; font-weight: 700; gap: 6px; border: 1px solid #F2C4B8; background: #FFFFFF; color: #A3301A; flex: 1 1 110px">신고 처리 · 정지</a>
+            @if (!empty($sel['detectionPending']) && $canWarn)
+              {{-- 채팅 감지 자동 건: 확인했지만 경고할 일이 아니면 처리됨으로 --}}
+              <form method="POST" action="{{ $sel['detectionResolveAction'] }}" style="display: contents">@csrf<button type="submit" style="height: 40px; padding: 0 16px; border-radius: 10px; font-size: 14px; font-weight: 700; border: 1px solid #D9D4CB; background: #FFFFFF; color: #141413; flex: 1 1 110px">감지 건 문제없음</button></form>
+            @endif
           </div>
+          @if (!empty($sel['detections']))
+            <div style="padding: 0 20px 16px; display: flex; flex-direction: column; gap: 6px">
+              <strong style="font-size: 13px">채팅 감지 기록</strong>
+              <span style="font-size: 12px; color: #66625B">메시지 내용은 복사하지 않고 감지 기록만 남겨요. 같은 방 3회면 운영 큐에 자동 등록.</span>
+              @foreach ($sel['detections'] as $d)
+                <div style="display: flex; gap: 10px; font-size: 13px; flex-wrap: wrap"><span style="color: #66625B; width: 90px">{{ \App\Support\AdminUi::date($d['at'], 'm.d H:i') }}</span><span style="{{ \App\Support\AdminUi::pill('amber') }}">{{ implode(' · ', $d['kinds']) }}</span><span>{{ $d['who'] }}</span></div>
+              @endforeach
+            </div>
+          @endif
         @endif
       </div>
       @endif

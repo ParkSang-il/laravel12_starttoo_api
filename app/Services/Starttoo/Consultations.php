@@ -197,6 +197,8 @@ class Consultations
             };
             if (!empty($in['quote_id'])) $payload = [...($payload ?? []), 'quote_id' => (int) $in['quote_id']];
             $messageId = $this->insertMessage($locked, $viewer, $in['client_id'], $in['kind'], $body ?: null, $payload);
+            // 연락처 · 계좌 · 외부 메신저 감지(F08): 메시지는 그대로 보내고 양쪽에 안내 · 감지 기록 · 3회면 운영 큐
+            if ($body !== '') app(ChatContactGuard::class)->inspect($locked, $messageId, $viewer, $body);
             // 작가가 처음 답하면 현재 건이 「상담 중」
             if ((int) $locked->artist_id === $viewer && $locked->status === 'requested') $this->setCaseStatus($locked, 'consulting');
             return $messageId;
@@ -655,6 +657,33 @@ class Consultations
      * Phase 4 예약 등에서 대화방에 안내(system) 메시지를 남기고, 필요하면 상담 건 상태를 바꾼다.
      * 보내는 사람 = 행동한 회원(상대에게 푸시). 종료·완료 대화방에도 남는다(일반 메시지 제한과 무관).
      */
+    /**
+     * 채팅 감지 안내(ChatContactGuard). 양쪽 채팅창에 보이는 시스템 메시지.
+     * 푸시는 보내지 않고, 채팅 목록 미리보기(마지막 메시지)도 바꾸지 않는다. 보낸 사람에게는 읽은 것으로 둔다.
+     */
+    public function contactNotice(object $room, array $kinds): void
+    {
+        $now = now();
+        $id = $this->db()->table('starttoo_messages')->insertGetId([
+            'consultation_id' => $room->id, 'sender_id' => null, 'client_id' => null, 'kind' => 'system',
+            'body' => ChatContactGuard::NOTICE,
+            'payload' => json_encode(['event' => 'contact_warning', 'kinds' => array_values($kinds)], JSON_UNESCAPED_UNICODE),
+            'created_at' => $now,
+        ]);
+        $fresh = $this->db()->table('starttoo_consultations')->where('id', $room->id)->first(['customer_last_read_id', 'artist_last_read_id', 'last_message_id']);
+        // 이미 마지막 메시지까지 읽은 쪽만 안내까지 읽은 것으로 옮긴다(받는 사람은 원래 메시지와 함께 읽게 된다)
+        $update = [];
+        if ((int) $fresh->customer_last_read_id >= (int) $fresh->last_message_id) $update['customer_last_read_id'] = $id;
+        if ((int) $fresh->artist_last_read_id >= (int) $fresh->last_message_id) $update['artist_last_read_id'] = $id;
+        if ($update) $this->db()->table('starttoo_consultations')->where('id', $room->id)->update($update);
+        $users = [(int) $room->customer_id, (int) $room->artist_id];
+        $roomId = (int) $room->id;
+        $this->db()->afterCommit(function () use ($users, $roomId, $id) {
+            try { event(new \App\Events\StarttooConsultationChanged($users, $roomId, 'message', $id)); }
+            catch (\Throwable $e) { report($e); }
+        });
+    }
+
     public function systemMessage(int $roomId, int $actor, string $body, array $payload, ?int $caseId = null, ?string $caseStatus = null): void
     {
         $room = $this->db()->table('starttoo_consultations')->where('id', $roomId)->lockForUpdate()->first();
@@ -929,6 +958,9 @@ class Consultations
             'mine' => $mine, 'kind' => $m->kind, 'body' => $m->body, 'created_at' => $this->time($m->created_at)];
         // 운영자가 가린 메시지: 내용·첨부 없이 표시만 남긴다.
         if (!empty($m->moderation_hidden)) return ['kind' => 'hidden', 'body' => null] + $item;
+        // 시스템 안내 종류: contact_warning(연락처 · 계좌 감지 안내) · reservation_confirmed(결제 예약 확정) 등
+        if ($m->kind === 'system' && !empty($payload['event'])) $item['event'] = (string) $payload['event'];
+        if ($m->kind === 'system' && !empty($payload['reservation_id'])) $item['reservation_id'] = (int) $payload['reservation_id'];
         if (!empty($payload['images'])) $item['images'] = array_map(fn ($p) => app(MediaUrls::class)->url($p, 1080), $payload['images']);
         if (!empty($payload['artwork_id'])) $item['artwork'] = $this->artworkCard($payload['artwork_id'], $viewer);
         // 예약 안내 메시지: 누르면 예약 상세로
