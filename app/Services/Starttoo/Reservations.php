@@ -20,8 +20,8 @@ use Illuminate\Support\Facades\Log;
  */
 class Reservations
 {
-    /** Phase 1 은 정찰만. 박스페이 · 타임제 · 리터치는 Phase 3 */
-    public const QUOTE_PAY_TYPES = ['fixed'];
+    /** 결제 방식: 정찰 · 박스페이 · 타임제 · 리터치(기획안 F02) */
+    public const QUOTE_PAY_TYPES = ['fixed', 'box', 'hourly', 'retouch'];
 
     public const METHODS = ['card' => 'CARD', 'easy_pay' => 'EASY_PAY', 'virtual_account' => 'VIRTUAL_ACCOUNT', 'transfer' => 'TRANSFER'];
 
@@ -33,6 +33,8 @@ class Reservations
         'cancel.withdrawal_days', 'cancel.window1_hours', 'cancel.window2_hours', 'cancel.penalty_mid_pct', 'cancel.penalty_late_pct',
         'reschedule.before_hours', 'reschedule.max', 'reschedule.reply_hours', 'noshow.open_minutes', 'noshow.appeal_hours',
         'balance.due_hours', 'refund.due_service_days', 'refund.delay_rate_pct', 'points.earn_pct',
+        // Phase 3
+        'hourly.cap_pct', 'hourly.unit_minutes', 'box.session_confirm_hours', 'box.terminate_pct',
     ];
 
     private function db() { return app(ProjectDatabase::class)->database(); }
@@ -41,16 +43,60 @@ class Reservations
 
     // ── 견적(작가) ───────────────────────────────
 
-    /** 견적 입력 검증 + 예약금 · 시간대 · 유효기간 계산 */
-    public function planQuote(string $payType, int $total, int $depositPct, string $startsAt, int $minutes): array
+    /**
+     * 견적 입력 검증 + 결제 방식별 금액 · 예약금 · 시간대 · 유효기간(기획안 F02 결제 방식별 표).
+     * - 정찰: 총액(amount) · 소요 시간
+     * - 박스페이: 작품 금액(amount) · 예상 회차(planned_sessions) · 회차당 시간 · 1회차 일시
+     * - 타임제: 시간당 단가(hourly_rate) · 예상 시간(duration_minutes, 시간 단위 규칙값) → 총액 = 단가 × 예상 시간
+     * - 리터치: 원래 시술(parent_reservation_id, 이 작가 · 이 고객의 완료 예약) · 리터치 금액(0원 가능 → 예약금 0원)
+     * 예약금 = 총액 × 비율(규칙값 범위, 1% 단위), 원 미만 버림. 총액 0원이면 예약금 0원.
+     */
+    public function planQuote(int $artist, int $customer, array $in): array
     {
+        $payType = (string) ($in['pay_type'] ?? '');
         if (!in_array($payType, self::QUOTE_PAY_TYPES, true)) $this->fail(422, 'PAY_TYPE_UNAVAILABLE', '아직 지원하지 않는 결제 방식이에요.');
-        $min = $this->rules()->int('quote.deposit_min_pct');
-        $max = $this->rules()->int('quote.deposit_max_pct');
-        if ($depositPct < $min || $depositPct > $max) $this->fail(422, 'INVALID_DEPOSIT_PCT', "예약금 비율은 {$min}~{$max}% 사이로 정해 주세요.");
-        if ($minutes % 30 !== 0) $this->fail(422, 'INVALID_DURATION', '소요 시간은 30분 단위로 정해 주세요.');
+        $minutes = (int) ($in['duration_minutes'] ?? 0);
+        $unit = $payType === 'hourly' ? max(1, $this->rules()->int('hourly.unit_minutes')) : 30;
+        if ($minutes < $unit || $minutes % $unit !== 0) $this->fail(422, 'INVALID_DURATION', "시간은 {$unit}분 단위로 정해 주세요.");
+        $amount = (int) ($in['amount'] ?? 0);
+        $extra = [];
+        $label = '시술 총액';
+        switch ($payType) {
+            case 'box':
+                $sessions = (int) ($in['planned_sessions'] ?? 0);
+                if ($sessions < 1) $this->fail(422, 'INVALID_SESSIONS', '예상 회차를 1회 이상으로 정해 주세요.');
+                $total = $amount;
+                $label = '작품 금액';
+                $extra = ['planned_sessions' => $sessions];
+                break;
+            case 'hourly':
+                $rate = (int) ($in['hourly_rate'] ?? 0);
+                if ($rate < 1000) $this->fail(422, 'INVALID_RATE', '시간당 단가를 정해 주세요.');
+                $total = intdiv($rate * $minutes, 60);
+                $label = '시간당 ' . number_format($rate) . '원 × ' . $this->hm($minutes);
+                $extra = ['hourly_rate' => $rate, 'est_minutes' => $minutes];
+                break;
+            case 'retouch':
+                $parentId = (int) ($in['parent_reservation_id'] ?? 0);
+                $check = $this->retouchCheck($artist, $customer, $parentId, $amount);
+                $total = $amount;
+                $label = '리터치';
+                $extra = ['parent_reservation_id' => $parentId, 'retouch_free_fee' => $check['free_fee']];
+                break;
+            default:
+                $total = $amount;
+        }
+        if ($payType !== 'retouch' && $total < 10000) $this->fail(422, 'INVALID_AMOUNT', '금액을 확인해 주세요.');
+        $pct = (int) ($in['deposit_pct'] ?? 0);
+        if ($total > 0) {
+            $min = $this->rules()->int('quote.deposit_min_pct');
+            $max = $this->rules()->int('quote.deposit_max_pct');
+            if ($pct < $min || $pct > $max) $this->fail(422, 'INVALID_DEPOSIT_PCT', "예약금 비율은 {$min}~{$max}% 사이로 정해 주세요.");
+        } else {
+            $pct = 0;
+        }
         try {
-            $start = Carbon::parse($startsAt, 'Asia/Seoul')->timezone(config('app.timezone'))->seconds(0);
+            $start = Carbon::parse((string) $in['starts_at'], 'Asia/Seoul')->timezone(config('app.timezone'))->seconds(0);
         } catch (\Throwable) {
             $this->fail(422, 'INVALID_START', '시술 일시를 확인해 주세요.');
         }
@@ -59,10 +105,51 @@ class Reservations
         if ($start->lte($validUntil)) $this->fail(422, 'START_TOO_SOON', '시술 일시는 견적 유효기간(24시간) 이후로 정해 주세요.');
         if ($start->gt(now()->addDays(365))) $this->fail(422, 'START_TOO_LATE', '시술 일시는 1년 안으로 정해 주세요.');
         return [
-            // 총액 × 비율, 원 미만 버림
-            'deposit' => intdiv($total * $depositPct, 100),
+            'total' => $total, 'deposit' => intdiv($total * $pct, 100), 'deposit_pct' => $pct,
+            'items' => [['label' => $label, 'amount' => $total]],
             'starts_at' => $start, 'ends_at' => $start->copy()->addMinutes($minutes), 'valid_until' => $validUntil,
+            'extra' => $extra,
         ];
+    }
+
+    /**
+     * 리터치 요건(기획안 F02 · 수수료 정책): 이 작가가 이 고객에게 한 완료 시술이어야 하고(다른 사람의 문신은 대상이 아님),
+     * 수수료 0%는 ① 원래 시술 완료 후 N개월 안 ② 그 시술의 첫 리터치 ③ 원래 금액의 N% 이하일 때만.
+     */
+    public function retouchCheck(int $artist, int $customer, int $parentId, int $amount): array
+    {
+        $p = $parentId ? $this->db()->table('starttoo_rsv_reservations')->where('id', $parentId)->first() : null;
+        if (!$p || (int) $p->artist_id !== $artist || (int) $p->customer_id !== $customer || $p->status !== 'completed' || $p->pay_type === 'retouch') {
+            $this->fail(422, 'RETOUCH_PARENT', '리터치할 시술을 골라 주세요. 이 고객에게 내가 한 완료 시술만 고를 수 있어요.');
+        }
+        $months = $this->rules()->int('fee.retouch_months');
+        $maxPct = $this->rules()->int('fee.retouch_max_pct');
+        $within = $p->completed_at && Carbon::parse($p->completed_at)->addMonthsNoOverflow($months)->isFuture();
+        $first = !$this->db()->table('starttoo_rsv_reservations')->where('parent_id', $p->id)
+            ->whereNotIn('status', ['cancelled_customer', 'cancelled_artist', 'cancelled_admin', 'expired'])->exists();
+        $limit = intdiv((int) $p->total * $maxPct, 100);
+        return ['parent' => $p, 'within' => $within, 'first' => $first, 'limit' => $limit, 'under_limit' => $amount <= $limit,
+            'free_fee' => $within && $first && $amount <= $limit];
+    }
+
+    /** 우회 방지: 진행 중인 박스페이가 있는 고객에게 새 박스페이 견적 → 운영 큐(판정 화면)에 기록(기획안 F05, 작가 제19조 제7호) */
+    public function flagBoxOverlap(int $artist, int $customer, int $quoteId): void
+    {
+        $project = $this->db()->table('starttoo_rsv_projects')->where('artist_id', $artist)->where('customer_id', $customer)->where('status', 'active')->first();
+        if (!$project) return;
+        $first = $this->db()->table('starttoo_rsv_reservations')->where('project_id', $project->id)->orderBy('id')->value('id');
+        if (!$first) return;
+        $this->db()->table('starttoo_rsv_appeals')->insert([
+            'reservation_id' => $first, 'kind' => 'box_overlap', 'user_id' => $artist, 'reason' => 'new_box_quote',
+            'details' => "진행 중인 박스페이 작품(#{$project->id}, 예상 {$project->planned_sessions}회)이 있는 고객에게 새 박스페이 견적(#{$quoteId})을 보냈어요.",
+            'status' => 'pending', 'decide_by' => app(BusinessDays::class)->addServiceDays(now(), $this->rules()->int('ops.report_decide_days')),
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+    }
+
+    private function hm(int $minutes): string
+    {
+        return trim(($minutes >= 60 ? intdiv($minutes, 60) . '시간' : '') . ($minutes % 60 ? ' ' . ($minutes % 60) . '분' : ''));
     }
 
     /** 작가 단위 잠금(트랜잭션 안에서). 같은 작가의 시간대 확인 · 결제 확정을 한 줄로 세운다 */
@@ -107,9 +194,27 @@ class Reservations
                 'deposit_min_pct' => $this->rules()->int('quote.deposit_min_pct'), 'deposit_max_pct' => $this->rules()->int('quote.deposit_max_pct'),
                 'valid_hours' => $validHours, 'fee_pct' => $feePct, 'fee_reason' => $feeReason,
                 'earliest_start' => $earliest->toIso8601String(),
+                'hourly_unit_minutes' => $this->rules()->int('hourly.unit_minutes'),
+                'hourly_cap_pct' => $this->rules()->int('hourly.cap_pct'),
+                'retouch_months' => $this->rules()->int('fee.retouch_months'),
+                'retouch_max_pct' => $this->rules()->int('fee.retouch_max_pct'),
+                'box_plan_changes_max' => $this->rules()->int('box.plan_changes_max'),
             ],
             'pay_types' => self::QUOTE_PAY_TYPES,
             'slots' => $slots,
+            // 리터치할 수 있는 시술: 이 작가가 이 고객에게 한 완료 예약(리터치 제외)과 0% 요건
+            'retouch_candidates' => $this->db()->table('starttoo_rsv_reservations as r')->leftJoin('starttoo_quotes as q', 'q.id', '=', 'r.quote_id')
+                ->where('r.artist_id', $viewer)->where('r.customer_id', $room->customer_id)->where('r.status', 'completed')->where('r.pay_type', '!=', 'retouch')
+                ->orderByDesc('r.completed_at')->limit(20)->get(['r.id', 'r.total', 'r.completed_at', 'q.subject'])
+                ->map(function ($p) use ($viewer, $room) {
+                    $c = $this->retouchCheck($viewer, (int) $room->customer_id, (int) $p->id, 0);
+                    return ['id' => (int) $p->id, 'subject' => $p->subject, 'total' => (int) $p->total,
+                        'completed_at' => $p->completed_at ? Carbon::parse($p->completed_at)->toIso8601String() : null,
+                        'within' => $c['within'], 'first' => $c['first'], 'limit' => $c['limit']];
+                })->all(),
+            // 우회 방지: 같은 고객과 진행 중인 박스페이가 있으면 경고(기획안 F05, 약관 제26조 7호)
+            'ongoing_box' => $this->db()->table('starttoo_rsv_projects')->where('artist_id', $viewer)->where('customer_id', $room->customer_id)
+                ->where('status', 'active')->exists(),
         ];
     }
 
@@ -207,8 +312,10 @@ class Reservations
      */
     public function prepare(int $viewer, int $quoteId, array $input): array
     {
-        if (($input['agree_notice'] ?? false) !== true || ($input['agree_terms'] ?? false) !== true) {
-            $this->fail(422, 'CONSENT_REQUIRED', '안내 내용과 약관에 동의해야 결제할 수 있어요.');
+        // 동의 3가지(디자인 2026-12-11): 취소 · 환불 기준 / 시술 시작 뒤 청약철회 제한(전자상거래법 제17조 제2항 제5호) / 약관
+        if (($input['agree_notice'] ?? false) !== true || ($input['agree_terms'] ?? false) !== true
+            || ($input['agree_withdrawal_limit'] ?? false) !== true) {
+            $this->fail(422, 'CONSENT_REQUIRED', '안내 내용과 약관에 동의해야 결제할 수 있어요. 앱을 최신 버전으로 업데이트해 주세요.');
         }
         $method = (string) ($input['method'] ?? '');
         if (!isset(self::METHODS[$method])) $this->fail(422, 'INVALID_METHOD', '결제 수단을 골라 주세요.');
@@ -235,7 +342,9 @@ class Reservations
                 'provider' => 'portone', 'method' => $method, 'amount' => $amount, 'points_used' => 0, 'status' => 'ready',
                 'va_due_at' => $method === 'virtual_account' ? $vaDue : null,
                 'consent' => json_encode([
-                    'agreed_at' => $now->toIso8601String(), 'notice' => true, 'terms' => true,
+                    // 기획안 F03: 동의 시각과 문구 버전을 저장(제17조 제6항 사전 표시 증빙)
+                    'agreed_at' => $now->toIso8601String(), 'notice' => true, 'terms' => true, 'withdrawal_limit' => true,
+                    'consent_text_version' => '2026-12-11',
                     'policy_versions' => $this->policyVersions(), 'notice_items' => array_column($this->notices(), 'key'),
                 ], JSON_UNESCAPED_UNICODE),
                 'created_at' => $now, 'updated_at' => $now,
@@ -270,6 +379,7 @@ class Reservations
             $r = $this->db()->table('starttoo_rsv_reservations')->where('id', $reservationId)->lockForUpdate()->first();
             if (!$r || (int) $r->customer_id !== $viewer) $this->fail(404, 'RESERVATION_NOT_FOUND', '예약을 찾을 수 없어요.');
             if ($r->status !== 'performed') $this->fail(409, 'ALREADY_HANDLED', '결제할 잔금이 없어요.');
+            if ($r->balance_paused_at) $this->fail(409, 'APPEAL_PENDING', '작업 시간 이의를 확인하고 있어요. 판정 뒤에 결제할 수 있어요.');
             if ($r->balance_due_at && Carbon::parse($r->balance_due_at)->isPast()) $this->fail(409, 'BALANCE_DUE_PASSED', '잔금 결제 기한이 지났어요.');
             $openVa = $this->db()->table('starttoo_pay_payments')->where('reservation_id', $r->id)->where('kind', 'balance')
                 ->where('status', 'va_issued')->where('va_due_at', '>', now())->exists();
@@ -278,8 +388,10 @@ class Reservations
                 if (!array_key_exists('accept_increase', $input)) $this->fail(422, 'INCREASE_DECISION', '작가가 바꾼 잔금에 동의하는지 골라 주세요.');
                 $accept = filter_var($input['accept_increase'], FILTER_VALIDATE_BOOLEAN);
                 $this->db()->table('starttoo_rsv_reservations')->where('id', $r->id)->update(
-                    ($accept ? ['balance' => (int) $r->balance_proposed] : []) + ['balance_proposed' => null, 'updated_at' => now()]);
-                if (!$accept) {
+                    ($accept ? ['balance' => (int) $r->balance_proposed, 'total' => (int) $r->deposit + (int) $r->balance_proposed] : [])
+                    + ['balance_proposed' => null, 'updated_at' => now()]);
+                // 타임제 120% 초과분은 동의하지 않으면 청구하지 않는 것으로 끝(분쟁 아님, 약관 제7조 제2항)
+                if (!$accept && !$r->over_minutes) {
                     $this->db()->table('starttoo_rsv_appeals')->insert([
                         'reservation_id' => $r->id, 'kind' => 'balance_dispute', 'user_id' => $viewer, 'reason' => 'increase_declined',
                         'details' => '작가 증액 ' . number_format((int) $r->balance) . '원 → ' . number_format((int) $r->balance_proposed) . '원에 고객이 동의하지 않음. 사유: ' . ($r->balance_change_reason ?? '-'),
@@ -469,10 +581,25 @@ class Reservations
     /** 내 예약 목록(role=customer | artist) */
     public function list(int $viewer, array $input): array
     {
-        $role = ($input['role'] ?? 'customer') === 'artist' ? 'artist_id' : 'customer_id';
-        $rows = $this->db()->table('starttoo_rsv_reservations')->where($role, $viewer)
-            ->orderByDesc('starts_at')->limit(50)->get();
-        return ['items' => $rows->map(fn ($r) => $this->view($r, $viewer, false))->all()];
+        $artist = ($input['role'] ?? 'customer') === 'artist';
+        $tab = (string) ($input['tab'] ?? 'all');
+        $active = ['awaiting_deposit', 'confirmed', 'no_show_pending', 'performed'];
+        $cancelled = ['cancelled_customer', 'cancelled_artist', 'cancelled_admin', 'expired'];
+        $q = $this->db()->table('starttoo_rsv_reservations')->where($artist ? 'artist_id' : 'customer_id', $viewer);
+        // 앱의 기존 예약 탭과 같은 이름(고객: upcoming · past · cancelled / 작가: action · confirmed · cancelled · all)
+        match ($tab) {
+            'upcoming', 'confirmed' => $q->whereIn('status', $active)->orderBy('starts_at'),
+            'past' => $q->whereIn('status', ['completed', 'no_show', 'balance_unpaid'])->orderByDesc('starts_at'),
+            'cancelled' => $q->whereIn('status', $cancelled)->orderByDesc('updated_at'),
+            // 작가 「처리 필요」: 고객 일정 변경 요청 · 오늘(지난) 시술 · 잔금 대기 중 이의 등
+            'action' => $q->where(fn ($w) => $w->where(fn ($x) => $x->where('status', 'confirmed')
+                ->where(fn ($y) => $y->where('change_by', 'customer')->orWhere('starts_at', '<=', now()->endOfDay()))))->orderBy('starts_at'),
+            default => $q->orderByDesc('starts_at'),
+        };
+        $rows = $q->limit(100)->get();
+        return ['items' => $rows->map(fn ($r) => $this->view($r, $viewer, false) + [
+            'change_requested' => $r->change_by === 'customer' && $r->change_starts_at !== null,
+        ])->all()];
     }
 
     // ── 내부 ────────────────────────────────────
@@ -563,6 +690,22 @@ class Reservations
     private function createReservation(object $q, string $status, string $cause): object
     {
         [$feePct, $feeReason] = $this->feeFor(now());
+        // 리터치 0% 요건을 견적 때 판정해 저장했으면 수수료 0%(기획안 F06)
+        if ($q->pay_type === 'retouch' && !empty($q->retouch_free_fee)) [$feePct, $feeReason] = [0, 'retouch'];
+        $extra = match ($q->pay_type) {
+            'hourly' => ['hourly_rate' => $q->hourly_rate, 'est_minutes' => $q->est_minutes],
+            'retouch' => ['parent_id' => $q->parent_reservation_id],
+            default => [],
+        };
+        if ($q->pay_type === 'box') {
+            // 박스페이 작품: 첫 회차 예약과 함께 만든다
+            $projectId = (int) $this->db()->table('starttoo_rsv_projects')->insertGetId([
+                'artist_id' => $q->artist_id, 'customer_id' => $q->customer_id, 'quote_id' => $q->id, 'subject' => $q->subject,
+                'pay_type' => 'box', 'total' => $q->total, 'planned_sessions' => (int) $q->planned_sessions,
+                'session_minutes' => (int) $q->duration_minutes, 'status' => 'active', 'created_at' => now(), 'updated_at' => now(),
+            ]);
+            $extra = ['project_id' => $projectId, 'session_no' => 1];
+        }
         $rsv = app(ReservationStates::class)->create([
             'quote_id' => $q->id, 'artist_id' => $q->artist_id, 'customer_id' => $q->customer_id, 'pay_type' => $q->pay_type,
             'status' => $status, 'starts_at' => $q->starts_at, 'ends_at' => $q->ends_at,
@@ -570,10 +713,33 @@ class Reservations
             'fee_rate' => $feePct / 100, 'fee_reason' => $feeReason,
             'policy_versions' => json_encode($this->policyVersions(), JSON_UNESCAPED_UNICODE),
             'rules_snapshot' => json_encode($this->rules()->snapshot(self::SNAPSHOT_RULES), JSON_UNESCAPED_UNICODE),
-        ], $cause, ['actor_type' => 'customer', 'actor_id' => (int) $q->customer_id]);
+        ] + $extra, $cause, ['actor_type' => 'customer', 'actor_id' => (int) $q->customer_id]);
         $this->db()->table('starttoo_quotes')->where('id', $q->id)->update(['reservation_id' => $rsv->id]);
         app(Timers::class)->cancel('quote_expire', 'quote', (int) $q->id);
         return $rsv;
+    }
+
+    /**
+     * 무료 리터치(총액 0원 견적): 결제 없이 고객이 승인하면 바로 확정(약관 제5조 제2항).
+     * 동의 3가지는 결제 견적과 같게 받는다.
+     */
+    public function approveFree(int $viewer, int $quoteId, array $input): array
+    {
+        if (($input['agree_notice'] ?? false) !== true || ($input['agree_withdrawal_limit'] ?? false) !== true || ($input['agree_terms'] ?? false) !== true) {
+            $this->fail(422, 'CONSENT_REQUIRED', '안내 내용과 약관에 동의해야 예약할 수 있어요.');
+        }
+        return $this->db()->transaction(function () use ($viewer, $quoteId) {
+            $q = $this->db()->table('starttoo_quotes')->where('id', $quoteId)->lockForUpdate()->first();
+            if (!$q || (int) $q->customer_id !== $viewer || empty($q->pay_type)) $this->fail(404, 'QUOTE_NOT_FOUND', '견적을 찾을 수 없어요.');
+            if ((int) $q->total !== 0) $this->fail(409, 'QUOTE_NEEDS_PAYMENT', '예약금을 결제해야 하는 견적이에요.');
+            $reason = $this->unpayableReason($q, $viewer);
+            if ($reason !== null) $this->fail(409, 'QUOTE_UNPAYABLE', $this->reasonMessage($reason), ['reason' => $reason]);
+            $this->lockArtist((int) $q->artist_id);
+            $this->assertSlotFree((int) $q->artist_id, Carbon::parse($q->starts_at), Carbon::parse($q->ends_at), (int) $q->id);
+            $rsv = $this->createReservation($q, 'confirmed', 'customer.approve_free');
+            $this->afterConfirmed((int) $rsv->id, $q);
+            return ['reservation_id' => (int) $rsv->id];
+        }, 3);
     }
 
     /** 확정 후: 확인서 발송 시각(청약철회 7일 시작) · 채팅 안내 · 상담 건 「예약 확정」 · 알림 */
@@ -644,7 +810,7 @@ class Reservations
     }
 
     /** 판매자(작가) 표시. 사업자 정보는 판매자 등록(A-SET-01) 후 채워진다 */
-    private function seller(int $artist, bool $withAddress = false): array
+    public function seller(int $artist, bool $withAddress = false): array
     {
         $u = $this->db()->table('starttoo_users')->where('id', $artist)->first(['id', 'nickname']);
         $account = $this->db()->table('starttoo_seller_accounts')->where('artist_id', $artist)->first(['seller_type', 'status']);
@@ -682,6 +848,8 @@ class Reservations
             'starts_at' => Carbon::parse($r->starts_at)->toIso8601String(), 'ends_at' => $r->ends_at ? Carbon::parse($r->ends_at)->toIso8601String() : null,
             'total' => (int) $r->total, 'deposit' => (int) $r->deposit, 'balance' => (int) $r->balance,
             'artist' => $this->seller((int) $r->artist_id, $full && in_array($r->status, ['confirmed', 'no_show_pending', 'performed', 'completed'], true)),
+            // 작가에게는 고객 닉네임(예약 목록 · 상세)
+            'customer_name' => (int) $r->artist_id === $viewer ? $this->db()->table('starttoo_users')->where('id', $r->customer_id)->value('nickname') : null,
         ];
         if (!$full) return $out;
         $payments = $this->db()->table('starttoo_pay_payments')->where('reservation_id', $r->id)->orderBy('id')->get();
@@ -726,6 +894,15 @@ class Reservations
             'balance_change_reason' => $r->balance_change_reason,
             'no_show_opens_at' => $noShowOpen->toIso8601String(), 'no_show_appeal_due' => $iso($noShowDue),
             'cancel_reason' => $r->cancel_reason, 'cancel_tier' => $r->cancel_tier,
+            // Phase 3: 박스페이 회차 · 타임제 시간 · 리터치
+            'project_id' => $r->project_id ? (int) $r->project_id : null, 'session_no' => $r->session_no ? (int) $r->session_no : null,
+            'session_status' => $r->session_status, 'session_amount' => $r->session_amount !== null ? (int) $r->session_amount : null,
+            'session_confirm_due' => $iso($r->session_confirm_due),
+            'hourly_rate' => $r->hourly_rate ? (int) $r->hourly_rate : null, 'est_minutes' => $r->est_minutes ? (int) $r->est_minutes : null,
+            'actual_minutes' => $r->actual_minutes ? (int) $r->actual_minutes : null, 'over_minutes' => $r->over_minutes ? (int) $r->over_minutes : null,
+            'hourly_cap_pct' => (int) ($rules['hourly.cap_pct'] ?? 120), 'hourly_unit_minutes' => (int) ($rules['hourly.unit_minutes'] ?? 30),
+            'balance_paused' => $r->balance_paused_at !== null, 'parent_id' => $r->parent_id ? (int) $r->parent_id : null,
+            'cancel_reason' => $r->cancel_reason, 'cancel_tier' => $r->cancel_tier,
             'appeals' => $appeals,
             'refunds' => $this->db()->table('starttoo_pay_refunds')->where('reservation_id', $r->id)->orderBy('id')->get()
                 ->map(fn ($f) => ['amount' => (int) $f->amount, 'status' => $f->status, 'due_at' => $iso($f->due_at), 'completed_at' => $iso($f->completed_at)])->all(),
@@ -742,9 +919,11 @@ class Reservations
                 'request_change' => $confirmed && !$r->change_starts_at && (int) $r->customer_changes < (int) ($rules['reschedule.max'] ?? 1)
                     && $now->lt($start->copy()->subHours($beforeHours)),
                 'answer_change' => $confirmed && $r->change_by === 'artist',
-                'pay_balance' => $r->status === 'performed' && (!$r->balance_due_at || Carbon::parse($r->balance_due_at)->isFuture()),
+                'pay_balance' => $r->status === 'performed' && !$r->balance_paused_at && (!$r->balance_due_at || Carbon::parse($r->balance_due_at)->isFuture()),
                 'noshow_appeal' => $r->status === 'no_show_pending' && !$pendingAppeal('noshow'),
                 'artist_absent' => $confirmed && $now->gte($start) && !$pendingAppeal('artist_absent'),
+                'time_dispute' => $r->pay_type === 'hourly' && $r->status === 'performed' && !$r->balance_paused_at,
+                'answer_session' => $r->session_status === 'awaiting_confirm',
             ],
         ];
     }

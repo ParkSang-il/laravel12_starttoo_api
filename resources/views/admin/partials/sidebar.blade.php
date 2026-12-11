@@ -28,6 +28,7 @@
     // 예약 · 정산(디자인): 예약 · 결제, 규칙값 · 휴일. 오늘 처리할 일 · 정산 · 대사 · 판정 · 약관은 각 Phase 에서 추가
     ['label' => '예약 · 정산', 'items' => [
       ['route' => 'admin.payments', 'label' => '예약 · 결제', 'badge' => $new['payments'] ?: null, 'icon' => '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5h18v16H3zM3 10h18M8 3v4M16 3v4"/></svg>'],
+      ['route' => 'admin.cases', 'label' => '노쇼 · 분쟁 판정', 'badge' => ($badges['cases'] ?? 0) ?: null, 'icon' => '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v18M5 7h14M7 7l-3 7a3 3 0 0 0 6 0zM17 7l-3 7a3 3 0 0 0 6 0zM8 21h8"/></svg>'],
       ['route' => 'admin.rules', 'label' => '규칙값 · 휴일', 'badge' => null, 'icon' => '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M14 4v4M8 10v4M16 16v4"/></svg>'],
     ]],
     ['label' => '비즈니스', 'items' => [

@@ -51,7 +51,11 @@
                     <td style="padding: 14px 16px; font-size: 14px; border-bottom: 1px solid #F0EDE7; white-space: nowrap">{{ $p['method'] }}</td>
                     <td style="padding: 14px 16px; font-size: 14px; border-bottom: 1px solid #F0EDE7; white-space: nowrap; font-weight: 700">{{ $p['amt'] }}</td>
                     <td style="padding: 14px 16px; border-bottom: 1px solid #F0EDE7; white-space: nowrap; font-family: monospace; font-size: 12px; color: #66625B">{{ $p['key'] }}</td>
-                    <td style="padding: 14px 16px; font-size: 14px; border-bottom: 1px solid #F0EDE7; white-space: nowrap"><span style="{{ $p['pill'] }}">{{ $p['state'] }}</span></td>
+                    <td style="padding: 14px 16px; font-size: 14px; border-bottom: 1px solid #F0EDE7; white-space: nowrap"><span style="{{ $p['pill'] }}">{{ $p['state'] }}</span>
+                      @if (!empty($p['retry']))
+                        <form method="POST" action="{{ $p['retry'] }}" style="display: inline">@csrf<button type="submit" style="margin-left: 6px; height: 28px; padding: 0 10px; border-radius: 8px; border: 1px solid #D9D4CB; background: #FFFFFF; font-size: 12px">재시도</button></form>
+                      @endif
+                    </td>
                   </tr>
                 @empty
                   <tr><td colspan="6" style="padding: 28px 16px; font-size: 14px; color: #66625B; text-align: center">결제 기록이 없어요.</td></tr>

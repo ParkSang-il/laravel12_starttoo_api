@@ -412,14 +412,20 @@ class Consultations
         $v = Validator::make($input, [
             'client_id' => ['required', 'uuid'],
             'subject' => ['required', 'string', 'min:1', 'max:100'],
-            'items' => ['required', 'array', 'min:1', 'max:10'],
+            // 결제 예약 견적은 금액 항목을 서버가 결제 방식별로 만든다(정찰 총액 · 박스 작품 금액 · 타임제 단가 × 시간 · 리터치 금액)
+            'items' => ['required_without:pay_type', 'array', 'min:1', 'max:10'],
             'items.*.label' => ['required', 'string', 'min:1', 'max:30'],
-            'items.*.amount' => ['required', 'integer', 'min:1', 'max:100000000'],
+            'items.*.amount' => ['required', 'integer', 'min:0', 'max:100000000'],
             // 결제 예약 견적(기획안 F02, 2026-12-10~): pay_type 이 있으면 작가가 일시를 정하고, 예약금은 비율로 계산한다.
             'pay_type' => ['nullable', Rule::in(Reservations::QUOTE_PAY_TYPES)],
+            'amount' => ['nullable', 'integer', 'min:0', 'max:100000000'],
             'deposit_pct' => ['required_with:pay_type', 'integer', 'min:0', 'max:100'],
             'starts_at' => ['required_with:pay_type', 'date'],
-            'duration_minutes' => ['required_with:pay_type', 'integer', 'min:30', 'max:720'],
+            'duration_minutes' => ['required_with:pay_type', 'integer', 'min:10', 'max:720'],
+            // Phase 3: 박스페이 예상 회차 · 타임제 시간당 단가 · 리터치 원래 시술
+            'planned_sessions' => ['nullable', 'integer', 'min:1', 'max:50'],
+            'hourly_rate' => ['nullable', 'integer', 'min:1000', 'max:10000000'],
+            'parent_reservation_id' => ['nullable', 'integer', 'min:1'],
             'deposit' => ['required_without:pay_type', 'integer', 'min:0'],
             'valid_days' => ['required_without:pay_type', 'integer', Rule::in(self::QUOTE_DAYS)],
             'duration' => ['nullable', 'string', 'max:40'],
@@ -435,13 +441,12 @@ class Consultations
         if ($done) return $this->format($done, $viewer);
         $this->assertCanSend($viewer, $room);
         $this->limit('quote', $viewer);
-        $items = array_map(fn ($i) => ['label' => trim($i['label']), 'amount' => (int) $i['amount']], $in['items']);
-        $total = array_sum(array_column($items, 'amount'));
+        // 결제 예약 견적이면 결제 방식별 금액 · 예약금 · 시간대 · 유효기간(24시간)을 규칙값으로 계산한다
+        $plan = !empty($in['pay_type']) ? app(Reservations::class)->planQuote($viewer, (int) $room->customer_id, $in) : null;
+        $items = $plan ? $plan['items'] : array_map(fn ($i) => ['label' => trim($i['label']), 'amount' => (int) $i['amount']], $in['items']);
+        $total = $plan ? $plan['total'] : array_sum(array_column($items, 'amount'));
         if ($total > 100000000) $this->fail(422, 'INVALID_QUOTE', '견적 총액이 너무 커요.');
-        // 결제 예약 견적이면 예약금 · 시간대 · 유효기간(24시간)을 규칙값으로 계산한다
-        $plan = !empty($in['pay_type'])
-            ? app(Reservations::class)->planQuote($in['pay_type'], $total, (int) $in['deposit_pct'], (string) $in['starts_at'], (int) $in['duration_minutes'])
-            : null;
+        if (!$plan && $total < 1) $this->fail(422, 'INVALID_QUOTE', '견적 금액을 확인해주세요.');
         if ($plan) $in['deposit'] = $plan['deposit'];
         if ((int) $in['deposit'] > $total) $this->fail(422, 'INVALID_QUOTE_DEPOSIT', '예약금은 총액보다 클 수 없어요.');
         $messageId = $this->db()->transaction(function () use ($viewer, $room, $in, $items, $total, $plan) {
@@ -453,8 +458,10 @@ class Consultations
             }
             $now = now();
             // 결제(가상계좌 입금 대기 포함)가 걸린 견적이 있으면 새 견적으로 바꿀 수 없다
-            if ($this->db()->table('starttoo_quotes')->where('consultation_id', $locked->id)->whereNull('superseded_at')
-                ->whereNotNull('reservation_id')->exists()) {
+            // (끝난 예약의 견적은 막지 않는다 — 완료 뒤 리터치 · 다음 작업 견적)
+            if ($this->db()->table('starttoo_quotes as q')->join('starttoo_rsv_reservations as r', 'r.id', '=', 'q.reservation_id')
+                ->where('q.consultation_id', $locked->id)->whereNull('q.superseded_at')
+                ->whereNotIn('r.status', ReservationStates::TERMINAL)->exists()) {
                 $this->fail(409, 'QUOTE_RESERVED', '결제가 진행 중인 견적이 있어 새 견적을 보낼 수 없어요.');
             }
             if ($plan) {
@@ -476,10 +483,11 @@ class Consultations
                 'valid_until' => $plan ? $plan['valid_until'] : $now->copy()->addDays((int) $in['valid_days'])->endOfDay(), 'created_at' => $now,
             ] + ($plan ? [
                 'artist_id' => $viewer, 'customer_id' => (int) $locked->customer_id, 'pay_type' => $in['pay_type'],
-                'deposit_pct' => (int) $in['deposit_pct'], 'starts_at' => $plan['starts_at'], 'ends_at' => $plan['ends_at'],
+                'deposit_pct' => $plan['deposit_pct'], 'starts_at' => $plan['starts_at'], 'ends_at' => $plan['ends_at'],
                 'duration_minutes' => (int) $in['duration_minutes'],
-            ] : []));
+            ] + $plan['extra'] : []));
             if ($plan) app(Timers::class)->schedule('quote_expire', 'quote', $quoteId, $plan['valid_until']);
+            if ($plan && $in['pay_type'] === 'box') app(Reservations::class)->flagBoxOverlap($viewer, (int) $locked->customer_id, (int) $quoteId);
             $messageId = $this->insertMessage($locked, $viewer, $in['client_id'], 'quote', null, ['quote_id' => $quoteId, 'case_id' => (int) $case->id]);
             $this->setCaseStatus($locked, 'quoted');
             return $messageId;
@@ -539,6 +547,12 @@ class Consultations
             'starts_at' => !empty($q->starts_at) ? $this->time($q->starts_at) : null,
             'ends_at' => !empty($q->ends_at) ? $this->time($q->ends_at) : null,
             'duration_minutes' => isset($q->duration_minutes) ? (int) $q->duration_minutes : null,
+            // Phase 3: 결제 방식별 입력
+            'planned_sessions' => !empty($q->planned_sessions) ? (int) $q->planned_sessions : null,
+            'hourly_rate' => !empty($q->hourly_rate) ? (int) $q->hourly_rate : null,
+            'est_minutes' => !empty($q->est_minutes) ? (int) $q->est_minutes : null,
+            'parent_reservation_id' => !empty($q->parent_reservation_id) ? (int) $q->parent_reservation_id : null,
+            'retouch_free_fee' => !empty($q->retouch_free_fee),
             'reservation_id' => !empty($q->reservation_id) ? (int) $q->reservation_id : null];
     }
 

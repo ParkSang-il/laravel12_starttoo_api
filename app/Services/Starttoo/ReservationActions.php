@@ -13,7 +13,8 @@ use Illuminate\Support\Carbon;
  */
 class ReservationActions
 {
-    public const CANCEL_REASONS = ['schedule' => '일정이 생겼어요', 'other_artist' => '다른 작가와 진행해요', 'rethink' => '도안을 다시 고민할래요', 'other' => '기타'];
+    // 문구는 디자인 CancelConfirm 과 같게
+    public const CANCEL_REASONS = ['schedule' => '일정이 맞지 않아요', 'rethink' => '마음이 바뀌었어요', 'other_artist' => '다른 작가에게 받기로 했어요', 'other' => '기타'];
     public const APPEAL_KINDS = ['noshow' => '노쇼 이의', 'artist_absent' => '작가가 없어요', 'balance_dispute' => '잔금 증액 분쟁'];
 
     private function db() { return app(ProjectDatabase::class)->database(); }
@@ -124,7 +125,10 @@ class ReservationActions
             return $q;
         }, 3);
         if ($orderToCancel) $this->cancelVirtualAccount($orderToCancel);
-        return ['status' => 'cancelled_customer'] + $result;
+        $refund = $this->db()->table('starttoo_pay_refunds')->where('reservation_id', $id)->orderByDesc('id')->first();
+        $method = $this->db()->table('starttoo_pay_payments')->where('reservation_id', $id)->where('kind', 'deposit')->orderByDesc('id')->value('method');
+        return ['status' => 'cancelled_customer', 'refund_due_at' => $refund ? Carbon::parse($refund->due_at)->toIso8601String() : null,
+            'refund_method' => $method] + $result;
     }
 
     /** 취소 돈 처리: 환불 건 · 위약금 정산 줄 · 입금 전 가상계좌 취소 · 타이머 정리 */
@@ -367,7 +371,26 @@ class ReservationActions
             if ($r->id_check !== 'ok') $this->fail(409, 'ID_CHECK_REQUIRED', '먼저 신분증으로 만 19세를 확인해주세요.');
             $balance = (int) $r->balance;
             $update = ['updated_at' => now()];
-            if (array_key_exists('balance', $input) && $input['balance'] !== null && (int) $input['balance'] !== $balance) {
+            if ($r->pay_type === 'hourly') {
+                // 타임제(약관 제7조 제2항 · 기획안 F05): 실제 작업 시간 × 단가 − 예약금. 예상의 120%까지는 바로, 넘는 부분은 고객 동의 후.
+                // 예약금보다 적으면 잔금 0원으로 완료하고 차액은 돌려주지 않는다.
+                $unit = max(1, $this->rule($r, 'hourly.unit_minutes'));
+                $actual = (int) ($input['actual_minutes'] ?? 0);
+                if ($actual < $unit || $actual % $unit !== 0) $this->fail(422, 'INVALID_MINUTES', "실제 작업 시간을 {$unit}분 단위로 넣어주세요.");
+                $cap = intdiv((int) $r->est_minutes * $this->rule($r, 'hourly.cap_pct'), 100);
+                $billable = min($actual, $cap);
+                $over = max(0, $actual - $cap);
+                $rate = (int) $r->hourly_rate;
+                $balance = max(0, intdiv($rate * $billable, 60) - (int) $r->deposit);
+                $update += ['actual_minutes' => $actual, 'over_minutes' => $over ?: null, 'balance' => $balance,
+                    'total' => (int) $r->deposit + $balance, 'balance_original' => (int) $r->balance];
+                if ($over > 0) {
+                    $update['balance_proposed'] = max(0, intdiv($rate * $actual, 60) - (int) $r->deposit);
+                    $update['balance_change_reason'] = '예상 시간의 ' . $this->rule($r, 'hourly.cap_pct') . '%를 넘은 ' . $over . '분(고객 동의 필요)';
+                }
+            } elseif ($r->pay_type === 'box') {
+                // 박스페이: 1회차는 작품 금액의 나머지가 잔금(금액 수정 없음), 2회차부터는 결제 없음
+            } elseif (array_key_exists('balance', $input) && $input['balance'] !== null && (int) $input['balance'] !== $balance) {
                 $new = max(0, (int) $input['balance']);
                 $why = trim((string) ($input['reason'] ?? ''));
                 if (mb_strlen($why) < 2) $this->fail(422, 'BALANCE_REASON', '잔금을 바꾸는 사유를 적어주세요.');
@@ -394,7 +417,10 @@ class ReservationActions
                         if ($at->lt($due)) $timers->schedule('balance_remind', 'reservation', (int) $fresh->id, $at, ['n' => $i + 1], 'r' . ($i + 1));
                     }
                 });
-            $this->chat($r, $viewer, '시술이 완료됐어요. 잔금 ' . number_format((int) ($update['balance_proposed'] ?? $balance)) . '원을 ' . $this->when($due) . '까지 결제해주세요.', 'performed');
+            // 기획안 F03(2026-12-11): 완료 처리 때 「시술이 완료되어 청약철회가 제한됩니다」 알림(푸시 + 알림톡)을 잔금 요청과 함께
+            app(ReservationNotifier::class)->send((int) $r->customer_id, 'performed_withdrawal_limited', ['push', 'alimtalk'],
+                ['body' => '시술이 완료되어 청약철회가 제한됩니다.'], $id);
+            $this->chat($r, $viewer, '시술이 완료되어 청약철회가 제한돼요. 잔금 ' . number_format((int) ($update['balance_proposed'] ?? $balance)) . '원을 ' . $this->when($due) . '까지 결제해주세요.', 'performed');
             return ['status' => 'performed', 'balance' => $balance, 'balance_proposed' => $update['balance_proposed'] ?? null, 'balance_due_at' => $due->toIso8601String()];
         }, 3);
     }
@@ -402,6 +428,13 @@ class ReservationActions
     /** 완료(잔금 결제 · 잔금 0원): 시술 대금 정산 줄 · 적립금 1% */
     public function afterCompleted(object $r): void
     {
+        if ($r->pay_type === 'box' && $r->project_id) {
+            // 박스페이: 회차분으로 나눠 정산(1회차는 바로, 그 뒤는 72시간 확인 후)
+            app(ReservationProjects::class)->afterSessionCompleted($r);
+            if ((int) $r->session_no === 1) app(SettlementLedger::class)->earnPoints($r);
+            foreach (['balance_due', 'balance_remind'] as $kind) app(Timers::class)->cancel($kind, 'reservation', (int) $r->id);
+            return;
+        }
         $ledger = app(SettlementLedger::class);
         $points = (int) $this->db()->table('starttoo_pay_payments')->where('reservation_id', $r->id)->where('status', 'paid')->sum('points_used');
         $gross = (int) $r->deposit + (int) $r->balance;

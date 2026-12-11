@@ -24,9 +24,20 @@ Route::prefix('v1/projects/starttoo')->middleware([StarttooDatabase::class])->gr
         'cancel' => 'cancel', 'artist-cancel' => 'artistCancel', 'change' => 'requestChange', 'propose' => 'proposeChange',
         'change/answer' => 'answerChange', 'id-check' => 'idCheck', 'complete' => 'completeSession', 'no-show' => 'noShow',
         'appeals' => 'appeal', 'balance/prepare' => 'prepareBalance',
+        'session/answer' => 'answerSession', 'time-dispute' => 'timeDispute',
     ] as $path => $action) {
         Route::post("reservations/{reservation}/{$path}", [C::class, $action])->whereNumber('reservation')
             ->middleware('throttle:20,1,rsv-' . str_replace('/', '-', $path));
+    }
+
+    // Phase 3: 무료 리터치 승인 · 박스페이 작품(회차 예약 · 예상 회차 수정 · 작품 완성 · 중단)
+    Route::post('reservations/quotes/{quote}/approve-free', [C::class, 'approveFree'])->whereNumber('quote')->middleware('throttle:20,1,rsv-approve-free');
+    Route::get('reservations/projects/{project}', [C::class, 'project'])->whereNumber('project');
+    Route::get('reservations/projects/{project}/slots', [C::class, 'projectSlots'])->whereNumber('project');
+    foreach (['sessions' => 'bookSession', 'plan' => 'changePlan', 'plan/answer' => 'answerPlan', 'finish' => 'finish',
+        'finish/answer' => 'answerFinish', 'stop' => 'stopProject'] as $path => $action) {
+        Route::post("reservations/projects/{project}/{$path}", [C::class, $action])->whereNumber('project')
+            ->middleware('throttle:20,1,rsv-project-' . str_replace('/', '-', $path));
     }
 });
 

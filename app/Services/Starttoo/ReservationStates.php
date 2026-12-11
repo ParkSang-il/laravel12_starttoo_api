@@ -59,7 +59,8 @@ class ReservationStates
     private const OPERATOR_TRANSITIONS = [
         'awaiting_deposit' => ['cancelled_admin'],
         'confirmed' => ['cancelled_admin', 'cancelled_artist'],
-        'no_show_pending' => ['confirmed', 'no_show', 'cancelled_admin'], // 이의 인용 → 일정 재조정(확정 복구) · 전액 환불(운영 취소) / 기각
+        // 이의 인용 → 일정 재조정(확정 복구) · 작가 노쇼로 보고 전액 환불(작가 취소) · 운영 취소 / 기각
+        'no_show_pending' => ['confirmed', 'no_show', 'cancelled_admin', 'cancelled_artist'],
         'no_show' => ['confirmed'],                          // 노쇼 → 예약 확정 복구(F14)
         'performed' => ['cancelled_admin'],
         'balance_unpaid' => ['performed'],                   // 잔금 재요청(새 기한)
@@ -110,12 +111,17 @@ class ReservationStates
                 'meta' => $meta ? json_encode($meta, JSON_UNESCAPED_UNICODE) : null, 'created_at' => $now,
             ]);
             $fresh = $this->db()->table('starttoo_rsv_reservations')->where('id', $r->id)->first();
+            // 박스페이 1회차가 확정 전후에 취소 · 만료 · 노쇼로 끝나면 작품도 끝난다(돈은 일반 취소 규칙으로)
+            if ($r->project_id && (int) $r->session_no === 1 && in_array($to, self::TERMINAL, true) && $to !== 'completed') {
+                $this->db()->table('starttoo_rsv_projects')->where('id', $r->project_id)->where('status', 'active')
+                    ->update(['status' => 'terminated', 'terminated_at' => $now, 'terminate_reason' => mb_substr($cause, 0, 40), 'updated_at' => $now]);
+            }
             if ($within) $within($fresh, $r->status);
             return $fresh;
         }, 3);
     }
 
-    /** 예약을 처음 만들 때(결제 승인 또는 가상계좌 발급). 첫 이력도 남긴다 */
+    /** 처음 상태: 입금 대기(가상계좌) · 예약 확정(결제 승인 · 무료 리터치 승인 · 박스페이 다음 회차 예약) */
     public function create(array $row, string $cause, array $by, ?callable $within = null): object
     {
         $status = $row['status'] ?? 'confirmed';

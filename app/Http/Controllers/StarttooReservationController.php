@@ -6,6 +6,7 @@ use App\Services\Starttoo\Artworks;
 use App\Services\Starttoo\AuthSessions;
 use App\Services\Starttoo\PaymentGateway;
 use App\Services\Starttoo\ReservationActions;
+use App\Services\Starttoo\ReservationProjects;
 use App\Services\Starttoo\Reservations;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
@@ -36,6 +37,23 @@ class StarttooReservationController extends Controller
     public function appeal(Request $r, int $reservation, ReservationActions $s, AuthSessions $a, Artworks $w) { return $this->json($s->appeal($this->viewer($r, $a, $w), $reservation, $r->all())); }
     public function prepareBalance(Request $r, int $reservation, Reservations $s, AuthSessions $a, Artworks $w) { return $this->json($s->prepareBalance($this->viewer($r, $a, $w), $reservation, $r->all())); }
     public function show(Request $r, int $reservation, Reservations $s, AuthSessions $a, Artworks $w) { return $this->json($s->detail($this->viewer($r, $a, $w), $reservation)); }
+
+    // ── Phase 3: 무료 리터치 승인 · 박스페이 작품 · 타임제 시간 이의 ──
+    public function approveFree(Request $r, int $quote, Reservations $s, AuthSessions $a, Artworks $w) { return $this->json($s->approveFree($this->viewer($r, $a, $w), $quote, $r->all())); }
+    public function project(Request $r, int $project, ReservationProjects $s, AuthSessions $a, Artworks $w) { return $this->json($s->detail($this->viewer($r, $a, $w), $project)); }
+    public function projectSlots(Request $r, int $project, ReservationProjects $s, AuthSessions $a, Artworks $w) { return $this->json($s->sessionSlots($this->viewer($r, $a, $w), $project)); }
+    public function bookSession(Request $r, int $project, ReservationProjects $s, AuthSessions $a, Artworks $w) { return $this->json($s->bookSession($this->viewer($r, $a, $w), $project, $r->all())); }
+    public function changePlan(Request $r, int $project, ReservationProjects $s, AuthSessions $a, Artworks $w) { return $this->json($s->changePlan($this->viewer($r, $a, $w), $project, (int) $r->input('planned_sessions'))); }
+    public function answerPlan(Request $r, int $project, ReservationProjects $s, AuthSessions $a, Artworks $w) { return $this->json($s->answerPlan($this->viewer($r, $a, $w), $project, filter_var($r->input('accept'), FILTER_VALIDATE_BOOLEAN))); }
+    public function finish(Request $r, int $project, ReservationProjects $s, AuthSessions $a, Artworks $w) { return $this->json($s->finish($this->viewer($r, $a, $w), $project)); }
+    public function answerFinish(Request $r, int $project, ReservationProjects $s, AuthSessions $a, Artworks $w) { return $this->json($s->answerFinish($this->viewer($r, $a, $w), $project, filter_var($r->input('accept'), FILTER_VALIDATE_BOOLEAN), (string) $r->input('details', ''))); }
+    public function stopProject(Request $r, int $project, ReservationProjects $s, AuthSessions $a, Artworks $w)
+    {
+        $by = $r->input('by') === 'artist' ? 'artist' : 'customer';
+        return $this->json($s->stop($project, $by, $this->viewer($r, $a, $w), mb_substr((string) $r->input('reason', ''), 0, 30)));
+    }
+    public function answerSession(Request $r, int $reservation, ReservationProjects $s, AuthSessions $a, Artworks $w) { return $this->json($s->answerSession($this->viewer($r, $a, $w), $reservation, filter_var($r->input('accept'), FILTER_VALIDATE_BOOLEAN), (string) $r->input('details', ''))); }
+    public function timeDispute(Request $r, int $reservation, ReservationProjects $s, AuthSessions $a, Artworks $w) { return $this->json($s->timeDispute($this->viewer($r, $a, $w), $reservation, (string) $r->input('details', ''))); }
 
     /**
      * 결제대행사 웹훅. 서명을 확인한 뒤 결제 ID 만 꺼내 다시 조회한다(본문 내용은 믿지 않는다).

@@ -145,8 +145,13 @@ final class AdminUi
             return [
                 'artistReview' => $db->table('starttoo_artist_applications')->whereIn('status', ['submitted', 'reviewing'])->count(),
                 'reports' => $db->table('starttoo_reports')->where('status', 'pending')->count(),
-                // 미처리 상담 · 메시지 신고
-                'chats' => $db->table('starttoo_reports')->where('status', 'pending')->whereIn('target_type', ['consultation', 'message'])->count(),
+                // 미처리 상담 · 메시지 신고 + 채팅 감지 자동 건(같은 방 3회 이상)
+                'chats' => $db->table('starttoo_reports')->where('status', 'pending')->whereIn('target_type', ['consultation', 'message'])->count()
+                    + (\Illuminate\Support\Facades\Schema::connection($db->getName())->hasTable('starttoo_chat_detection_cases')
+                        ? $db->table('starttoo_chat_detection_cases')->where('status', 'pending')->count() : 0),
+                // 노쇼 · 분쟁 판정 대기(이의 · 신고)
+                'cases' => \Illuminate\Support\Facades\Schema::connection($db->getName())->hasTable('starttoo_rsv_appeals')
+                    ? $db->table('starttoo_rsv_appeals')->where('status', 'pending')->count() : 0,
                 // 오늘 실패한 AI 생성(원인 확인용)
                 'aiJobs' => $db->table('starttoo_fit_results')->where('status', 'failed')->where('cost_units', '>', 0)->where('created_at', '>=', today())->count(),
                 // 숨김 처리 후 재검토를 기다리는 콘텐츠(삭제 확정 전 · 대시보드 「숨김 처리 콘텐츠 재검토」와 같은 기준)

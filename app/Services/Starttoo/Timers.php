@@ -25,6 +25,9 @@ class Timers
         'balance_remind' => 'handleBalanceRemind',   // 잔금 알림(다음 날 · 그다음 날 · 기한 2시간 전)
         'reschedule_due' => 'handleRescheduleDue',   // 일정 변경 요청 응답 24시간
         'refund_retry' => 'handleRefundRetry',       // 환불 재시도
+        'box_session_confirm' => 'handleBoxSessionConfirm', // 박스페이 회차 확정 72시간
+        'box_finish_confirm' => 'handleBoxFinishConfirm',   // 박스페이 작품 완성 확인 72시간
+        'box_idle' => 'handleBoxIdle',               // 박스페이 미예약 80 · 90 · 104일
         'selftest' => 'handleSelfTest',              // starttoo:phase0-check
     ];
 
@@ -152,6 +155,28 @@ class Timers
     private function handleRescheduleDue(object $timer, array $payload): void
     {
         app(ReservationActions::class)->onChangeExpired((int) $timer->subject_id);
+    }
+
+    private function handleBoxSessionConfirm(object $timer, array $payload): void
+    {
+        $this->db()->transaction(fn () => app(ReservationProjects::class)->confirmSession((int) $timer->subject_id, 'timer'), 3);
+    }
+
+    /** 72시간 안에 확인도 이의도 없으면 확인으로 봄(기획안 Q12). 이의가 들어와 있으면 판정을 기다린다 */
+    private function handleBoxFinishConfirm(object $timer, array $payload): void
+    {
+        $this->db()->transaction(function () use ($timer) {
+            $p = $this->db()->table('starttoo_rsv_projects')->where('id', $timer->subject_id)->lockForUpdate()->first();
+            if (!$p || $p->status !== 'active' || !$p->finish_requested_at) return;
+            $disputed = $this->db()->table('starttoo_rsv_appeals as a')->join('starttoo_rsv_reservations as r', 'r.id', '=', 'a.reservation_id')
+                ->where('r.project_id', $p->id)->where('a.kind', 'box_finish')->where('a.status', 'pending')->exists();
+            if (!$disputed) app(ReservationProjects::class)->finalize($p, 'timer');
+        }, 3);
+    }
+
+    private function handleBoxIdle(object $timer, array $payload): void
+    {
+        app(ReservationProjects::class)->onIdle((int) $timer->subject_id, (string) ($payload['stage'] ?? 'notice'));
     }
 
     private function handleRefundRetry(object $timer, array $payload): void

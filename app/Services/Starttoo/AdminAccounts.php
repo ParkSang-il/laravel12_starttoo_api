@@ -32,7 +32,9 @@ class AdminAccounts
             'content.hide', 'content.delete', 'content.recommend', 'content.fit', 'ads.manage', 'export', 'license.view',
             'ai.manage', 'notice.manage', 'push.send', 'chat.view', 'inquiry.answer', 'search.manage', 'feature.manage',
             // 중고거래(2026-12-08): 이용 정지 · 해제(회원 정지와 따로) · 검토 처리 · 감지 단어 관리 · 거래 채팅 열람
-            'used.ban', 'used.review', 'used.chat'],
+            'used.ban', 'used.review', 'used.chat',
+            // 예약 · 결제(2026-12-11): 노쇼 · 분쟁 판정(M-NS-01)
+            'case.decide'],
         'cs' => ['report.dismiss', 'report.hide', 'report.warn', 'content.hide', 'license.view', 'inquiry.answer', 'used.review'],
         // 정산 담당: 원장 조회 · 조정 · 보류 등록 · 지급 배치 준비 · 대사(자기가 등록한 조정 승인은 못 함)
         'settlement' => ['settle.view', 'settle.adjust', 'settle.hold', 'settle.batch', 'settle.reconcile', 'export'],

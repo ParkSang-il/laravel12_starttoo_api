@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Admin;
 
 use App\Services\Starttoo\BusinessDays;
 use App\Services\Starttoo\PaymentGateway;
+use App\Services\Starttoo\ReservationCases;
 use App\Services\Starttoo\ReservationStates;
 use App\Services\Starttoo\RuleValues;
 use App\Support\AdminUi as Ui;
@@ -176,8 +177,9 @@ class AdminReservationController extends AdminBaseController
             ['label' => '결제 전환율', 'value' => $sent ? round($paid / $sent * 100) . '%' : '-', 'sub' => '보낸 견적 중 결제 · 최근 7일'],
             ['label' => '취소', 'value' => number_format($rsv()->whereIn('status', ['cancelled_customer', 'cancelled_artist', 'cancelled_admin'])->where('closed_at', '>=', $week)->count()),
                 'sub' => '최근 7일 · 입금 기한 지남 제외'],
-            ['label' => '분쟁 · 확인 필요', 'value' => number_format($rsv()->whereIn('status', ['no_show_pending'])->count()
-                + $db->table('starttoo_pay_payments')->where('status', 'cancel_pending')->count()), 'sub' => '노쇼 이의 대기 + 자동 취소 실패 결제'],
+            ['label' => '분쟁 · 확인 필요', 'value' => number_format($db->table('starttoo_rsv_appeals')->where('status', 'pending')->count()
+                + $db->table('starttoo_pay_payments')->where('status', 'cancel_pending')->count()
+                + $db->table('starttoo_pay_refunds')->where('status', 'failed')->count()), 'sub' => '판정 대기 + 자동 취소 실패 + 환불 실패(3회)'],
         ];
     }
 
@@ -259,8 +261,11 @@ class AdminReservationController extends AdminBaseController
             }
         }
         foreach ($db->table('starttoo_pay_refunds')->where('reservation_id', $id)->orderBy('id')->get() as $f) {
-            $pays[] = ['at' => Ui::date($f->completed_at ?? $f->occurred_at, 'm.d H:i'), 'kind' => '환불', 'method' => '-',
-                'amt' => '−' . Ui::won((int) $f->amount), 'key' => $f->provider_cancel_id ?: '—', 'state' => $f->status, 'pill' => Ui::pill('gray')];
+            $pays[] = ['at' => Ui::date($f->completed_at ?? $f->occurred_at, 'm.d H:i'), 'kind' => '환불', 'method' => '기한 ' . Ui::date($f->due_at, 'm.d'),
+                'amt' => '−' . Ui::won((int) $f->amount), 'key' => $f->provider_cancel_id ?: ($f->last_error ? mb_substr($f->last_error, 0, 40) : '—'),
+                'state' => ['done' => '환불 완료', 'failed' => '실패 · 재시도 필요', 'requested' => '처리 중'][$f->status] ?? $f->status,
+                'pill' => Ui::pill(['done' => 'green', 'failed' => 'red'][$f->status] ?? 'amber'),
+                'retry' => $f->status === 'failed' && $this->can($request, 'settle.approve') ? route('admin.refunds.retry', $f->id) : null];
         }
 
         // 정산 줄(Phase 4 부터 쌓인다)
@@ -309,6 +314,120 @@ class AdminReservationController extends AdminBaseController
     private function policyKind(string $kind): string
     {
         return ['service' => '서비스', 'artist' => '작가', 'privacy' => '처리방침', 'terms_effective' => '시행일'][$kind] ?? $kind;
+    }
+
+    // ================================================================ 노쇼 · 분쟁 판정(M-NS-01, 디자인 AdminCases)
+
+    private const CASE_TABS = ['대기 전체' => ['pending', null], '노쇼' => ['pending', ['noshow', 'artist_absent']],
+        '금액 · 시간' => ['pending', ['balance_dispute', 'time_dispute']], '박스페이' => ['pending', ['box_session', 'box_finish', 'box_overlap']], '처리됨' => ['done', null]];
+    private const CASE_KIND = ['noshow' => ['노쇼 이의', 'amber', 'NS'], 'artist_absent' => ['작가 부재', 'red', 'AB'], 'balance_dispute' => ['잔금 증액', 'blue', 'BD'],
+        'time_dispute' => ['시간 이의', 'blue', 'TD'], 'box_session' => ['회차 이의', 'amber', 'BS'], 'box_finish' => ['완성 이의', 'amber', 'BF'], 'box_overlap' => ['우회 의심', 'red', 'BO']];
+
+    public function cases(Request $request): View
+    {
+        $db = $this->db();
+        $tab = array_key_exists((string) $request->query('tab'), self::CASE_TABS) ? (string) $request->query('tab') : '대기 전체';
+        [$status, $kinds] = self::CASE_TABS[$tab];
+        $q = $db->table('starttoo_rsv_appeals as a')->join('starttoo_rsv_reservations as r', 'r.id', '=', 'a.reservation_id')
+            ->leftJoin('starttoo_users as c', 'c.id', '=', 'r.customer_id')->leftJoin('starttoo_users as u', 'u.id', '=', 'r.artist_id')
+            ->select('a.*', 'r.starts_at', 'r.total', 'r.deposit', 'r.pay_type', 'r.status as rsv_status', 'r.customer_id', 'r.artist_id',
+                'c.nickname as customer_name', 'u.nickname as artist_name');
+        $status === 'pending' ? $q->where('a.status', 'pending')->orderBy('a.decide_by') : $q->where('a.status', '!=', 'pending')->orderByDesc('a.decided_at');
+        if ($kinds) $q->whereIn('a.kind', $kinds);
+        $rows = $q->limit(100)->get();
+        $selId = (int) $request->query('sel', 0);
+        $sel = $rows->firstWhere('id', $selId) ?? $rows->first();
+
+        $list = $rows->map(function ($a) use ($sel) {
+            $daysLeft = $a->decide_by ? (int) floor(now()->startOfDay()->diffInDays(Carbon::parse($a->decide_by)->startOfDay(), false)) : null;
+            [$kind, $color, $prefix] = self::CASE_KIND[$a->kind] ?? [$a->kind, 'gray', 'C'];
+            return [
+                'kind' => $kind, 'pill' => Ui::pill($color), 'id' => $prefix . '-' . $a->id,
+                'due' => $a->status !== 'pending' ? (self::CASE_VERDICT_LABEL[$a->decision] ?? $a->decision) : ($daysLeft === null ? '-' : ($daysLeft >= 0 ? 'D-' . $daysLeft : '기한 지남')),
+                'dueSt' => $a->status === 'pending' && $daysLeft !== null && $daysLeft <= 1 ? 'color: #A3301A' : 'color: #66625B',
+                'title' => ($a->customer_name ?? '-') . ' ↔ ' . ($a->artist_name ?? '-') . ' · ' . Ui::date($a->starts_at, 'm.d H:i'),
+                'sub' => ($a->status === 'pending' ? '접수 ' : '판정 ') . Ui::date($a->status === 'pending' ? $a->created_at : $a->decided_at, 'm.d H:i')
+                    . (($n = count(json_decode((string) $a->attachments, true) ?: [])) ? " · 증빙 {$n}장" : ''),
+                'href' => Ui::url(['sel' => $a->id]), 'bg' => $sel && $a->id === $sel->id ? 'background: #F7F5F1' : 'background: #FFFFFF',
+            ];
+        })->all();
+
+        $detail = null;
+        if ($sel) {
+            [$kindLabel, , $prefix] = self::CASE_KIND[$sel->kind] ?? [$sel->kind, 'gray', 'C'];
+            $noShowEvent = $db->table('starttoo_rsv_events')->where('reservation_id', $sel->reservation_id)->where('to_status', 'no_show_pending')->orderByDesc('id')->first();
+            $room = $db->table('starttoo_quotes')->where('id', $db->table('starttoo_rsv_reservations')->where('id', $sel->reservation_id)->value('quote_id'))->value('consultation_id');
+            $start = Carbon::parse($sel->starts_at);
+            // 판정 근거로 시술 전후 채팅을 본다(연결된 이의 건이 있어 열람 가능, 열람은 감사 로그에 남김)
+            $chat = $room ? $db->table('starttoo_messages')->where('consultation_id', $room)
+                ->whereBetween('created_at', [$start->copy()->subHours(3), $start->copy()->addHours(6)])->orderBy('id')->limit(40)->get()
+                ->map(fn ($m) => ['t' => Ui::date($m->created_at, 'H:i'), 'who' => $m->sender_id === null ? '시스템' : ((int) $m->sender_id === (int) $sel->customer_id ? '고객' : '작가'),
+                    'msg' => $m->kind === 'text' ? mb_substr((string) $m->body, 0, 200) : ($m->kind === 'image' ? '(사진)' : mb_substr((string) ($m->body ?? '(' . $m->kind . ')'), 0, 200))])->all() : [];
+            $reasons = ['artist_absent' => '제시간에 갔는데 작가가 없었어요', 'agreed_change' => '작가와 일정 변경을 합의했어요', 'unavoidable' => '피할 수 없는 사정',
+                'closed' => '상점 문이 닫혀 있었어요', 'no_contact' => '작가와 연락이 되지 않아요', 'increase_declined' => '증액에 동의하지 않음', 'other' => '기타'];
+            $attachments = array_map(fn ($p) => app(\App\Services\Starttoo\MediaUrls::class)->url($p, 1080), json_decode((string) $sel->attachments, true) ?: []);
+            $detail = [
+                'id' => $sel->id, 'title' => $prefix . '-' . $sel->id . ' · ' . $kindLabel, 'pending' => $sel->status === 'pending',
+                'hold' => '정산 보류 ' . Ui::won((int) $sel->deposit),
+                'facts' => [
+                    ['예약', 'R-' . $sel->reservation_id . ' · ' . (['fixed' => '정찰'][$sel->pay_type] ?? $sel->pay_type) . ' ' . Ui::won((int) $sel->total)],
+                    ['노쇼 처리', $noShowEvent ? Ui::date($noShowEvent->created_at, 'm.d H:i') . ' · 작가 ' . ($sel->artist_name ?? '') : '—'],
+                    ['고객 노쇼 이력', '최근 1년 ' . $db->table('starttoo_rsv_reservations')->where('customer_id', $sel->customer_id)->where('status', 'no_show')->where('closed_at', '>=', now()->subYear())->count() . '회'],
+                    ['작가 노쇼 처리 이력', '최근 90일 ' . $db->table('starttoo_rsv_events as e')->join('starttoo_rsv_reservations as r', 'r.id', '=', 'e.reservation_id')
+                        ->where('r.artist_id', $sel->artist_id)->where('e.to_status', 'no_show_pending')->where('e.created_at', '>=', now()->subDays(90))->count() . '건'],
+                    ['예약 상태', app(ReservationStates::class)->label($sel->rsv_status)],
+                    ['판정 기한', $sel->decide_by ? Ui::date($sel->decide_by, 'm.d') . ' (7영업일)' : '-'],
+                ],
+                'claim' => ($reasons[$sel->reason] ?? ($sel->reason ?? '')) . ' · 「' . $sel->details . '」' . ($attachments ? ' · 증빙 ' . count($attachments) . '장' : ''),
+                'attachments' => $attachments, 'chat' => $chat, 'chatLabel' => '채팅 기록 (열람 사유: ' . $prefix . '-' . $sel->id . ' 판정 · 기록됨)',
+                'verdicts' => collect(ReservationCases::VERDICTS[$sel->kind] ?? [])->map(fn ($v, $k) => ['code' => $k, 'label' => $v[0], 'effect' => $v[1]])->values()->all(),
+                'decision' => $sel->status !== 'pending' ? (self::CASE_VERDICT_LABEL[$sel->decision] ?? $sel->decision) . ' · ' . ($sel->decision_memo ?? '') : null,
+                'rsvHref' => route('admin.payments.show', $sel->reservation_id),
+                'decideAction' => route('admin.cases.decide', $sel->id), 'extendAction' => route('admin.cases.extend', $sel->id),
+            ];
+            if ($chat) $this->audit($request, '결제', '판정용 채팅 열람', $detail['title']);
+        }
+        return view('admin.cases', [
+            'tabs' => Ui::tabs(array_keys(self::CASE_TABS), $tab), 'cases' => $list, 'd' => $detail,
+            'canDecide' => $this->can($request, 'case.decide'),
+        ]);
+    }
+
+    private const CASE_VERDICT_LABEL = ['accept_refund' => '인정 · 환불', 'accept_reschedule' => '인정 · 일정 재조정', 'reject' => '기각',
+        'accept_customer' => '고객 의견 인정', 'accept_artist' => '작가 의견 인정', 'accept_adjust' => '시간 조정'];
+
+    public function decideCase(Request $request, int $id): RedirectResponse
+    {
+        $this->need($request, 'case.decide');
+        $data = $request->validate(['verdict' => ['required', 'string', 'max:30'], 'memo' => ['required', 'string', 'max:2000'],
+            'minutes' => ['nullable', 'integer', 'min:1', 'max:1440']]);
+        try {
+            $r = app(ReservationCases::class)->decide($id, $data['verdict'], $data['memo'], $this->admin($request),
+                ['minutes' => (int) ($data['minutes'] ?? 0)]);
+        } catch (HttpResponseException $e) {
+            return back()->withErrors(['case' => $e->getResponse()->getData(true)['message'] ?? '판정하지 못했어요.'])->withInput();
+        }
+        return back()->with('status', "판정을 저장하고 양쪽에 알렸어요 · {$r['label']}");
+    }
+
+    /** 3회 실패한 환불 다시 보내기(정산 승인 권한) */
+    public function retryRefund(Request $request, int $id): RedirectResponse
+    {
+        $this->need($request, 'settle.approve');
+        $ok = app(\App\Services\Starttoo\Refunds::class)->process($id);
+        $this->audit($request, '결제', '환불 재시도', "환불 #{$id} · " . ($ok ? '성공' : '실패'));
+        return $ok ? back()->with('status', '환불을 다시 보냈어요.') : back()->withErrors(['refund' => '환불을 보내지 못했어요. 오류 내용을 확인해주세요.']);
+    }
+
+    public function extendCase(Request $request, int $id): RedirectResponse
+    {
+        $this->need($request, 'case.decide');
+        try {
+            $due = app(ReservationCases::class)->extend($id, $this->admin($request));
+        } catch (HttpResponseException $e) {
+            return back()->withErrors(['case' => $e->getResponse()->getData(true)['message'] ?? '연장하지 못했어요.']);
+        }
+        return back()->with('status', '판정 기한을 ' . $due->format('m.d') . '까지 늘렸어요.');
     }
 
     // ================================================================ 규칙값 · 휴일
