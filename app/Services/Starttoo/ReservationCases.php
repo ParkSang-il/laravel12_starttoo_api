@@ -145,7 +145,7 @@ class ReservationCases
                 case 'service_complaint.reject':
                     // 판정을 먼저 저장해야 보류를 풀 수 있다(판정 전 신고가 남아 있으면 풀지 않는다)
                     $this->db()->table('starttoo_rsv_appeals')->where('id', $a->id)->update(['status' => $verdict === 'reject' ? 'rejected' : 'accepted']);
-                    app(SettlementLedger::class)->releaseComplaint($r);
+                    app(SettlementLedger::class)->releaseComplaint($r, (int) $a->id);
                     $message = ($verdict === 'reject' ? '시술 불만 신고는 기각됐어요. ' : '시술 불만 신고에 대한 조정 의견이에요. ')
                         . mb_substr(trim($memo), 0, 300)
                         . ($verdict === 'reject' ? '' : ' (조정 의견은 구속력이 없어요. 합의가 어려우면 한국소비자원 등 분쟁조정 기관에 신청할 수 있어요.)');

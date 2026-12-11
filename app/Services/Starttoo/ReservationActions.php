@@ -624,7 +624,7 @@ class ReservationActions
             'details' => mb_substr($details, 0, 2000), 'attachments' => $paths ? json_encode(array_values($paths)) : null,
             'status' => 'pending', 'decide_by' => $decideBy, 'created_at' => now(), 'updated_at' => now(),
         ]);
-        if ($kind === 'service_complaint') app(SettlementLedger::class)->holdForComplaint($r);
+        if ($kind === 'service_complaint') app(SettlementLedger::class)->holdForComplaint($r, (int) $appealId);
         $this->db()->transaction(fn () => $this->chat($r, $viewer, match ($kind) {
             'noshow' => '고객이 노쇼 처리에 이의를 냈어요. 운영팀이 확인해요.',
             'service_complaint' => '고객이 시술 불만을 신고했어요. 운영팀이 확인하는 동안 이 예약의 정산은 보류돼요.',

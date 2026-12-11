@@ -33,6 +33,9 @@ class SettlementLedger
             ? intdiv(max(0, $gross - $pointsCovered) * app(RuleValues::class)->int('settle.pg_fee_bp'), 10000) : 0;
         $now = now();
         $payBy = app(BusinessDays::class)->addBankDays($now, app(RuleValues::class)->int('settle.pay_bank_days'));
+        // 처음부터 보류하는 줄: 자격 철회가 먼저(판정이 끝나도 풀리지 않음), 그다음 판정 전 시술 불만 신고. 이유 · 근거를 같이 남긴다
+        [$holdReason, $holdRef] = $this->artistHeld((int) $r->artist_id) ? [self::REVOKE_REASON, 'revoke']
+            : (($appeal = $this->pendingComplaintId($r)) ? [self::COMPLAINT_REASON, "appeal:{$appeal}"] : [null, null]);
         return (int) $this->db()->table('starttoo_stl_entries')->insertGetId([
             'artist_id' => $r->artist_id, 'reservation_id' => $r->id, 'payment_ids' => $paymentIds ? json_encode(array_values($paymentIds)) : null,
             'action_id' => $actionId, 'type' => $type, 'gross' => $gross, 'points_covered' => $pointsCovered,
@@ -40,7 +43,8 @@ class SettlementLedger
             'pg_fee' => $pg, 'pg_fee_source' => $pg > 0 ? 'estimate' : null, 'income_tax' => 0, 'local_tax' => 0, 'net' => $gross - $fee - $vat - $pg,
             // 자격이 철회된 작가의 줄은 처음부터 보류(작가 약관 제24조, ArtistApplications::executeRevoke)
             // 시술 불만 신고가 판정 전이면 그 예약(박스페이는 작품 전체)의 줄도 보류(서비스 약관 제39조, 기획 F04)
-            'settled_at' => $now, 'pay_by' => $payBy, 'status' => $this->artistHeld((int) $r->artist_id) || $this->complaintPending($r) ? 'held' : 'waiting',
+            'settled_at' => $now, 'pay_by' => $payBy, 'status' => $holdRef ? 'held' : 'waiting',
+            'hold_reason' => $holdReason, 'hold_ref' => $holdRef, 'held_at' => $holdRef ? $now : null,
             'basis' => json_encode($basis + ['fee_reason' => $r->fee_reason ?? null], JSON_UNESCAPED_UNICODE), 'created_at' => $now,
         ]);
     }
@@ -57,31 +61,54 @@ class SettlementLedger
         return $this->db()->table('starttoo_rsv_reservations')->where('project_id', $r->project_id)->pluck('id')->map(fn ($v) => (int) $v)->all();
     }
 
-    private function complaintPending(object $r): bool
+    /** 보류 이유(작가 정산 화면 · 콘솔에 보임) */
+    private const COMPLAINT_REASON = '시술 불만 신고 · 운영 판정 전';
+    private const REVOKE_REASON = '작가 활동 자격 철회';
+
+    /** 판정 전 시술 불만 신고(이 예약 · 박스페이 작품 전체 회차) 중 가장 먼저 접수된 것의 ID */
+    private function pendingComplaintId(object $r, ?int $except = null): ?int
     {
-        return $this->db()->table('starttoo_rsv_appeals')->whereIn('reservation_id', $this->relatedReservationIds($r))
-            ->where('kind', 'service_complaint')->where('status', 'pending')->exists();
+        $id = $this->db()->table('starttoo_rsv_appeals')->whereIn('reservation_id', $this->relatedReservationIds($r))
+            ->where('kind', 'service_complaint')->where('status', 'pending')
+            ->when($except, fn ($q) => $q->where('id', '!=', $except))->orderBy('id')->value('id');
+        return $id ? (int) $id : null;
     }
 
-    /** 시술 불만 신고 접수: 지급 전(waiting) 줄을 보류. 반환: 보류한 줄 수 */
-    public function holdForComplaint(object $r): int
+    /**
+     * 시술 불만 신고 접수: 지급 요청 전 줄을 보류하고 이유 · 근거(appeal:신고 ID)를 남긴다.
+     * 운영 보류 · 자격 철회 보류처럼 이미 보류된 줄은 건드리지 않는다. 반환: 보류한 줄 수
+     */
+    public function holdForComplaint(object $r, int $appealId): int
     {
         return $this->db()->table('starttoo_stl_entries')->whereIn('reservation_id', $this->relatedReservationIds($r))
-            ->where('status', 'waiting')->update(['status' => 'held']);
+            // 운영 보류(Payouts::hold)와 같이 지급 요청 전 줄(대기 · 배치 초안)만
+            ->whereIn('status', ['waiting', 'batched'])
+            ->update(['status' => 'held', 'hold_reason' => self::COMPLAINT_REASON, 'hold_ref' => "appeal:{$appealId}", 'held_at' => now(), 'payout_id' => null]);
     }
 
-    /** 시술 불만 판정 뒤: 보류를 푼다(자격 철회 작가의 줄은 그대로 보류). 반환: 푼 줄 수 */
-    public function releaseComplaint(object $r): int
+    /**
+     * 시술 불만 판정 뒤: 이 신고로 건 보류(hold_ref = appeal:신고 ID)만 푼다. 운영 보류 · 자격 철회 보류는 그대로 둔다.
+     * 그사이 작가 자격이 철회됐으면 철회 보류로, 같은 작품에 판정 전 다른 불만 신고가 있으면 그 신고의 보류로 넘긴다. 반환: 푼 줄 수
+     */
+    public function releaseComplaint(object $r, int $appealId): int
     {
-        if ($this->artistHeld((int) $r->artist_id) || $this->complaintPending($r)) return 0;
-        return $this->db()->table('starttoo_stl_entries')->whereIn('reservation_id', $this->relatedReservationIds($r))
-            ->where('status', 'held')->update(['status' => 'waiting']);
+        $lines = fn () => $this->db()->table('starttoo_stl_entries')->where('status', 'held')->where('hold_ref', "appeal:{$appealId}");
+        if ($this->artistHeld((int) $r->artist_id)) {
+            $lines()->update(['hold_reason' => self::REVOKE_REASON, 'hold_ref' => 'revoke']);
+            return 0;
+        }
+        if ($other = $this->pendingComplaintId($r, $appealId)) {
+            $lines()->update(['hold_ref' => "appeal:{$other}"]);
+            return 0;
+        }
+        return $lines()->update(['status' => 'waiting', 'hold_reason' => null, 'hold_ref' => null, 'held_at' => null]);
     }
 
     /** 자격 철회: 이 작가의 지급 전(waiting) 줄을 모두 보류. 반환: 보류한 줄 수 */
     public function holdArtist(int $artist): int
     {
-        return $this->db()->table('starttoo_stl_entries')->where('artist_id', $artist)->where('status', 'waiting')->update(['status' => 'held']);
+        return $this->db()->table('starttoo_stl_entries')->where('artist_id', $artist)->where('status', 'waiting')
+            ->update(['status' => 'held', 'hold_reason' => self::REVOKE_REASON, 'hold_ref' => 'revoke', 'held_at' => now(), 'payout_id' => null]);
     }
 
     /** 예약금 · 잔금 결제 ID(정산 줄에 연결) */

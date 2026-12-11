@@ -981,24 +981,73 @@ class Consultations
     ];
 
     /**
-     * 예약 카드 정보: event · when(「12.13 (일) 14:00」) · summary(작업 요약, 잔금 요청 · 취소는 안내 문구) · pay_type.
-     * 카드가 없는 안내(일정 변경 · 이의 · 박스페이 회차 등)는 null(기존 안내 줄)
+     * 채팅방 알림 카드(3-03C · 3-03D) 정보: event · when(「12.13 (일) 14:00」) · summary(작업 요약) · status(지금 상태) ·
+     * 종류별 금액(잔금 · 기한 · 환불 · 위약금 · 작품 금액). 카드가 없는 안내(일정 변경 · 이의 · 2회차 이후 회차 등)는 null(기존 안내 줄)
      */
     private function reservationCard(string $event, int $reservationId, ?string $body): ?array
     {
         $type = self::RESERVATION_CARDS[$event] ?? null;
-        if (!$type) return null;
-        $r = $this->db()->table('starttoo_rsv_reservations')->where('id', $reservationId)->first(['starts_at', 'quote_id', 'pay_type', 'session_no']);
+        // 박스페이: 1회차 결제 완료(rsv_box_session 중 1회차) · 작품 해지도 카드로. 2회차 이후 회차 안내는 안내 줄 그대로
+        if (!$type && !in_array($event, ['rsv_box_session', 'rsv_box_terminated'], true)) return null;
+        $r = $this->db()->table('starttoo_rsv_reservations')->where('id', $reservationId)->first();
         if (!$r) return null;
-        $at = \Illuminate\Support\Carbon::parse($r->starts_at)->timezone('Asia/Seoul');
-        $when = $at->format('n.j') . ' (' . ['일', '월', '화', '수', '목', '금', '토'][$at->dayOfWeek] . ') ' . $at->format('H:i');
+        if ($event === 'rsv_box_session') {
+            if ((int) $r->session_no !== 1) return null;
+            $type = 'box_paid';
+        }
+        if ($event === 'rsv_box_terminated') $type = 'box_terminated';
+        $fmt = function ($t, bool $space = true): ?string {
+            if (!$t) return null;
+            $at = \Illuminate\Support\Carbon::parse($t)->timezone('Asia/Seoul');
+            return $at->format('n.j') . ($space ? ' (' : '(') . ['일', '월', '화', '수', '목', '금', '토'][$at->dayOfWeek] . ') ' . $at->format('H:i');
+        };
         $subject = $r->quote_id ? $this->db()->table('starttoo_quotes')->where('id', $r->quote_id)->value('subject') : null;
         $work = implode(' · ', array_filter([
             is_string($subject) ? trim($subject) : null,
             $r->session_no ? "{$r->session_no}회차" : null,
         ], fn ($v) => $v !== null && $v !== ''));
-        return ['event' => $type, 'when' => $when, 'pay_type' => $r->pay_type,
-            'summary' => in_array($type, ['balance_requested', 'cancelled'], true) ? $body : ($work !== '' ? $work : null)];
+        // 3-03C · 3-03D 카드: 상태(status)는 지금 값이라 버튼은 아직 할 수 있을 때만 앱이 보여준다
+        $card = ['event' => $type, 'when' => $fmt($r->starts_at), 'pay_type' => $r->pay_type, 'status' => $r->status,
+            'session_no' => $r->session_no ? (int) $r->session_no : null, 'project_id' => $r->project_id ? (int) $r->project_id : null,
+            'summary' => $work !== '' ? $work : null, 'total' => (int) $r->total, 'deposit' => (int) $r->deposit];
+        $refunds = fn (int $id) => (int) $this->db()->table('starttoo_pay_refunds')->where('reservation_id', $id)->sum('amount');
+        switch ($type) {
+            case 'balance_requested':
+                $snap = json_decode((string) $r->rules_snapshot, true) ?: [];
+                $card += ['balance' => (int) $r->balance, 'balance_due' => $fmt($r->balance_due_at, false),
+                    'earn_pct' => array_key_exists('points.earn_pct', $snap) ? (int) $snap['points.earn_pct'] : app(RuleValues::class)->int('points.earn_pct')];
+                break;
+            case 'cancelled':
+                // 누가 취소했는지: 상태 + 원인(신분증 확인 실패 · 작가 자격 철회)
+                $cause = (string) $this->db()->table('starttoo_rsv_events')->where('reservation_id', $r->id)->where('to_status', $r->status)->orderByDesc('id')->value('cause');
+                $by = match (true) {
+                    $cause === 'artist.id_check_failed' => 'id_check',
+                    $cause === 'admin.artist_revoked' => 'revoked',
+                    $r->status === 'cancelled_customer' => 'customer',
+                    $r->status === 'cancelled_artist' => 'artist',
+                    default => 'admin',
+                };
+                $paid = (int) $this->db()->table('starttoo_pay_payments')->where('reservation_id', $r->id)->whereNotNull('paid_at')->sum('amount');
+                $refund = $refunds((int) $r->id);
+                $card += ['cancelled_by' => $by, 'refund' => $refund, 'penalty' => max(0, $paid - $refund), 'cancel_tier' => $r->cancel_tier,
+                    'refund_days' => app(RuleValues::class)->int('refund.due_service_days')];
+                break;
+            case 'box_paid':
+                $p = $this->db()->table('starttoo_rsv_projects')->where('id', $r->project_id)->first(['total', 'status']);
+                $card += ['project_total' => (int) ($p->total ?? $r->total), 'session_amount' => (int) ($r->session_amount ?? 0),
+                    'project_status' => $p->status ?? null];
+                break;
+            case 'box_terminated':
+                $p = $this->db()->table('starttoo_rsv_projects')->where('id', $r->project_id)->first(['terminate_reason']);
+                $first = $this->db()->table('starttoo_rsv_reservations')->where('project_id', $r->project_id)->where('session_no', 1)->value('id');
+                $penalty = (int) $this->db()->table('starttoo_stl_entries as e')->join('starttoo_rsv_reservations as x', 'x.id', '=', 'e.reservation_id')
+                    ->where('x.project_id', $r->project_id)->where('e.type', 'box_terminate')->sum('e.gross');
+                $card += ['terminated_by' => explode(':', (string) ($p->terminate_reason ?? ''))[0] ?: null,
+                    'penalty' => $penalty, 'refund' => $first ? $refunds((int) $first) : 0,
+                    'refund_days' => app(RuleValues::class)->int('refund.due_service_days')];
+                break;
+        }
+        return $card;
     }
 
     private function formatMany($rows, int $viewer): array
