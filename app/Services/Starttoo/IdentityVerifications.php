@@ -30,6 +30,7 @@ class IdentityVerifications
         $row = $this->db()->table('starttoo_identity_verifications')->where('user_id', $userId)->first();
         return ['provider' => $this->provider(), 'verified' => (bool) $row,
             'name' => $row ? $this->mask(Crypt::decryptString($row->name_enc)) : null,
+            'adult' => $row ? $this->isAdult($userId) : false,
             'verified_at' => $row?->verified_at];
     }
 
@@ -40,7 +41,8 @@ class IdentityVerifications
             $this->fail(503, 'IDENTITY_NOT_AVAILABLE', '본인인증을 준비하고 있어요. 잠시 후 다시 시도해주세요.');
         }
         $person = $provider === 'dev' ? $this->dev($input) : $this->verifyWithProvider($provider, $input);
-        $hash = $person['ci'] ? hash('sha256', $provider.'|'.$person['ci']) : null;
+        // 중복 확인 키 = HMAC(CI). 업체 이름은 넣지 않는다: 업체를 바꾸거나 두 업체로 인증해도 같은 사람은 같은 값이 된다
+        $hash = $person['ci'] ? $this->personHash($person['ci']) : null;
         // 같은 사람이 여러 계정으로 아티스트 신청하는 것을 막는다(탈퇴 회원 제외).
         if ($hash && $this->db()->table('starttoo_identity_verifications as v')
             ->join('starttoo_users as u', 'u.id', '=', 'v.user_id')
@@ -57,6 +59,31 @@ class IdentityVerifications
         return $this->summary($userId);
     }
 
+    /** 본인인증을 마쳤는지(결제 전 확인) */
+    public function isVerified(int $userId): bool
+    {
+        return $this->db()->table('starttoo_identity_verifications')->where('user_id', $userId)->exists();
+    }
+
+    /** 만 19세 이상인지(인증 결과의 생년월일 기준). 생년월일이 없으면 확인하지 못한 것으로 본다 */
+    public function isAdult(int $userId): bool
+    {
+        $enc = $this->db()->table('starttoo_identity_verifications')->where('user_id', $userId)->value('birth_enc');
+        if (!$enc) return false;
+        try {
+            $birth = \Illuminate\Support\Carbon::createFromFormat('!Y-m-d', Crypt::decryptString($enc), 'Asia/Seoul');
+        } catch (\Throwable) {
+            return false;
+        }
+        return $birth->copy()->addYears(19)->lte(now('Asia/Seoul')->startOfDay());
+    }
+
+    /** CI 중복 확인 키 = HMAC-SHA256(CI), 키는 STARTTOO_HMAC_KEY(Pii::hash, 기술검토 6.1) */
+    private function personHash(string $ci): string
+    {
+        return (string) app(Pii::class)->hash($ci);
+    }
+
     /** 심사용 실명(복호화). 서버 명령에서만 사용한다. */
     public function realName(int $userId): ?string
     {
@@ -70,10 +97,12 @@ class IdentityVerifications
         if (Validator::make($input, [
             'name' => ['required', 'string', 'min:2', 'max:20', 'regex:/^[가-힣a-zA-Z ]+$/u'],
             'phone' => ['required', 'string', 'regex:/^01[0-9]{8,9}$/'],
+            'birth' => ['required', 'string', 'date_format:Ymd', 'before:today'],
         ])->fails()) {
-            $this->fail(422, 'INVALID_IDENTITY', '이름과 휴대폰 번호를 확인해주세요.');
+            $this->fail(422, 'INVALID_IDENTITY', '이름 · 휴대폰 번호 · 생년월일을 확인해주세요.');
         }
-        return ['name' => trim($input['name']), 'phone' => $input['phone'], 'birth' => null, 'ci' => 'dev:'.$input['phone']];
+        $birth = \Illuminate\Support\Carbon::createFromFormat('!Ymd', $input['birth'])->format('Y-m-d');
+        return ['name' => trim($input['name']), 'phone' => $input['phone'], 'birth' => $birth, 'ci' => 'dev:'.$input['phone']];
     }
 
     /** 실명인증 업체 연동 자리: 업체 인증 결과(이름·번호·생년월일·CI)를 조회해 돌려준다. */

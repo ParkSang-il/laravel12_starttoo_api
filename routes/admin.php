@@ -51,6 +51,7 @@ Route::prefix('admin')->name('admin.')->group(function () {
         Route::get('artists', [AdminModerationController::class, 'artistReview'])->name('artist-review');
         Route::post('artists/{id}/decide', [AdminModerationController::class, 'decideArtist'])->whereNumber('id')->name('artist-review.decide');
         Route::post('artists/{id}/revoke', [AdminModerationController::class, 'revokeArtist'])->whereNumber('id')->name('artist-review.revoke');
+        Route::post('artists/{id}/revoke-cancel', [AdminModerationController::class, 'cancelRevokeArtist'])->whereNumber('id')->name('artist-review.revoke-cancel');
 
         Route::get('contents', [AdminModerationController::class, 'contents'])->name('contents');
         Route::post('contents/bulk', [AdminModerationController::class, 'bulkContents'])->name('contents.bulk');
@@ -134,7 +135,7 @@ Route::prefix('admin')->name('admin.')->group(function () {
         Route::post('virtual-models/{id}/toggle', [AdminAiController::class, 'toggleModel'])->whereNumber('id')->name('virtual-models.toggle');
         Route::post('virtual-models/{id}/redo', [AdminAiController::class, 'regenerateModel'])->whereNumber('id')->name('virtual-models.redo');
 
-        // M-14 상담 · 채팅 모니터링(신고된 방만 · 사유 기록 후 열람)
+        // M-14 상담 · 채팅 모니터링(모든 방 · 사유 기록 후 30분 열람 · 계좌 · 전화번호 가림)
         Route::get('chats', [AdminCommsController::class, 'chats'])->name('chats');
         Route::post('chats/{id}/open', [AdminCommsController::class, 'openChat'])->whereNumber('id')->name('chats.open');
         Route::post('chats/{id}/warn', [AdminCommsController::class, 'warnChat'])->whereNumber('id')->name('chats.warn');

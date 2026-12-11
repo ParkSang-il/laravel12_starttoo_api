@@ -41,6 +41,8 @@ class Refunds
             'occurred_at' => $now, 'due_at' => $due, 'completed_at' => $amount > 0 ? null : $now, 'action_id' => $actionId,
             'created_at' => $now, 'updated_at' => $now,
         ]);
+        // 쓴 적립금은 바로 돌려준다(결제대행사 취소와 무관)
+        if ($pointsRestored > 0) app(Points::class)->restore((int) $payment->id, $pointsRestored);
         if ($amount > 0) {
             $this->db()->afterCommit(fn () => $this->process($id));
         }

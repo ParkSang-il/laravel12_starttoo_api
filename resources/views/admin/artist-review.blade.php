@@ -108,16 +108,29 @@
           </div>
         @endif
 
-        {{-- 아티스트 자격 철회: 승인된 아티스트만. 작품 · 도안 숨김, 상담 종료, 예약 취소, 광고 중지(다시 승인하면 작품은 다시 공개) --}}
-        @if ($sel['approved'] && !$sel['open'] && $canDecide)
-          <form method="POST" action="{{ $sel['revokeAction'] }}" onsubmit="return confirm({{ \Illuminate\Support\Js::from($sel['name'] . "님의 아티스트 자격을 철회할까요?\n작품 · 도안이 숨겨지고, 진행 중인 상담은 종료 · 예약은 취소 · 광고는 중지돼요.") }})" style="display: flex; flex-direction: column; gap: 10px; padding: 14px; border-radius: 10px; border: 1px solid #F1C9BF; background: #FFF8F6">
+        {{-- 아티스트 자격 철회 = 소명 요청 → 7일 → 철회(작가 약관 제23조 제2항, 예외 없음). 소명 중이면 기한 · 사유와 「철회 요청 거두기」 --}}
+        @if ($sel['approved'] && $sel['revokePending'] && $canDecide)
+          <form method="POST" action="{{ $sel['revokeCancelAction'] }}" style="display: flex; flex-direction: column; gap: 10px; padding: 14px; border-radius: 10px; border: 1px solid #F1C9BF; background: #FFF8F6">
             @csrf
-            <label style="display: flex; flex-direction: column; gap: 8px; font-size: 14px; font-weight: 700">아티스트 자격 철회 <span style="font-weight: 400; font-size: 12px; color: #66625B">작품 · 도안 숨김 · 진행 중인 상담 종료 · 예약 취소(고객에게 안내) · 광고 중지. 사유는 회원에게 보여요 · 다시 신청할 수 있어요</span>
+            <span style="font-size: 14px; font-weight: 700">자격 철회 소명 요청 중 <span style="font-weight: 400; font-size: 12px; color: #66625B">{{ $sel['revokePending']['requested'] }} 요청 · {{ $sel['revokePending']['operator'] }} · {{ $sel['revokePending']['due'] }}에 자동 철회</span></span>
+            <p style="margin: 0; font-size: 14px; line-height: 1.6; white-space: pre-line">{{ $sel['revokePending']['reason'] }}</p>
+            <label style="display: flex; flex-direction: column; gap: 8px; font-size: 14px; font-weight: 700">소명을 받아들이면 <span style="font-weight: 400; font-size: 12px; color: #66625B">작가가 1:1 문의로 보낸 소명을 확인하고, 받아들이면 사유를 적고 거둬 주세요. 작가에게 알림이 가요</span>
+              <textarea name="cancel_note" required maxlength="1000" rows="2" placeholder="예: 원작자 동의서를 확인했어요" style="border-radius: 10px; border: 1px solid #D9D4CB; padding: 12px; font-size: 14px; font-weight: 400; line-height: 1.5; resize: vertical; color: #141413">{{ old('cancel_note') }}</textarea>
+            </label>
+            @error('cancel_note')<span style="font-size: 12px; color: #A3301A">{{ $message }}</span>@enderror
+            <div style="display: flex; justify-content: flex-end">
+              <button type="submit" style="height: 40px; padding: 0 16px; border-radius: 10px; font-size: 14px; font-weight: 700; display: inline-flex; align-items: center; gap: 6px; border: 1px solid #D9D4CB; background: #FFFFFF; color: #141413">철회 요청 거두기</button>
+            </div>
+          </form>
+        @elseif ($sel['approved'] && !$sel['open'] && $canDecide)
+          <form method="POST" action="{{ $sel['revokeAction'] }}" onsubmit="return confirm({{ \Illuminate\Support\Js::from($sel['name'] . "님에게 자격 철회 소명 요청을 보낼까요?\n7일 안에 소명을 받아들이지 않으면 자동으로 철회돼요. 철회되면 작품 · 도안이 숨겨지고, 시술 전 예약 · 박스페이는 전액 환불, 정산은 보류돼요.") }})" style="display: flex; flex-direction: column; gap: 10px; padding: 14px; border-radius: 10px; border: 1px solid #F1C9BF; background: #FFF8F6">
+            @csrf
+            <label style="display: flex; flex-direction: column; gap: 8px; font-size: 14px; font-weight: 700">아티스트 자격 철회 <span style="font-weight: 400; font-size: 12px; color: #66625B">먼저 소명 요청을 보내고 7일 뒤 철회돼요. 철회되면 작품 · 도안 숨김 · 시술 전 예약 · 박스페이 전액 환불 · 정산 보류 · 상담 종료 · 광고 중지 · 중고 글 숨김. 사유는 회원에게 보여요 · 다시 신청할 수 있어요</span>
               <textarea name="revoke_reason" required maxlength="1000" rows="2" placeholder="예: 타인 작품 도용이 확인되어 자격을 철회합니다" style="border-radius: 10px; border: 1px solid #D9D4CB; padding: 12px; font-size: 14px; font-weight: 400; line-height: 1.5; resize: vertical; color: #141413">{{ old('revoke_reason') }}</textarea>
             </label>
             @error('revoke_reason')<span style="font-size: 12px; color: #A3301A">{{ $message }}</span>@enderror
             <div style="display: flex; justify-content: flex-end">
-              <button type="submit" style="height: 40px; padding: 0 16px; border-radius: 10px; font-size: 14px; font-weight: 700; display: inline-flex; align-items: center; gap: 6px; border: 0; background: #A3301A; color: #FFFFFF">자격 철회</button>
+              <button type="submit" style="height: 40px; padding: 0 16px; border-radius: 10px; font-size: 14px; font-weight: 700; display: inline-flex; align-items: center; gap: 6px; border: 0; background: #A3301A; color: #FFFFFF">소명 요청 보내기</button>
             </div>
           </form>
         @endif

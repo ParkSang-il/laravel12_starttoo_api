@@ -6,7 +6,7 @@
     <header style="display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px">
       <div style="display: flex; flex-direction: column; gap: 6px">
         <h1 style="margin: 0; font-size: 26px; font-weight: 900; letter-spacing: -0.5px">상담 · 채팅 모니터링</h1>
-        <p style="margin: 0; font-size: 14px; color: #66625B">신고된 채팅방만 열람할 수 있어요. 열람할 때마다 사유가 감사 로그에 남아요.</p>
+        <p style="margin: 0; font-size: 14px; color: #66625B">모든 상담방을 볼 수 있어요. 열람 사유를 고르면 30분 동안 대화를 볼 수 있고, 열람할 때마다 감사 로그에 남아요. 계좌 · 전화번호는 가려져요.</p>
       </div>
       <div style="display: flex; flex-wrap: wrap; gap: 8px"><a href="{{ route('admin.payments') }}" style="height: 40px; padding: 0 16px; border-radius: 10px; font-size: 14px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; gap: 6px; border: 1px solid #D9D4CB; background: #FFFFFF; color: #141413">예약 보기</a></div>
     </header>
@@ -31,7 +31,7 @@
                 <td style="padding: 14px 16px; font-size: 14px; border-bottom: 1px solid #F0EDE7; white-space: nowrap"><span style="{{ $r['pill'] }}">{{ $r['flag'] }}</span></td>
               </tr>
               @empty
-              <tr><td colspan="6" style="padding: 32px 16px; font-size: 14px; color: #66625B; text-align: center">신고된 채팅방이 없어요.</td></tr>
+              <tr><td colspan="6" style="padding: 32px 16px; font-size: 14px; color: #66625B; text-align: center">해당하는 채팅방이 없어요.</td></tr>
               @endforelse
             </tbody>
           </table>
@@ -67,10 +67,12 @@
             @endforelse
           </div>
           <div style="padding: 16px 20px; border-top: 1px solid #E4E0D8; display: flex; flex-wrap: wrap; gap: 8px">
-            @if ($canWarn)
+            @if ($canWarn && $sel['hasReports'])
               <form method="POST" action="{{ $sel['warnAction'] }}" style="display: contents">@csrf<button type="submit" data-confirm="{{ $sel['subjectName'] }}님에게 운영 정책 위반 경고를 보낼까요? 제재 이력에 남고 앱 알림이 가요." style="height: 40px; padding: 0 16px; border-radius: 10px; font-size: 14px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; gap: 6px; border: 1px solid #D9D4CB; background: #FFFFFF; color: #141413; flex: 1 1 110px">{{ $sel['subjectName'] }}님 경고</button></form>
             @endif
+            @if ($sel['reportsHref'])
             <a href="{{ $sel['reportsHref'] }}" class="btn-a" style="height: 40px; padding: 0 16px; border-radius: 10px; font-size: 14px; font-weight: 700; gap: 6px; border: 1px solid #F2C4B8; background: #FFFFFF; color: #A3301A; flex: 1 1 110px">신고 처리 · 정지</a>
+            @endif
             @if (!empty($sel['detectionPending']) && $canWarn)
               {{-- 채팅 감지 자동 건: 확인했지만 경고할 일이 아니면 처리됨으로 --}}
               <form method="POST" action="{{ $sel['detectionResolveAction'] }}" style="display: contents">@csrf<button type="submit" style="height: 40px; padding: 0 16px; border-radius: 10px; font-size: 14px; font-weight: 700; border: 1px solid #D9D4CB; background: #FFFFFF; color: #141413; flex: 1 1 110px">감지 건 문제없음</button></form>

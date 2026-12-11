@@ -117,6 +117,12 @@ class AdminModerationController extends AdminBaseController
                 'approved' => $approved,
                 'revoked' => ($user->artist_status ?? null) === 'revoked',
                 'revokeAction' => route('admin.artist-review.revoke', $selId),
+                // 소명 요청 중(7일 뒤 자동 철회) · 소명 인정으로 거두기
+                'revokePending' => $row->revoke_requested_at ? [
+                    'requested' => Ui::date($row->revoke_requested_at, 'm.d H:i'), 'due' => Ui::date($row->revoke_due_at, 'm.d H:i'),
+                    'reason' => $row->revoke_reason, 'operator' => $row->revoke_operator,
+                ] : null,
+                'revokeCancelAction' => route('admin.artist-review.revoke-cancel', $selId),
             ];
         }
 
@@ -152,7 +158,10 @@ class AdminModerationController extends AdminBaseController
         return back()->with('status', "{$row->nickname}님 · {$what} 처리했어요");
     }
 
-    /** 승인된 아티스트 자격 철회(작품 숨김 · 상담 종료 · 예약 취소 · 광고 중지). 다시 신청하면 심사 대기열로 온다. */
+    /**
+     * 아티스트 자격 철회 = 소명 요청(작가 약관 제23조 제2항, 예외 없음). 7일 뒤 타이머가 철회를 실행한다:
+     * 작품 숨김 · 미시술 결제 예약 · 박스페이 전액 환불 · 정산 보류 · 상담 종료 · 광고 중지 · 중고 글 숨김.
+     */
     public function revokeArtist(Request $request, int $id): RedirectResponse
     {
         $this->need($request, 'artist.review');
@@ -163,15 +172,33 @@ class AdminModerationController extends AdminBaseController
             ->where('a.id', $id)->first(['a.user_id', 'a.status', 'u.nickname']);
         abort_unless($row, 404);
         try {
-            $done = app(ArtistApplications::class)->revoke($id, $this->operator($request), trim($data['revoke_reason']), (int) $this->admin($request)->id);
+            $done = app(ArtistApplications::class)->requestRevoke($id, $this->operator($request), trim($data['revoke_reason']), (int) $this->admin($request)->id);
         } catch (\InvalidArgumentException $e) {
             return back()->withErrors(['revoke_reason' => $e->getMessage()]);
         }
-        Ui::forgetBadges();
-        Cache::forget('starttoo:admin:dashboard');
-        $this->audit($request, '심사', '아티스트 자격 철회', "{$row->nickname} (U-{$row->user_id})", ['reason' => trim($data['revoke_reason'])] + $done);
+        $this->audit($request, '심사', '아티스트 자격 철회 소명 요청', "{$row->nickname} (U-{$row->user_id})", ['reason' => trim($data['revoke_reason'])] + $done);
 
-        return back()->with('status', "{$row->nickname}님 · 아티스트 자격을 철회했어요 (작품 {$done['artworks']}개 숨김 · 상담 {$done['consultations']}건 종료 · 예약 {$done['bookings']}건 취소 · 광고 {$done['ads']}건 중지)");
+        return back()->with('status', "{$row->nickname}님께 소명 요청을 보냈어요. " . Ui::date($done['due_at'], 'm.d H:i') . '까지 소명을 받아들이지 않으면 자동으로 철회돼요');
+    }
+
+    /** 소명을 받아들여 철회 요청을 거둔다 */
+    public function cancelRevokeArtist(Request $request, int $id): RedirectResponse
+    {
+        $this->need($request, 'artist.review');
+        $data = $request->validate([
+            'cancel_note' => ['required', 'string', 'max:1000'],
+        ], ['cancel_note.required' => '거두는 사유(소명 내용)를 입력해주세요.']);
+        $row = $this->db()->table('starttoo_artist_applications as a')->join('starttoo_users as u', 'u.id', '=', 'a.user_id')
+            ->where('a.id', $id)->first(['a.user_id', 'u.nickname']);
+        abort_unless($row, 404);
+        try {
+            app(ArtistApplications::class)->cancelRevoke($id, $this->operator($request), trim($data['cancel_note']));
+        } catch (\InvalidArgumentException $e) {
+            return back()->withErrors(['cancel_note' => $e->getMessage()]);
+        }
+        $this->audit($request, '심사', '아티스트 자격 철회 요청 거둠', "{$row->nickname} (U-{$row->user_id})", ['note' => trim($data['cancel_note'])]);
+
+        return back()->with('status', "{$row->nickname}님 · 소명을 받아들여 철회 요청을 거뒀어요");
     }
 
     // ================================================================ M-05 게시물 · 작품

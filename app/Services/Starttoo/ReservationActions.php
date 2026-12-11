@@ -60,14 +60,17 @@ class ReservationActions
         $paid = $p && $p->status !== 'va_issued' ? (int) $p->amount : 0;
         $points = $p && $p->status !== 'va_issued' ? (int) $p->points_used : 0;
         $deposit = $paid + $points;
-        $withdrawalEnd = $r->receipt_sent_at ? Carbon::parse($r->receipt_sent_at)->addDays($this->rule($r, 'cancel.withdrawal_days')) : null;
+        // 확인서를 보내지 않았으면 청약철회 기간이 아직 시작되지 않은 것 → 기간 안으로 본다(전자상거래법 제17조 제2항 단서, 고객에게 유리하게)
+        $receiptMissing = $r->receipt_sent_at === null;
+        $withdrawalEnd = $receiptMissing ? null : Carbon::parse($r->receipt_sent_at)->addDays($this->rule($r, 'cancel.withdrawal_days'));
         $w1 = $this->rule($r, 'cancel.window1_hours');
         $w2 = $this->rule($r, 'cancel.window2_hours');
         $hours = $at->diffInMinutes($start, false) / 60;
         [$tier, $pct, $changesAt] = match (true) {
             $r->status === 'awaiting_deposit' => ['unpaid', 0, null],
             $r->proposal_rejected_at !== null => ['full', 0, null],
-            $withdrawalEnd !== null && $at->lt($withdrawalEnd) => ['withdrawal', 0, $withdrawalEnd],
+            $receiptMissing => ['withdrawal', 0, null],
+            $at->lt($withdrawalEnd) => ['withdrawal', 0, $withdrawalEnd],
             !$forceLate && $hours >= $w1 => ['free', 0, $start->copy()->subHours($w1)],
             !$forceLate && $hours >= $w2 => ['mid', $this->rule($r, 'cancel.penalty_mid_pct'), $start->copy()->subHours($w2)],
             default => ['late', $this->rule($r, 'cancel.penalty_late_pct'), null],
@@ -137,6 +140,7 @@ class ReservationActions
         $p = $this->depositPayment((int) $r->id);
         if ($p && $p->status === 'va_issued') {
             $this->db()->table('starttoo_pay_payments')->where('id', $p->id)->update(['status' => 'cancelled', 'cancel_reason' => 'customer_cancel', 'updated_at' => now()]);
+            app(Points::class)->restore((int) $p->id, (int) $p->points_used);
             $orderToCancel = $p->order_id;
         } elseif ($p) {
             app(Refunds::class)->create($p, $q['refund'], $q['points_restore'], $reason, $account, $actionId);
@@ -198,6 +202,7 @@ class ReservationActions
         $p = $this->depositPayment((int) $r->id);
         if ($p && $p->status === 'va_issued') {
             $this->db()->table('starttoo_pay_payments')->where('id', $p->id)->update(['status' => 'cancelled', 'cancel_reason' => $reason, 'updated_at' => now()]);
+            app(Points::class)->restore((int) $p->id, (int) $p->points_used);
             $orderToCancel = $p->order_id;
         } elseif ($p) {
             app(Refunds::class)->create($p, (int) $p->amount, (int) $p->points_used, $reason, null, $actionId);
@@ -206,6 +211,70 @@ class ReservationActions
             }
         }
         foreach (['va_expire', 'reschedule_due', 'balance_due', 'balance_remind', 'noshow_appeal'] as $kind) app(Timers::class)->cancel($kind, 'reservation', (int) $r->id);
+    }
+
+    // ================================================================ 아티스트 자격 철회(작가 약관 제24조 제2항)
+
+    /**
+     * 자격 철회 실행 때(ArtistApplications::executeRevoke): 시술하지 않은 결제 예약을 모두 끝내고 전액 환불, 정산은 보류.
+     * - 박스페이 작품(1회차 완료 후): 작가 사유 중단 → 정산하지 않은 금액 전액 환불(ReservationProjects::stop)
+     * - 입금 대기 · 예약 확정 · 노쇼 이의 대기: 운영 취소 + 예약금 전액 환불(가상계좌는 발급 취소)
+     * - 결제 전 견적: 취소(결제 버튼이 닫힌다)
+     * - 이미 시술한 예약(잔금 대기 · 완료)은 그대로 두고, 이 작가의 지급 전 정산 줄은 모두 보류
+     * @return array{reservations:int, projects:int, quotes:int, held:int}
+     */
+    public function cancelForRevokedArtist(int $artist, int $adminId, string $reason): array
+    {
+        $actionId = (int) $this->db()->table('starttoo_admin_actions')->insertGetId([
+            'admin_id' => $adminId, 'kind' => 'artist_revoke', 'reason_code' => 'artist.revoked',
+            'memo' => mb_substr($reason, 0, 2000), 'before' => json_encode(['artist_id' => $artist]), 'after' => null, 'created_at' => now(),
+        ]);
+        $by = ['actor_type' => 'admin', 'actor_id' => $adminId, 'action_id' => $actionId];
+        $projects = $reservations = 0;
+
+        foreach ($this->db()->table('starttoo_rsv_projects')->where('artist_id', $artist)->where('status', 'active')->pluck('id') as $pid) {
+            try {
+                app(ReservationProjects::class)->stop((int) $pid, 'artist', null, 'revoked');
+                $projects++;
+            } catch (HttpResponseException) {
+                // 1회차 전이면 아래 예약 취소로 함께 끝난다
+            } catch (\Throwable $e) {
+                report($e);
+            }
+        }
+
+        $ids = $this->db()->table('starttoo_rsv_reservations')->where('artist_id', $artist)
+            ->whereIn('status', ['awaiting_deposit', 'confirmed', 'no_show_pending'])->pluck('id');
+        foreach ($ids as $id) {
+            $orderToCancel = null;
+            try {
+                $this->db()->transaction(function () use ($id, $by, $actionId, &$orderToCancel) {
+                    $r = $this->lock((int) $id);
+                    if (!in_array($r->status, ['awaiting_deposit', 'confirmed', 'no_show_pending'], true)) return;
+                    $this->states()->transition((int) $id, 'cancelled_admin', 'admin.artist_revoked', $by, [],
+                        function ($fresh) use ($actionId, &$orderToCancel) {
+                            $this->db()->table('starttoo_rsv_reservations')->where('id', $fresh->id)
+                                ->update(['cancel_reason' => '작가 자격 철회', 'cancel_tier' => 'full']);
+                            $this->refundAll($fresh, 'artist_revoked', $orderToCancel, $actionId);
+                        });
+                    $this->chat($r, (int) $r->artist_id, '작가의 활동 자격이 철회되어 예약이 취소됐어요. 낸 금액은 전액 환불돼요.', 'reservation_cancelled');
+                    $customer = (int) $r->customer_id;
+                    $this->db()->afterCommit(fn () => app(ReservationNotifier::class)
+                        ->send($customer, 'reservation_cancelled_customer', ['push', 'alimtalk'], [], (int) $r->id));
+                }, 3);
+                $reservations++;
+            } catch (\Throwable $e) {
+                report($e);
+            }
+            if ($orderToCancel) $this->cancelVirtualAccount($orderToCancel);
+        }
+
+        $quotes = $this->db()->table('starttoo_quotes')->where('artist_id', $artist)->whereNotNull('pay_type')
+            ->whereNull('reservation_id')->whereNull('cancelled_at')->whereNull('superseded_at')->update(['cancelled_at' => now()]);
+        $held = app(SettlementLedger::class)->holdArtist($artist);
+        $this->db()->table('starttoo_admin_actions')->where('id', $actionId)
+            ->update(['after' => json_encode(compact('reservations', 'projects', 'quotes', 'held'))]);
+        return compact('reservations', 'projects', 'quotes', 'held');
     }
 
     // ================================================================ 일정 변경

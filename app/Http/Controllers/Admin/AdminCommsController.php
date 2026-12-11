@@ -22,12 +22,12 @@ class AdminCommsController extends AdminBaseController
     // ================================================================ M-14 상담 · 채팅 모니터링
 
     /**
-     * 신고된 상담방만 보여 준다(상담 신고 · 상담 메시지 신고). 대화는 잠겨 있고,
-     * 열람 사유를 고르면 그 방의 대화 전체(최근 500개)를 30분 동안 볼 수 있다. 열람할 때마다 감사 로그.
-     * 2026-11-26 결정: 신고된 방은 사유 기록 후 전체 열람(개인정보 처리방침에 「신고 · 분쟁 처리 시 운영자 열람」 명시 필요)
+     * 중고거래 거래 채팅과 같은 기준(2026-12-11 결정): 모든 상담방을 볼 수 있다. 대화는 잠겨 있고,
+     * 열람 사유를 고르면 그 방의 대화(최근 500개)를 30분 동안 볼 수 있다. 열람할 때마다 감사 로그, 계좌 · 전화번호는 가린다.
+     * 신고 · 채팅 감지 건이 있는 방은 탭으로 먼저 보여 준다. 근거: 개인정보 처리방침 「운영자의 채팅 열람」.
      */
-    private const CHAT_TABS = ['미처리 신고' => 'pending', '처리됨' => 'done', '전체' => null];
-    private const CHAT_REASONS = ['신고 처리', '분쟁 조정'];
+    private const CHAT_TABS = ['미처리 신고' => 'pending', '처리됨' => 'done', '전체 상담방' => null];
+    private const CHAT_REASONS = ['신고 처리', '분쟁 조정', '우회 거래 · 사기 의심 확인'];
     private const CHAT_STAGE = ['requested' => ['상담 요청', 'gray'], 'consulting' => ['상담', 'gray'], 'quoted' => ['견적', 'blue'],
         'booked' => ['예약 확정', 'ink'], 'completed' => ['완료', 'green'], 'closed' => ['종료', 'gray']];
     private const CHAT_OPEN_MINUTES = 30;
@@ -60,7 +60,8 @@ class AdminCommsController extends AdminBaseController
         $roomIds = match (self::CHAT_TABS[$tab]) {
             'pending' => $pendingRooms,
             'done' => $byRoom->keys()->diff($pendingRooms),
-            default => $byRoom->keys(),
+            // 전체 상담방: 신고가 없어도 모든 방(최근 대화순 100개)
+            default => $db->table('starttoo_consultations')->orderByDesc('last_message_at')->limit(100)->pluck('id'),
         };
         $roomIds = $roomIds->map(fn ($v) => (int) $v)->values()->take(100)->all();
         $rooms = $roomIds ? $db->table('starttoo_consultations as c')
@@ -70,16 +71,16 @@ class AdminCommsController extends AdminBaseController
             ->get(['c.id', 'c.customer_id', 'c.artist_id', 'c.last_message_at', 'k.status as stage', 'cu.nickname as customer', 'au.nickname as artist'])->keyBy('id') : collect();
 
         $selId = (int) $request->query('sel', 0);
-        if (!$selId || !$byRoom->has($selId)) $selId = (int) ($rooms->keys()->first() ?? 0);
+        if (!$selId || !$db->table('starttoo_consultations')->where('id', $selId)->exists()) $selId = (int) ($rooms->keys()->first() ?? 0);
         $reasonLabel = fn ($code) => self::REPORT_REASON[$code] ?? $code;
-        $flag = fn ($g) => $reasonLabel($g->first()->reason) . ($g->count() > 1 ? ' 외 ' . ($g->count() - 1) : '');
+        $flag = fn ($g) => $g && $g->isNotEmpty() ? $reasonLabel($g->first()->reason) . ($g->count() > 1 ? ' 외 ' . ($g->count() - 1) : '') : '신고 없음';
 
         $list = $rooms->map(fn ($r) => [
             'id' => 'room_' . $r->id, 'customer' => $r->customer ?? '-', 'artist' => $r->artist ?? '-',
             'customerHref' => Ui::memberUrl($r->customer_id), 'artistHref' => Ui::memberUrl($r->artist_id),
             'stage' => self::CHAT_STAGE[$r->stage][0] ?? '상담', 'stagePill' => Ui::pill(self::CHAT_STAGE[$r->stage][1] ?? 'gray'),
             'last' => Ui::date($r->last_message_at, 'm.d H:i'),
-            'flag' => $flag($byRoom[$r->id]), 'pill' => Ui::pill($pendingRooms->contains($r->id) ? 'red' : 'gray'),
+            'flag' => $flag($byRoom->get($r->id)), 'pill' => Ui::pill($pendingRooms->contains($r->id) ? 'red' : 'gray'),
             'rowStyle' => Ui::rowBg((int) $r->id === $selId), 'href' => Ui::url(['sel' => $r->id]),
         ])->values()->all();
 
@@ -91,17 +92,19 @@ class AdminCommsController extends AdminBaseController
                 ->leftJoin('starttoo_users as cu', 'cu.id', '=', 'c.customer_id')->leftJoin('starttoo_users as au', 'au.id', '=', 'c.artist_id')
                 ->where('c.id', $selId)->first(['c.*', 'cu.nickname as customer', 'au.nickname as artist']))) {
             $counts = $db->table('starttoo_messages')->where('consultation_id', $selId)->groupBy('kind')->selectRaw('kind, COUNT(*) as n')->pluck('n', 'kind');
-            $reports = $byRoom[$selId];
-            $subject = (int) $reports->first()->subject_user_id;
+            $reports = $byRoom->get($selId, collect());
+            // 신고 · 감지 건이 없는 방은 경고 대상이 없다(경고 버튼 숨김)
+            $subject = $reports->isNotEmpty() ? (int) $reports->first()->subject_user_id : 0;
             $sel = [
                 'id' => 'room_' . $selId, 'customer' => $room->customer ?? '-', 'artist' => $room->artist ?? '-',
                 'flag' => $flag($reports), 'pill' => Ui::pill($reports->contains('status', 'pending') ? 'red' : 'gray'),
+                'hasReports' => $reports->isNotEmpty(),
                 'msgs' => number_format((int) $counts->sum()), 'files' => number_format((int) ($counts['image'] ?? 0)),
                 'events' => number_format((int) (($counts['system'] ?? 0) + ($counts['quote'] ?? 0))),
                 'reportsCount' => $reports->count(),
                 'subjectName' => $subject === (int) $room->customer_id ? ($room->customer ?? '-') : ($room->artist ?? '-'),
                 'openAction' => route('admin.chats.open', $selId), 'warnAction' => route('admin.chats.warn', $selId),
-                'reportsHref' => Ui::memberReportsUrl($subject),
+                'reportsHref' => $subject ? Ui::memberReportsUrl($subject) : null,
                 // 채팅 감지(F08): 기록 · 자동 건 처리
                 'detections' => app(\App\Services\Starttoo\ChatContactGuard::class)->history($selId),
                 'detectionPending' => $db->table('starttoo_chat_detection_cases')->where('consultation_id', $selId)->where('status', 'pending')->exists(),
@@ -125,6 +128,8 @@ class AdminCommsController extends AdminBaseController
                         'quote' => '(견적)' . ($m->body ? "\n" . $m->body : ''),
                         default => (string) ($m->body ?? ''),
                     };
+                    // 계좌 · 전화번호는 운영자에게도 가린다(중고거래 거래 채팅과 같게)
+                    $text = \App\Services\Starttoo\UsedOperations::maskContacts($text);
                     if ($m->moderation_hidden ?? false) $text = '[운영자가 가림] ' . $text;
                     $flagged = in_array((int) $m->id, $reportedMessageIds, true);
                     $msgs[] = [
@@ -140,7 +145,7 @@ class AdminCommsController extends AdminBaseController
 
         $tabs = [];
         foreach (self::CHAT_TABS as $label => $code) {
-            $n = match ($code) { 'pending' => $pendingRooms->count(), 'done' => $byRoom->count() - $pendingRooms->count(), default => $byRoom->count() };
+            $n = match ($code) { 'pending' => $pendingRooms->count(), 'done' => $byRoom->count() - $pendingRooms->count(), default => $db->table('starttoo_consultations')->count() };
             $tabs[] = ['label' => "{$label} {$n}", 'style' => Ui::tab($label === $tab), 'href' => Ui::url(['tab' => $label, 'sel' => null])];
         }
 
@@ -155,8 +160,8 @@ class AdminCommsController extends AdminBaseController
     {
         $this->need($request, 'chat.view');
         $data = $request->validate(['reason' => ['required', 'in:' . implode(',', self::CHAT_REASONS)]]);
-        // 신고된 방만 열 수 있다
-        abort_unless($this->db()->query()->fromSub($this->chatReports(), 'x')->where('x.room_id', $id)->exists(), 404);
+        // 모든 상담방을 열 수 있다(사유 · 감사 로그 필수, 2026-12-11 결정)
+        abort_unless($this->db()->table('starttoo_consultations')->where('id', $id)->exists(), 404);
         $request->session()->put('admin_chat_open.' . $id, ['reason' => $data['reason'], 'at' => time()]);
         $this->audit($request, '접속', '채팅 열람 · ' . $data['reason'], "room_{$id}");
 

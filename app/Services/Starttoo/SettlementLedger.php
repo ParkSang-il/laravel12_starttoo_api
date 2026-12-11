@@ -33,9 +33,21 @@ class SettlementLedger
             'action_id' => $actionId, 'type' => $type, 'gross' => $gross, 'points_covered' => $pointsCovered,
             'fee_rate' => $type === 'deduct' ? 0 : $rate, 'fee' => $fee, 'fee_vat' => $vat,
             'pg_fee' => 0, 'income_tax' => 0, 'local_tax' => 0, 'net' => $gross - $fee - $vat,
-            'settled_at' => $now, 'pay_by' => $payBy, 'status' => 'waiting',
+            // 자격이 철회된 작가의 줄은 처음부터 보류(작가 약관 제24조, ArtistApplications::executeRevoke)
+            'settled_at' => $now, 'pay_by' => $payBy, 'status' => $this->artistHeld((int) $r->artist_id) ? 'held' : 'waiting',
             'basis' => json_encode($basis + ['fee_reason' => $r->fee_reason ?? null], JSON_UNESCAPED_UNICODE), 'created_at' => $now,
         ]);
+    }
+
+    private function artistHeld(int $artist): bool
+    {
+        return $this->db()->table('starttoo_users')->where('id', $artist)->value('artist_status') === 'revoked';
+    }
+
+    /** 자격 철회: 이 작가의 지급 전(waiting) 줄을 모두 보류. 반환: 보류한 줄 수 */
+    public function holdArtist(int $artist): int
+    {
+        return $this->db()->table('starttoo_stl_entries')->where('artist_id', $artist)->where('status', 'waiting')->update(['status' => 'held']);
     }
 
     /** 예약금 · 잔금 결제 ID(정산 줄에 연결) */
@@ -45,12 +57,14 @@ class SettlementLedger
             ->where('status', 'paid')->pluck('id')->map(fn ($v) => (int) $v)->all();
     }
 
-    /** 적립금 지급(완료 때). 결제 수단으로 낸 금액 × 1%, 원 미만 버림, 유효기간 1년 */
+    /** 적립금 지급(완료 때). 결제 수단으로 낸 금액 × 적립률(예약 확정 때 저장한 값), 원 미만 버림, 유효기간 1년 */
     public function earnPoints(object $r): int
     {
         $paid = (int) $this->db()->table('starttoo_pay_payments')->where('reservation_id', $r->id)->where('status', 'paid')->sum('amount');
         $rules = app(RuleValues::class);
-        $amount = intdiv($paid * $rules->int('points.earn_pct'), 100);
+        $snap = json_decode((string) ($r->rules_snapshot ?? ''), true) ?: [];
+        $pct = array_key_exists('points.earn_pct', $snap) ? (int) $snap['points.earn_pct'] : $rules->int('points.earn_pct');
+        $amount = intdiv($paid * $pct, 100);
         if ($amount <= 0) return 0;
         $exists = $this->db()->table('starttoo_point_ledger')->where('reservation_id', $r->id)->where('kind', 'earn')->exists();
         if ($exists) return 0;

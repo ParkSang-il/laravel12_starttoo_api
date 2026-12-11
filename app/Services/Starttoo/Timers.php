@@ -28,6 +28,7 @@ class Timers
         'box_session_confirm' => 'handleBoxSessionConfirm', // 박스페이 회차 확정 72시간
         'box_finish_confirm' => 'handleBoxFinishConfirm',   // 박스페이 작품 완성 확인 72시간
         'box_idle' => 'handleBoxIdle',               // 박스페이 미예약 80 · 90 · 104일
+        'artist_revoke' => 'handleArtistRevoke',     // 아티스트 자격 철회 소명 기한 7일
         'selftest' => 'handleSelfTest',              // starttoo:phase0-check
     ];
 
@@ -182,6 +183,12 @@ class Timers
     private function handleRefundRetry(object $timer, array $payload): void
     {
         app(Refunds::class)->process((int) $timer->subject_id);
+    }
+
+    private function handleArtistRevoke(object $timer, array $payload): void
+    {
+        app(ArtistApplications::class)->executeRevoke((int) $timer->subject_id);
+        \Illuminate\Support\Facades\Cache::forget('starttoo:admin:dashboard');
     }
 
     private function handleSelfTest(object $timer, array $payload): void
