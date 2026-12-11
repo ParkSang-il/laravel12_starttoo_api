@@ -65,11 +65,12 @@ class Refunds
             ->selectRaw('COALESCE(SUM(amount), 0) AS a, COALESCE(SUM(delay_via_pg), 0) AS d')->first();
         $refundedBefore = (int) $before->a + (int) $before->d;
         $room = max(0, $paidFull - $refundedBefore);
-        // 지연배상금은 환불 요청 금액에 더해 결제대행사로 보낸다. 원결제 금액을 넘는 부분만 고객 계좌로 송금(운영자 처리)
+        // 결제 취소는 환불 원금만 보낸다(판매 · 결제대행 자료에 원금 취소만 남도록). 지연배상금은 전액 고객 계좌로 따로 송금(운영자 처리 · 2026-12-11 재검증)
+        // delay_via_pg 는 이전 방식으로 처리된 건을 위해 남겨 두며 새 건은 항상 0
         $delay = $this->delayInterest($f);
-        $send = min((int) $f->amount + $delay, $room);
-        $viaPg = max(0, $send - (int) $f->amount);
-        $transfer = $delay - $viaPg;
+        $send = min((int) $f->amount, $room);
+        $viaPg = 0;
+        $transfer = $delay;
         $full = $send >= $room;
         try {
             $res = app(PaymentGateway::class)->cancel($p->order_id, $full && $refundedBefore === 0 ? null : $send, '예약 환불(' . $f->reason . ')',
@@ -84,7 +85,7 @@ class Refunds
                 'status' => $full ? 'cancelled' : 'partial_cancelled', 'updated_at' => now(),
             ]);
             if ($delay > 0) {
-                // 회사 부담 지급 기록: 결제대행사로 보낸 몫 · 계좌 송금할 몫
+                // 회사 부담 지급 기록(전액 계좌 송금 대상). 송금 완료는 markDelayTransferred 로 남긴다
                 $this->db()->table('starttoo_stl_company_entries')->insert(['reservation_id' => $f->reservation_id, 'payment_id' => $p->id,
                     'kind' => 'delay_interest', 'amount' => $delay,
                     'meta' => json_encode(['refund_id' => $f->id, 'via_pg' => $viaPg, 'transfer' => $transfer]), 'created_at' => now()]);

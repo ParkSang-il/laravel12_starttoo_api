@@ -111,6 +111,56 @@ Artisan::command('starttoo:points-expire-notice', function () {
 });
 \Illuminate\Support\Facades\Schedule::command('starttoo:points-expire-notice')->dailyAt('11:00')->withoutOverlapping(30);
 
+// 기기 실확인용(2026-12-11 결정 9-2): 테스트 고객 1명 = 본인인증 완료(만 19세 이상), 테스트 작가 1명 = 판매자 승인 · 계좌 확인 완료.
+// 회원 번호 또는 닉네임. 기본은 미리보기, --execute 로 기록한다. 기록은 provider='test' 로 남고 베타 전체 삭제(starttoo:beta-wipe) 대상이다.
+// 지급대행 셀러 번호는 가짜(test-작가번호)라 실제 지급은 되지 않는다(결제 · 잔금 · 노쇼 · 박스페이 해지 확인용).
+Artisan::command('starttoo:device-test-accounts {customer} {artist} {--execute}', function () {
+    return app(ProjectDatabase::class)->run('starttoo', function () {
+        $db = app(ProjectDatabase::class)->database();
+        $find = fn (string $key) => $db->table('starttoo_users')
+            ->where(ctype_digit($key) ? 'id' : 'nickname', ctype_digit($key) ? (int) $key : $key)->first(['id', 'nickname', 'status', 'artist_status']);
+        $customer = $find((string) $this->argument('customer'));
+        $artist = $find((string) $this->argument('artist'));
+        if (!$customer || !$artist) { $this->error('회원을 찾지 못했어요: '.(!$customer ? 'customer ' : '').(!$artist ? 'artist' : '')); return 1; }
+        if ($customer->id === $artist->id) { $this->error('고객과 작가는 다른 계정이어야 해요.'); return 1; }
+        if ($artist->artist_status !== 'approved') { $this->error("작가 #{$artist->id}({$artist->nickname})는 작가 승인 상태가 아니에요(artist_status={$artist->artist_status}). 콘솔에서 작가 승인부터 해 주세요."); return 1; }
+        $this->table(['역할', '회원', '닉네임', '기록할 내용'], [
+            ['고객', $customer->id, $customer->nickname, '본인인증(test) · 실명 테스트고객 · 생년월일 1990-01-01(만 19세 이상)'],
+            ['작가', $artist->id, $artist->nickname, '본인인증(test) · 실명 테스트작가 / 판매자 개인 · 토스뱅크 테스트 계좌 · 예금주 확인 · 셀러 승인'],
+        ]);
+        if (!$this->option('execute')) { $this->warn('미리보기예요. 기록하려면 --execute 를 붙여 다시 실행하세요.'); return 0; }
+
+        $pii = app(\App\Services\Starttoo\Pii::class);
+        $identity = fn (int $id, string $name) => $db->table('starttoo_identity_verifications')->updateOrInsert(['user_id' => $id], [
+            // person_hash 는 비워 둔다: 실제 본인인증과 겹쳐 IDENTITY_IN_USE 가 나지 않도록
+            'provider' => 'test', 'person_hash' => null,
+            'name_enc' => \Illuminate\Support\Facades\Crypt::encryptString($name), 'phone_enc' => null,
+            'birth_enc' => \Illuminate\Support\Facades\Crypt::encryptString('19900101'),
+            'verified_at' => now(), 'created_at' => now(),
+        ]);
+        $db->transaction(function () use ($db, $pii, $identity, $customer, $artist) {
+            $identity((int) $customer->id, '테스트고객');
+            $identity((int) $artist->id, '테스트작가');
+            $row = [
+                'seller_type' => 'individual', 'partner_type' => 'WHT_PAYER',
+                'provider' => app(\App\Services\Starttoo\PayoutProviders::class)->name(), 'provider_seller_id' => 'test-'.$artist->id, 'provider_synced_at' => now(),
+                'bank_account' => $pii->encryptJson(['bank' => 'TOSS', 'number' => '100000000000', 'holder' => '테스트작가']),
+                'bank_code' => 'TOSS', 'account_last4' => '0000', 'holder_name' => '테스트작가', 'holder_verified_at' => now(), 'kyc_status' => 'verified',
+                'business_info' => $pii->encryptJson(['email' => 'device-test-'.$artist->id.'@starttoo.invalid']),
+                'status' => 'approved', 'approved_at' => now(), 'last_error' => null, 'updated_at' => now(),
+            ];
+            if ($db->table('starttoo_seller_accounts')->where('artist_id', $artist->id)->exists()) {
+                $db->table('starttoo_seller_accounts')->where('artist_id', $artist->id)->update($row);
+            } else {
+                $db->table('starttoo_seller_accounts')->insert($row + ['artist_id' => $artist->id, 'created_at' => now()]);
+            }
+        });
+        $adult = app(\App\Services\Starttoo\IdentityVerifications::class)->isAdult((int) $customer->id);
+        $this->info("기록 완료 · 고객 #{$customer->id} 성인 확인=".($adult ? '예' : '아니오').' · 작가 #'.$artist->id.' 셀러 '.$db->table('starttoo_seller_accounts')->where('artist_id', $artist->id)->value('status'));
+        return 0;
+    });
+});
+
 // 베타 직전 초기화(회원 · 회원 데이터 · 저장소 파일). 기본은 미리보기.
 // 실행: --execute --backup=<백업 파일 경로> --confirm=BETA-WIPE 세 가지를 모두 줘야 지운다.
 Artisan::command('starttoo:beta-wipe {--execute} {--backup=} {--confirm=}', function () {

@@ -74,7 +74,8 @@ class RuleValues
         'settle.new_artist_delay_days' => ['수수료 · 정산', '신규 작가 첫 지급 지연', 0, '일', 'ART.SETTLE'],
         'settle.spike_multiple' => ['수수료 · 정산', '이상치 — 지난 4주 평균 대비', 3, '배', null],
         'settle.weekly_kyc_amount' => ['수수료 · 정산', '개인 판매자 주간 누적 확인 기준', 9000000, '원', null],
-        'settle.carry_claim_days' => ['수수료 · 정산', '차감 이월 청구', 60, '일', 'ART.SETTLE'],
+        // 미수금 기한 30일로 통일(2026-12-11 기획 F06 · F14 · F15). DB에 60이 저장돼 있으면 콘솔 규칙값에서 30으로 바꿔야 한다
+        'settle.carry_claim_days' => ['수수료 · 정산', '차감 이월 청구', 30, '일', 'ART.SETTLE'],
         // PG 수수료 처리 방식 = 작가 정산에서 차감(Q23). 결제 수단으로 낸 금액(적립금 제외) × 요율. 대사 때 실제 값으로 고친다
         'settle.pg_fee_bp' => ['수수료 · 정산', 'PG 수수료(추정, 0.01% 단위)', 300, 'bp', 'ART.SETTLE'],
 

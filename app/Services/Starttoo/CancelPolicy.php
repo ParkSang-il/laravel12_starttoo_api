@@ -18,8 +18,10 @@ use Illuminate\Support\Carbon;
  */
 final class CancelPolicy
 {
-    public const KEYS = ['cancel.window1_hours', 'cancel.window2_hours', 'cancel.penalty_mid_pct', 'cancel.penalty_late_pct', 'cancel.withdrawal_days'];
-    private const DEFAULTS = ['cancel.window1_hours' => 168, 'cancel.window2_hours' => 72, 'cancel.penalty_mid_pct' => 50, 'cancel.penalty_late_pct' => 100, 'cancel.withdrawal_days' => 7];
+    public const KEYS = ['cancel.window1_hours', 'cancel.window2_hours', 'cancel.penalty_mid_pct', 'cancel.penalty_late_pct', 'cancel.withdrawal_days', 'noshow.open_minutes'];
+    private const DEFAULTS = ['cancel.window1_hours' => 168, 'cancel.window2_hours' => 72, 'cancel.penalty_mid_pct' => 50, 'cancel.penalty_late_pct' => 100, 'cancel.withdrawal_days' => 7, 'noshow.open_minutes' => 30];
+    /** 노쇼는 예약금 전액이 위약금(환불 0원). 청약철회 기간에도 표 마지막 줄에 항상 넣는다(2026-12-11 재검증) */
+    public const NOSHOW_PCT = 100;
 
     /** 예약 rules_snapshot 값 우선, 없으면 지금 규칙값 */
     public static function rules(array $snapshot = []): array
@@ -88,7 +90,7 @@ final class CancelPolicy
                 // 청약철회 끝이 시술 7일 전보다 늦으면 전액 환불 구간은 청약철회 끝까지
                 'free' => $s['until']->equalTo($w) && $w->gt($start->copy()->subHours($rules['cancel.window1_hours'])) ? '청약철회 기간' : $w1Label,
                 'mid' => '시술 ' . intdiv($rules['cancel.window2_hours'], 24) . '일 전까지',
-                default => '그 이후 · 노쇼',
+                default => '그 이후',
             };
             $rows[] = [
                 'tier' => $s['tier'], 'label' => $label, 'penalty_pct' => $s['pct'],
@@ -96,8 +98,16 @@ final class CancelPolicy
                 'current' => ($s['from'] === null || $s['from']->lte($now)) && $now->lt($s['until']),
             ];
         }
+        // 노쇼 줄: 시작 N분 뒤까지 방문하지 않으면 예약금 전액(규칙값 noshow.open_minutes). 청약철회 기간에도 항상 표시
+        $openMin = $rules['noshow.open_minutes'];
+        $rows[] = [
+            'tier' => 'noshow', 'label' => "노쇼(시작 {$openMin}분 뒤까지 방문하지 않음)", 'penalty_pct' => self::NOSHOW_PCT,
+            'from' => $start->copy()->addMinutes($openMin)->toIso8601String(), 'until' => null,
+            'current' => false,
+        ];
         $days = $rules['cancel.withdrawal_days'];
         return [
+            'noshow_open_minutes' => $openMin,
             'withdrawal_days' => $days,
             'withdrawal_until' => $w->toIso8601String(),
             'rows' => $rows,

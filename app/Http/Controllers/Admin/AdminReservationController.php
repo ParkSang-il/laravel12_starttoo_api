@@ -241,6 +241,8 @@ class AdminReservationController extends AdminBaseController
             $timers[] = ['청약철회 끝', Ui::date($end, 'm.d H:i') . ' · ' . $this->left($end), ''];
         }
         foreach ($policy['rows'] as $row) {
+            // 노쇼 줄은 아래 「노쇼 버튼」과 같은 시각이라 따로 적지 않는다
+            if ($row['tier'] === 'noshow') continue;
             $timers[] = [($row['penalty_pct'] ? '위약금 ' . $row['penalty_pct'] . '% 구간' : '전액 환불') . ($row['current'] ? ' · 지금' : ''),
                 ($row['from'] ? Ui::date($row['from'], 'm.d H:i') . '부터 ' : '') . Ui::date($row['until'], 'm.d H:i') . '까지', $row['current'] ? 'font-weight: 700' : ''];
         }
@@ -270,11 +272,12 @@ class AdminReservationController extends AdminBaseController
                 'state' => ['done' => '환불 완료', 'failed' => '실패 · 재시도 필요', 'requested' => '처리 중'][$f->status] ?? $f->status,
                 'pill' => Ui::pill(['done' => 'green', 'failed' => 'red'][$f->status] ?? 'amber'),
                 'retry' => $f->status === 'failed' && $this->can($request, 'settle.approve') ? route('admin.refunds.retry', $f->id) : null];
-            // 지연배상금: 결제대행사로 같이 보낸 몫 · 원결제 한도를 넘어 계좌로 송금할 몫
+            // 지연배상금: 환불 원금과 별도로 고객 계좌 송금(이전 방식 건은 결제 취소로 보낸 몫도 표시)
             if ((int) $f->delay_interest > 0) {
                 $pending = $f->delay_transfer_status === 'pending';
-                $pays[] = ['at' => Ui::date($f->delay_transferred_at ?? $f->completed_at, 'm.d H:i'), 'kind' => '지연배상금', 'method' => '결제 취소 ' . Ui::won((int) $f->delay_via_pg)
-                    . ((int) $f->delay_transfer > 0 ? ' · 계좌 송금 ' . Ui::won((int) $f->delay_transfer) : ''),
+                $pays[] = ['at' => Ui::date($f->delay_transferred_at ?? $f->completed_at, 'm.d H:i'), 'kind' => '지연배상금',
+                    'method' => ((int) $f->delay_via_pg > 0 ? '결제 취소 ' . Ui::won((int) $f->delay_via_pg) . ' · ' : '')
+                    . '계좌 송금 ' . Ui::won((int) $f->delay_transfer),
                     'amt' => '−' . Ui::won((int) $f->delay_interest), 'key' => $f->delay_transfer_memo ?: '—',
                     'state' => $pending ? '송금 대기' : '지급 완료', 'pill' => Ui::pill($pending ? 'red' : 'green'),
                     'transfer' => $pending && $this->can($request, 'settle.approve') ? route('admin.refunds.delay-transfer', $f->id) : null];
