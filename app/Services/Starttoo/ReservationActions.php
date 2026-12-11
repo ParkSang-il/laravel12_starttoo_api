@@ -260,7 +260,7 @@ class ReservationActions
                     $this->chat($r, (int) $r->artist_id, '작가의 활동 자격이 철회되어 예약이 취소됐어요. 낸 금액은 전액 환불돼요.', 'reservation_cancelled');
                     $customer = (int) $r->customer_id;
                     $this->db()->afterCommit(fn () => app(ReservationNotifier::class)
-                        ->send($customer, 'reservation_cancelled_customer', ['push', 'alimtalk'], [], (int) $r->id));
+                        ->send($customer, 'reservation_cancelled_customer', ['push'], [], (int) $r->id));
                 }, 3);
                 $reservations++;
             } catch (\Throwable $e) {
@@ -287,6 +287,19 @@ class ReservationActions
         return ['slots' => app(Reservations::class)->suggestSlots((int) $r->artist_id, now()->addHours(2), 12, (int) $r->id)];
     }
 
+    /**
+     * 운영이 노쇼 이의를 인정해 예약을 다시 확정(noshow.accept_reschedule)한 뒤 아직 새 일정으로 바꾸지 않았는지.
+     * 이때는 시술 시각이 이미 지나 있으므로 일정 변경을 마감 · 횟수와 상관없이 한 번 할 수 있고, 고객 변경 횟수에 넣지 않는다.
+     */
+    public function freeReschedule(object $r): bool
+    {
+        if ($r->status !== 'confirmed') return false;
+        $reopened = $this->db()->table('starttoo_rsv_events')->where('reservation_id', $r->id)->where('cause', 'admin.appeal')
+            ->where('to_status', 'confirmed')->orderByDesc('id')->value('id');
+        if (!$reopened) return false;
+        return !$this->db()->table('starttoo_rsv_events')->where('reservation_id', $r->id)->where('cause', 'change.accepted')->where('id', '>', $reopened)->exists();
+    }
+
     public function requestChange(int $viewer, int $id, array $input): array
     {
         $this->find($viewer, $id, 'customer');
@@ -295,14 +308,16 @@ class ReservationActions
             $r = $this->lock($id);
             if ($r->status !== 'confirmed') $this->fail(409, 'ALREADY_HANDLED', '확정된 예약만 일정을 바꿀 수 있어요.');
             if ($r->change_starts_at) $this->fail(409, 'CHANGE_PENDING', '이미 답을 기다리는 일정 변경이 있어요.');
-            if ((int) $r->customer_changes >= $this->rule($r, 'reschedule.max')) $this->fail(409, 'CHANGE_USED', '일정 변경 요청은 한 번만 할 수 있어요.');
+            $free = $this->freeReschedule($r);
+            if (!$free && (int) $r->customer_changes >= $this->rule($r, 'reschedule.max')) $this->fail(409, 'CHANGE_USED', '일정 변경 요청은 한 번만 할 수 있어요.');
             $start = Carbon::parse($r->starts_at);
-            if (now()->gt($start->copy()->subHours($this->rule($r, 'reschedule.before_hours')))) {
+            if (!$free && now()->gt($start->copy()->subHours($this->rule($r, 'reschedule.before_hours')))) {
                 $this->fail(409, 'CHANGE_TOO_LATE', '일정 변경은 시술 ' . $this->rule($r, 'reschedule.before_hours') . '시간 전까지만 요청할 수 있어요.');
             }
             $this->assertNewSlot($r, $new);
             $due = now()->addHours($this->rule($r, 'reschedule.reply_hours'));
-            if ($due->gt($start)) $due = $start->copy();
+            // 운영 재확정 뒤에는 원래 시술 시각이 이미 지났으므로 답 기한을 그 시각으로 자르지 않는다
+            if (!$free && $due->gt($start)) $due = $start->copy();
             $this->db()->table('starttoo_rsv_reservations')->where('id', $id)->update([
                 'change_starts_at' => $new, 'change_by' => 'customer', 'change_due_at' => $due, 'updated_at' => now(),
             ]);
@@ -320,10 +335,12 @@ class ReservationActions
             $r = $this->lock($id);
             if ($r->status !== 'confirmed') $this->fail(409, 'ALREADY_HANDLED', '확정된 예약만 일정을 바꿀 수 있어요.');
             if ($r->change_starts_at) $this->fail(409, 'CHANGE_PENDING', '이미 답을 기다리는 일정 변경이 있어요.');
-            if (now()->gte(Carbon::parse($r->starts_at))) $this->fail(409, 'CHANGE_TOO_LATE', '시술 시작 뒤에는 일정을 바꿀 수 없어요.');
+            $free = $this->freeReschedule($r);
+            if (!$free && now()->gte(Carbon::parse($r->starts_at))) $this->fail(409, 'CHANGE_TOO_LATE', '시술 시작 뒤에는 일정을 바꿀 수 없어요.');
             $this->assertNewSlot($r, $new);
             $this->db()->table('starttoo_rsv_reservations')->where('id', $id)->update([
-                'change_starts_at' => $new, 'change_by' => 'artist', 'change_due_at' => Carbon::parse($r->starts_at), 'updated_at' => now(),
+                'change_starts_at' => $new, 'change_by' => 'artist',
+                'change_due_at' => $free ? now()->addHours($this->rule($r, 'reschedule.reply_hours')) : Carbon::parse($r->starts_at), 'updated_at' => now(),
             ]);
             $this->chat($r, $viewer, '작가가 새 일정을 제안했어요 · ' . $this->when(Carbon::parse($r->starts_at)) . ' → ' . $this->when($new), 'change_proposed');
             return ['change_starts_at' => $new->toIso8601String()];
@@ -345,7 +362,8 @@ class ReservationActions
                 $this->assertNewSlot($r, $new);
                 $duration = $r->ends_at ? Carbon::parse($r->starts_at)->diffInMinutes(Carbon::parse($r->ends_at), true) : 0;
                 $update += ['starts_at' => $new, 'ends_at' => $duration ? $new->copy()->addMinutes((int) $duration) : null, 'rescheduled_at' => now()];
-                if ($r->change_by === 'customer') $update['customer_changes'] = (int) $r->customer_changes + 1;
+                // 운영 재확정 뒤 첫 변경은 고객 변경 횟수에 넣지 않는다(채팅 「예약을 다시 확정했어요」 카드 안내)
+                if ($r->change_by === 'customer' && !$this->freeReschedule($r)) $update['customer_changes'] = (int) $r->customer_changes + 1;
                 $this->db()->table('starttoo_rsv_events')->insert([
                     'reservation_id' => $id, 'from_status' => 'confirmed', 'to_status' => 'confirmed', 'cause' => 'change.accepted',
                     'actor_type' => $r->change_by === 'customer' ? 'artist' : 'customer', 'actor_id' => $viewer,
@@ -486,10 +504,10 @@ class ReservationActions
                         if ($at->lt($due)) $timers->schedule('balance_remind', 'reservation', (int) $fresh->id, $at, ['n' => $i + 1], 'r' . ($i + 1));
                     }
                 });
-            // 기획안 F03(2026-12-11): 완료 처리 때 「시술이 완료되어 청약철회가 제한됩니다」 알림(푸시 + 알림톡)을 잔금 요청과 함께
+            // 기획안 F03(2026-12-11): 완료 처리 때 「시술이 완료되어 청약철회가 제한됩니다」 알림(푸시)을 잔금 요청과 함께
             // 박스페이는 시작된 회차만 철회가 제한된다(서비스 약관 제26조 제1항). 남은 회차는 확인서 + 7일 안이면 위약금 없이 철회
             $box = $r->pay_type === 'box';
-            app(ReservationNotifier::class)->send((int) $r->customer_id, 'performed_withdrawal_limited', ['push', 'alimtalk'],
+            app(ReservationNotifier::class)->send((int) $r->customer_id, 'performed_withdrawal_limited', ['push'],
                 ['body' => $box ? '1회차 시술이 완료됐어요. 시작된 회차만 청약철회가 제한됩니다.' : '시술이 완료되어 청약철회가 제한됩니다.'], $id);
             $this->chat($r, $viewer, ($box ? '1회차 시술이 완료됐어요. 시작된 회차만 철회가 제한돼요. ' : '시술이 완료되어 청약철회가 제한돼요. ')
                 . '잔금 ' . number_format((int) ($update['balance_proposed'] ?? $balance)) . '원을 ' . $this->when($due) . '까지 결제해주세요.', 'performed');
@@ -515,12 +533,12 @@ class ReservationActions
         foreach (['balance_due', 'balance_remind'] as $kind) app(Timers::class)->cancel($kind, 'reservation', (int) $r->id);
     }
 
-    /** 타이머: 잔금 알림(푸시 · 알림톡은 알림 모듈 기록, 채팅 안내로 함께) */
+    /** 타이머: 잔금 알림(푸시는 알림 모듈 기록, 채팅 안내로 함께) */
     public function onBalanceRemind(int $id, int $n): void
     {
         $r = $this->db()->table('starttoo_rsv_reservations')->where('id', $id)->first();
         if (!$r || $r->status !== 'performed') return;
-        app(ReservationNotifier::class)->send((int) $r->customer_id, 'balance_remind_' . $n, ['push', 'alimtalk'], [], $id);
+        app(ReservationNotifier::class)->send((int) $r->customer_id, 'balance_remind_' . $n, ['push'], [], $id);
         $this->db()->transaction(fn () => $this->chat($r, (int) $r->artist_id,
             '잔금 결제 기한이 ' . $this->when(Carbon::parse($r->balance_due_at)) . '까지예요. 기한이 지나면 잔금 미결제로 처리돼요.', 'balance_remind'));
     }
@@ -555,6 +573,8 @@ class ReservationActions
         return $this->db()->transaction(function () use ($viewer, $id) {
             $r = $this->lock($id);
             if ($r->status !== 'confirmed') $this->fail(409, 'ALREADY_HANDLED', '확정된 예약만 노쇼 처리할 수 있어요.');
+            // 운영이 다시 확정한 예약은 새 일정을 정하기 전까지 지난 시각으로 노쇼 처리하지 않는다
+            if ($this->freeReschedule($r)) $this->fail(409, 'RESCHEDULE_FIRST', '운영이 다시 확정한 예약이에요. 먼저 새 일정을 정해주세요.');
             $open = Carbon::parse($r->starts_at)->addMinutes($this->rule($r, 'noshow.open_minutes'));
             if (now()->lt($open)) $this->fail(409, 'NOSHOW_TOO_EARLY', $this->when($open) . '부터 노쇼 처리할 수 있어요.');
             $due = now()->addHours($this->rule($r, 'noshow.appeal_hours'));
@@ -629,7 +649,7 @@ class ReservationActions
             'noshow' => '고객이 노쇼 처리에 이의를 냈어요. 운영팀이 확인해요.',
             'service_complaint' => '고객이 시술 불만을 신고했어요. 운영팀이 확인하는 동안 이 예약의 정산은 보류돼요.',
             default => '고객이 「작가가 없어요」를 신고했어요. 운영팀이 확인해요.',
-        }, 'appeal'));
+        }, 'appeal', ['appeal_id' => (int) $appealId]));
         return ['appeal_id' => (int) $appealId, 'decide_by' => $decideBy->toIso8601String()];
     }
 
@@ -642,11 +662,11 @@ class ReservationActions
     }
 
     /** 상담 채팅방 안내(양쪽에 보이고 상대에게 푸시가 간다) */
-    private function chat(object $r, int $actor, string $body, string $event): void
+    private function chat(object $r, int $actor, string $body, string $event, array $extra = []): void
     {
         $room = $this->db()->table('starttoo_quotes')->where('id', $r->quote_id)->value('consultation_id');
         if (!$room) return;
-        app(Consultations::class)->systemMessage((int) $room, $actor, $body, ['event' => 'rsv_' . $event, 'reservation_id' => (int) $r->id]);
+        app(Consultations::class)->systemMessage((int) $room, $actor, $body, ['event' => 'rsv_' . $event, 'reservation_id' => (int) $r->id] + $extra);
     }
 
     private function fail(int $status, string $code, string $message, array $extra = []): never

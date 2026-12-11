@@ -866,8 +866,8 @@ class Reservations
             $q->case_id ? (int) $q->case_id : null, 'booked');
         $notifier = app(ReservationNotifier::class);
         $this->db()->afterCommit(function () use ($notifier, $q, $reservationId) {
-            $notifier->send((int) $q->customer_id, 'reservation_confirmed_customer', ['push', 'alimtalk'], [], $reservationId);
-            $notifier->send((int) $q->artist_id, 'reservation_confirmed_artist', ['push', 'alimtalk'], [], $reservationId);
+            $notifier->send((int) $q->customer_id, 'reservation_confirmed_customer', ['push'], [], $reservationId);
+            $notifier->send((int) $q->artist_id, 'reservation_confirmed_artist', ['push'], [], $reservationId);
         });
     }
 
@@ -1000,6 +1000,7 @@ class Reservations
         $start = Carbon::parse($r->starts_at);
         $now = now();
         $confirmed = $r->status === 'confirmed';
+        $freeReschedule = app(ReservationActions::class)->freeReschedule($r);
         $beforeHours = (int) ($rules['reschedule.before_hours'] ?? 24);
         $noShowOpen = $start->copy()->addMinutes((int) ($rules['noshow.open_minutes'] ?? 30));
         $appeals = $this->db()->table('starttoo_rsv_appeals')->where('reservation_id', $r->id)->orderBy('id')->get()
@@ -1039,17 +1040,19 @@ class Reservations
                 ->map(fn ($f) => ['amount' => (int) $f->amount, 'status' => $f->status, 'due_at' => $iso($f->due_at), 'completed_at' => $iso($f->completed_at),
                     'delay_interest' => (int) $f->delay_interest, 'delay_transfer' => (int) $f->delay_transfer])->all(),
             // 지금 누를 수 있는 버튼(서버가 다시 확인한다)
+            // 운영 재확정(노쇼 이의 인정 · 일정 재조정) 뒤 새 일정 전: 마감 · 횟수 없이 한 번 변경, 노쇼 처리 막음
+            'free_reschedule' => $freeReschedule,
             'can' => $asArtist ? [
                 'cancel' => $confirmed,
-                'propose_change' => $confirmed && !$r->change_starts_at && $now->lt($start),
+                'propose_change' => $confirmed && !$r->change_starts_at && ($freeReschedule || $now->lt($start)),
                 'answer_change' => $confirmed && $r->change_by === 'customer',
                 'id_check' => $confirmed && $r->id_check !== 'ok' && $now->gte($start->copy()->subHours(2)),
                 'complete' => $confirmed && $r->id_check === 'ok' && $now->gte($start),
-                'no_show' => $confirmed && $now->gte($noShowOpen),
+                'no_show' => $confirmed && !$freeReschedule && $now->gte($noShowOpen),
             ] : [
                 'cancel' => in_array($r->status, ['awaiting_deposit', 'confirmed'], true) && $now->lt($start),
-                'request_change' => $confirmed && !$r->change_starts_at && (int) $r->customer_changes < (int) ($rules['reschedule.max'] ?? 1)
-                    && $now->lt($start->copy()->subHours($beforeHours)),
+                'request_change' => $confirmed && !$r->change_starts_at && ($freeReschedule
+                    || ((int) $r->customer_changes < (int) ($rules['reschedule.max'] ?? 1) && $now->lt($start->copy()->subHours($beforeHours)))),
                 'answer_change' => $confirmed && $r->change_by === 'artist',
                 'pay_balance' => $r->status === 'performed' && !$r->balance_paused_at && (!$r->balance_due_at || Carbon::parse($r->balance_due_at)->isFuture()),
                 'noshow_appeal' => $r->status === 'no_show_pending' && !$pendingAppeal('noshow'),

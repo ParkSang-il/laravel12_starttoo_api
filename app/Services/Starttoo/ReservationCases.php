@@ -159,8 +159,12 @@ class ReservationCases
             ]);
             $room = $this->db()->table('starttoo_quotes')->where('id', $r->quote_id)->value('consultation_id');
             if ($room && $message) {
+                // 채팅 판정 카드(3-03C · 3-03D): 이의 번호와, 잔금 증액 분쟁이면 작가 요청액 → 판정 잔금을 함께 남긴다
+                $amounts = $a->kind === 'balance_dispute'
+                    ? ['from' => (int) ($r->balance_proposed ?? $r->balance), 'to' => (int) $this->db()->table('starttoo_rsv_reservations')->where('id', $r->id)->value('balance')]
+                    : [];
                 app(Consultations::class)->systemMessage((int) $room, (int) $r->customer_id, '운영 판정 · ' . $message,
-                    ['event' => 'rsv_appeal_decided', 'reservation_id' => (int) $r->id]);
+                    ['event' => 'rsv_appeal_decided', 'reservation_id' => (int) $r->id, 'appeal_id' => (int) $a->id] + $amounts);
             }
             return ['label' => $label, 'reservation_id' => (int) $r->id];
         }, 3);

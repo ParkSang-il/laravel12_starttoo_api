@@ -53,8 +53,11 @@ class StarttooReservationController extends Controller
     public function stopProject(Request $r, int $project, ReservationProjects $s, AuthSessions $a, Artworks $w)
     {
         $by = $r->input('by') === 'artist' ? 'artist' : 'customer';
-        return $this->json($s->stop($project, $by, $this->viewer($r, $a, $w), mb_substr((string) $r->input('reason', ''), 0, 30)));
+        return $this->json($s->stop($project, $by, $this->viewer($r, $a, $w), mb_substr((string) $r->input('reason', ''), 0, 30),
+            $r->only(['expected_refund', 'account'])));
     }
+    /** 작품 중단 미리보기(BoxStop): 청약철회 여부 · 위약금 · 환불액 · 확인 대기 회차 · 결제 수단 · 환불 계좌 필요 여부 */
+    public function stopPreview(Request $r, int $project, ReservationProjects $s, AuthSessions $a, Artworks $w) { return $this->json($s->stopPreview($this->viewer($r, $a, $w), $project)); }
     public function answerSession(Request $r, int $reservation, ReservationProjects $s, AuthSessions $a, Artworks $w) { return $this->json($s->answerSession($this->viewer($r, $a, $w), $reservation, filter_var($r->input('accept'), FILTER_VALIDATE_BOOLEAN), (string) $r->input('details', ''))); }
     public function timeDispute(Request $r, int $reservation, ReservationProjects $s, AuthSessions $a, Artworks $w) { return $this->json($s->timeDispute($this->viewer($r, $a, $w), $reservation, (string) $r->input('details', ''))); }
 

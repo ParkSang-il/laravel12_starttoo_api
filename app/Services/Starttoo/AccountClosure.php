@@ -136,7 +136,7 @@ class AccountClosure
     private function finalizeOne(int $artist): bool
     {
         if (!$this->artistClear($this->artistBlockers($artist)) || $this->customerBlockers($artist)) return false;
-        app(ReservationNotifier::class)->send($artist, 'artist_leave_done', ['push', 'alimtalk'], ['body' => '남은 예약 · 정산이 모두 끝나 활동 종료와 탈퇴가 완료됐어요.'], null);
+        app(ReservationNotifier::class)->send($artist, 'artist_leave_done', ['push'], ['body' => '남은 예약 · 정산이 모두 끝나 활동 종료와 탈퇴가 완료됐어요.'], null);
         app(Withdrawals::class)->close($artist, 'other', '작가 활동 종료 신청');
         return true;
     }

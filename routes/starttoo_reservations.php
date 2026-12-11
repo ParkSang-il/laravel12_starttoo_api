@@ -34,6 +34,7 @@ Route::prefix('v1/projects/starttoo')->middleware([StarttooDatabase::class])->gr
     Route::post('reservations/quotes/{quote}/approve-free', [C::class, 'approveFree'])->whereNumber('quote')->middleware('throttle:20,1,rsv-approve-free');
     Route::get('reservations/projects/{project}', [C::class, 'project'])->whereNumber('project');
     Route::get('reservations/projects/{project}/slots', [C::class, 'projectSlots'])->whereNumber('project');
+    Route::get('reservations/projects/{project}/stop', [C::class, 'stopPreview'])->whereNumber('project');
     foreach (['sessions' => 'bookSession', 'plan' => 'changePlan', 'plan/answer' => 'answerPlan', 'finish' => 'finish',
         'finish/answer' => 'answerFinish', 'stop' => 'stopProject'] as $path => $action) {
         Route::post("reservations/projects/{project}/{$path}", [C::class, $action])->whereNumber('project')

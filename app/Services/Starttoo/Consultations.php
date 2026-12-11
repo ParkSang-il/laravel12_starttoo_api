@@ -980,17 +980,40 @@ class Consultations
         'rsv_completed' => 'completed', 'rsv_reservation_cancelled' => 'cancelled',
     ];
 
+    /** 디자인이 있는 운영 판정 카드(이의 종류.판정). 그 밖의 판정은 안내 줄 그대로 */
+    private const APPEAL_DECISION_CARDS = [
+        'noshow.accept_refund', 'noshow.accept_reschedule', 'noshow.reject', 'artist_absent.accept_refund', 'artist_absent.reject',
+        'balance_dispute.accept_customer', 'box_session.accept_refund', 'service_complaint.reject',
+    ];
+
+    /** 디자인이 있는 이의 · 신고 접수 카드 */
+    private const APPEAL_RECEIVED_CARDS = ['noshow', 'artist_absent', 'service_complaint'];
+
     /**
      * 채팅방 알림 카드(3-03C · 3-03D) 정보: event · when(「12.13 (일) 14:00」) · summary(작업 요약) · status(지금 상태) ·
-     * 종류별 금액(잔금 · 기한 · 환불 · 위약금 · 작품 금액). 카드가 없는 안내(일정 변경 · 이의 · 2회차 이후 회차 등)는 null(기존 안내 줄)
+     * 종류별 금액(잔금 · 기한 · 환불 · 위약금 · 작품 금액). 카드가 없는 안내(일정 변경 · 2회차 이후 회차 등)는 null(기존 안내 줄)
      */
-    private function reservationCard(string $event, int $reservationId, ?string $body): ?array
+    private function reservationCard(string $event, int $reservationId, ?string $body, array $payload = [], ?string $at = null): ?array
     {
         $type = self::RESERVATION_CARDS[$event] ?? null;
         // 박스페이: 1회차 결제 완료(rsv_box_session 중 1회차) · 작품 해지도 카드로. 2회차 이후 회차 안내는 안내 줄 그대로
-        if (!$type && !in_array($event, ['rsv_box_session', 'rsv_box_terminated'], true)) return null;
+        // 이의 · 신고 접수(rsv_appeal) · 운영 판정(rsv_appeal_decided)도 디자인이 있는 종류만 카드로
+        if (!$type && !in_array($event, ['rsv_box_session', 'rsv_box_terminated', 'rsv_appeal', 'rsv_appeal_decided'], true)) return null;
         $r = $this->db()->table('starttoo_rsv_reservations')->where('id', $reservationId)->first();
         if (!$r) return null;
+        $appeal = null;
+        if ($event === 'rsv_appeal' || $event === 'rsv_appeal_decided') {
+            // 이의 번호가 없는 예전 메시지는 메시지 시각 전에 접수(판정)된 가장 최근 건
+            $q = $this->db()->table('starttoo_rsv_appeals')->where('reservation_id', $r->id);
+            $appeal = !empty($payload['appeal_id']) ? $q->where('id', (int) $payload['appeal_id'])->first()
+                : ($event === 'rsv_appeal'
+                    ? $q->when($at, fn ($w) => $w->where('created_at', '<=', $at))->orderByDesc('id')->first()
+                    : $q->whereNotNull('decided_at')->when($at, fn ($w) => $w->where('decided_at', '<=', $at))->orderByDesc('decided_at')->first());
+            if (!$appeal) return null;
+            if ($event === 'rsv_appeal' && !in_array($appeal->kind, self::APPEAL_RECEIVED_CARDS, true)) return null;
+            if ($event === 'rsv_appeal_decided' && !in_array($appeal->kind . '.' . $appeal->decision, self::APPEAL_DECISION_CARDS, true)) return null;
+            $type = $event === 'rsv_appeal' ? 'appeal_received' : 'appeal_decided';
+        }
         if ($event === 'rsv_box_session') {
             if ((int) $r->session_no !== 1) return null;
             $type = 'box_paid';
@@ -1046,6 +1069,14 @@ class Consultations
                     'penalty' => $penalty, 'refund' => $first ? $refunds((int) $first) : 0,
                     'refund_days' => app(RuleValues::class)->int('refund.due_service_days')];
                 break;
+            case 'appeal_received':
+            case 'appeal_decided':
+                $card += ['appeal_id' => (int) $appeal->id, 'appeal_kind' => $appeal->kind, 'appeal_status' => $appeal->status,
+                    'decision' => $appeal->decision, 'decision_memo' => $appeal->decision_memo, 'decide_by' => $fmt($appeal->decide_by, false),
+                    'refund' => $refunds((int) $r->id), 'balance' => (int) $r->balance,
+                    'from' => isset($payload['from']) ? (int) $payload['from'] : null, 'to' => isset($payload['to']) ? (int) $payload['to'] : null,
+                    'refund_days' => app(RuleValues::class)->int('refund.due_service_days')];
+                break;
         }
         return $card;
     }
@@ -1068,7 +1099,7 @@ class Consultations
         if ($m->kind === 'system' && !empty($payload['reservation_id'])) {
             $item['reservation_id'] = (int) $payload['reservation_id'];
             // 3-03B 예약 상태 카드(예전 예약과 같은 디자인): 확정 · 잔금 요청 · 결제 완료 · 취소
-            if ($card = $this->reservationCard((string) ($payload['event'] ?? ''), (int) $payload['reservation_id'], $m->body)) {
+            if ($card = $this->reservationCard((string) ($payload['event'] ?? ''), (int) $payload['reservation_id'], $m->body, $payload, $m->created_at)) {
                 $item['reservation_event'] = $card;
             }
         }

@@ -7,13 +7,14 @@ use Illuminate\Support\Facades\Log;
 
 /**
  * 예약 · 결제 알림 공통 모듈(기획안 공통 규칙 「알림 채널」).
- * - 앱 푸시가 기본, 예약 · 결제 · 취소 · 환불은 알림톡을 함께, 약관 변경 등 필수 통지는 이메일을 함께.
+ * - 앱 푸시가 기본, 약관 변경 등 필수 통지는 이메일을 함께.
+ * - 알림톡은 쓰지 않는다(2026-12-11 결정, 매출 발생 후 재검토). 예약 확인서는 앱 예약 상세에서 언제든 본다.
  * - 모든 발송은 notify_logs 에 남긴다(발송 증빙).
- * - 알림톡 · 이메일은 발송 업체가 정해지기 전까지 「skipped」로 기록만 한다(인터페이스만, Phase 5 전 결정).
+ * - 이메일은 발송 서버가 정해지기 전까지 「skipped」로 기록만 한다.
  */
 class ReservationNotifier
 {
-    public const CHANNELS = ['push', 'alimtalk', 'email'];
+    public const CHANNELS = ['push', 'email'];
 
     private function db() { return app(ProjectDatabase::class)->database(); }
 
@@ -28,7 +29,6 @@ class ReservationNotifier
             try {
                 [$status, $messageId, $error] = match ($channel) {
                     'push' => $this->push($userId, $template, $data),
-                    'alimtalk' => ['skipped', null, '알림톡 업체 연동 전'],
                     'email' => ['skipped', null, '이메일 발송 서버 결정 전'],
                 };
             } catch (\Throwable $e) {

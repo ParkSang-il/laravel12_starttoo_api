@@ -255,14 +255,84 @@ class ReservationProjects
 
     // ================================================================ 중단 · 해지(약관 제22조 제5항)
 
+    /** 환불 계좌를 받아야 하는 결제 수단(카드 · 간편결제는 결제 취소로 돌아간다) */
+    private const ACCOUNT_METHODS = ['virtual_account', 'transfer'];
+
+    /**
+     * 작품 중단 미리보기(GET reservations/projects/{id}/stop, 디자인 BoxStop). 보는 사람이 작가면 작가 사유, 고객이면 고객 사유.
+     * stop()과 같은 계산: 확인 대기 회차를 먼저 확정한다고 보고(회차분은 작가 몫) 남은 금액에서 위약금 · 환불액을 낸다.
+     */
+    public function stopPreview(int $viewer, int $projectId): array
+    {
+        $p = $this->db()->table('starttoo_rsv_projects')->where('id', $projectId)->first();
+        if (!$p || ((int) $p->customer_id !== $viewer && (int) $p->artist_id !== $viewer)) $this->fail(404, 'PROJECT_NOT_FOUND', '작품을 찾을 수 없어요.');
+        $by = (int) $p->artist_id === $viewer ? 'artist' : 'customer';
+        if ($p->status !== 'active') $this->fail(409, 'ALREADY_HANDLED', '이미 끝난 작품이에요.');
+        $first = $this->firstSession((int) $p->id);
+        if (!$first || $first->status !== 'completed') $this->fail(409, 'USE_CANCEL', '1회차가 끝나기 전에는 예약 상세에서 예약을 취소해주세요.');
+        return ['by' => $by] + $this->stopQuote($p, $first, $by);
+    }
+
+    /**
+     * 중단 금액 계산(데이터는 바꾸지 않음). 반환:
+     * withdrawal(청약철회 기간인지) · withdrawal_until · total · settled(확인 대기 회차 확정 뒤) · unsettled · penalty · refund
+     * · penalty_basis(다음 1회차분 · 남은 금액의 N%) · awaiting_sessions(자동 확정될 회차: 번호 · 금액 · 확인 기한)
+     * · cancel_sessions(함께 취소될 예약 회차) · pay_methods · needs_account(환불 계좌를 받아야 하는지)
+     */
+    private function stopQuote(object $p, object $first, string $by): array
+    {
+        $iso = fn ($v) => $v ? Carbon::parse($v)->toIso8601String() : null;
+        $total = (int) $p->total;
+        $settled = (int) $p->settled;
+        $confirmed = $this->confirmedCount((int) $p->id);
+        // 확인 대기 회차는 중단 때 확정된다(settleSession 과 같은 순서 · 같은 식)
+        $awaiting = [];
+        foreach ($this->db()->table('starttoo_rsv_reservations')->where('project_id', $p->id)->where('session_status', 'awaiting_confirm')->orderBy('session_no')->get() as $s) {
+            $remaining = max(0, (int) $p->planned_sessions - $confirmed);
+            $amount = $remaining > 1 ? intdiv(max(0, $total - $settled), $remaining) : 0;
+            $awaiting[] = ['reservation_id' => (int) $s->id, 'session_no' => (int) $s->session_no, 'amount' => $amount, 'confirm_due' => $iso($s->session_confirm_due)];
+            $settled += $amount;
+            $confirmed++;
+        }
+        $unsettled = max(0, $total - $settled);
+        $withdrawalEnd = CancelPolicy::boxWithdrawalEnd(CancelPolicy::rules(json_decode((string) $first->rules_snapshot, true) ?: []),
+            $first->receipt_sent_at ? Carbon::parse($first->receipt_sent_at) : null);
+        $withdrawal = $by !== 'idle' && ($withdrawalEnd === null || now()->lt($withdrawalEnd));
+        $remaining = max(0, (int) $p->planned_sessions - $confirmed);
+        $next = $remaining > 1 ? intdiv($unsettled, $remaining) : 0;
+        $pct = $this->snapRule($first, 'box.terminate_pct');
+        $penalty = $by !== 'artist' && !$withdrawal ? min($next ?: $unsettled, intdiv($unsettled * $pct, 100)) : 0;
+        $refund = $unsettled - $penalty;
+        // 환불은 잔금 결제부터, 모자라면 예약금 결제에서(stop 과 같은 순서). 돈을 돌려받는 결제 중 계좌가 필요한 수단이 있으면 계좌를 받는다
+        $methods = [];
+        $needsAccount = false;
+        $left = $refund;
+        foreach ($this->db()->table('starttoo_pay_payments')->where('reservation_id', $first->id)->where('status', 'paid')->orderBy('kind')->get(['amount', 'method']) as $pay) {
+            $methods[] = $pay->method;
+            if ($left > 0 && in_array($pay->method, self::ACCOUNT_METHODS, true)) $needsAccount = true;
+            $left -= min(max(0, $left), (int) $pay->amount);
+        }
+        $cancel = $this->db()->table('starttoo_rsv_reservations')->where('project_id', $p->id)->where('status', 'confirmed')->orderBy('session_no')->get()
+            ->map(fn ($s) => ['reservation_id' => (int) $s->id, 'session_no' => (int) $s->session_no, 'starts_at' => $iso($s->starts_at)])->all();
+        return [
+            'withdrawal' => $withdrawal, 'withdrawal_until' => $iso($withdrawalEnd),
+            'total' => $total, 'settled' => $settled, 'unsettled' => $unsettled, 'penalty' => $penalty, 'refund' => $refund,
+            'penalty_basis' => ['next_session' => $next, 'pct' => $pct, 'pct_amount' => intdiv($unsettled * $pct, 100)],
+            'planned_sessions' => (int) $p->planned_sessions, 'confirmed_sessions' => $confirmed,
+            'awaiting_sessions' => $awaiting, 'cancel_sessions' => $cancel,
+            'pay_methods' => array_values(array_unique($methods)), 'needs_account' => $needsAccount && $refund > 0,
+        ];
+    }
+
     /**
      * 작품 중단. by=artist(작가 사유: 전액 환불) · customer(고객 사유: 청약철회 기간이면 위약금 없음, 아니면 min(다음 1회차분, 30%))
      * · idle(90일 + 14일 미예약 → 고객 사유 해지)
+     * $input: expected_refund(미리보기에서 본 환불액, 다르면 409 STOP_AMOUNT_CHANGED + 새 금액) · account(가상계좌 · 계좌이체 결제 환불 계좌)
      */
-    public function stop(int $projectId, string $by, ?int $viewer = null, string $reason = ''): array
+    public function stop(int $projectId, string $by, ?int $viewer = null, string $reason = '', array $input = []): array
     {
         $orders = [];
-        $result = $this->db()->transaction(function () use ($projectId, $by, $viewer, $reason, &$orders) {
+        $result = $this->db()->transaction(function () use ($projectId, $by, $viewer, $reason, $input, &$orders) {
             $p = $this->db()->table('starttoo_rsv_projects')->where('id', $projectId)->lockForUpdate()->first();
             if (!$p) $this->fail(404, 'PROJECT_NOT_FOUND', '작품을 찾을 수 없어요.');
             if ($viewer !== null && (int) ($by === 'artist' ? $p->artist_id : $p->customer_id) !== $viewer) $this->fail(404, 'PROJECT_NOT_FOUND', '작품을 찾을 수 없어요.');
@@ -270,6 +340,14 @@ class ReservationProjects
             $first = $this->db()->table('starttoo_rsv_reservations')->where('project_id', $p->id)->where('session_no', 1)->first();
             // 1회차가 끝나기 전에는 일반 예약 취소로 처리한다
             if (!$first || $first->status !== 'completed') $this->fail(409, 'USE_CANCEL', '1회차가 끝나기 전에는 예약 상세에서 예약을 취소해주세요.');
+            // 화면을 연 사이 금액이 바뀌었으면(청약철회 기간이 끝남 · 회차 확정 등) 새 금액을 돌려주고 다시 확인받는다
+            $quote = $this->stopQuote($p, $first, $by);
+            if (array_key_exists('expected_refund', $input) && (int) $input['expected_refund'] !== $quote['refund']) {
+                $this->fail(409, 'STOP_AMOUNT_CHANGED', '중단 금액이 바뀌었어요. 다시 확인해주세요.', ['quote' => ['by' => $by] + $quote]);
+            }
+            // 가상계좌 · 계좌이체로 낸 돈은 계좌로 돌려준다: 사람이 중단할 때는 계좌를 받는다(자동 해지 · 자격 철회는 계좌 없이 만들고 운영이 받는다)
+            $account = is_array($input['account'] ?? null) ? $input['account'] : null;
+            if ($viewer !== null && $quote['needs_account'] && ($err = Refunds::validateAccount($account))) $this->fail(422, 'REFUND_ACCOUNT', $err);
             // 해 놓은 회차는 먼저 확정(실제로 시술한 회차는 고객 사유와 무관하게 작가 몫)
             foreach ($this->db()->table('starttoo_rsv_reservations')->where('project_id', $p->id)->where('session_status', 'awaiting_confirm')->pluck('id') as $id) {
                 $this->confirmSession((int) $id, 'system');
@@ -302,7 +380,7 @@ class ReservationProjects
             foreach ($this->db()->table('starttoo_pay_payments')->where('reservation_id', $first->id)->where('status', 'paid')->orderBy('kind')->get() as $pay) { // balance → deposit 순
                 if ($left <= 0) break;
                 $part = min($left, (int) $pay->amount);
-                app(Refunds::class)->create($pay, $part, 0, 'box_' . $by);
+                app(Refunds::class)->create($pay, $part, 0, 'box_' . $by, in_array($pay->method, self::ACCOUNT_METHODS, true) ? $account : null);
                 // 작가 사유 중단(작가 취소 · 자격 박탈): 환불 결제 수수료는 작가 차감 줄(금액은 대사 후 확정)
                 if ($by === 'artist' && $part > 0) {
                     app(SettlementLedger::class)->add($last, 'deduct', 0, 0, [(int) $pay->id],
@@ -513,8 +591,8 @@ class ReservationProjects
         app(Consultations::class)->systemMessage((int) $room, $actor, $body, ['event' => 'rsv_' . $event, 'reservation_id' => (int) $r->id]);
     }
 
-    private function fail(int $status, string $code, string $message): never
+    private function fail(int $status, string $code, string $message, array $extra = []): never
     {
-        throw new HttpResponseException(response()->json(['code' => $code, 'message' => $message], $status));
+        throw new HttpResponseException(response()->json(['code' => $code, 'message' => $message] + $extra, $status));
     }
 }
