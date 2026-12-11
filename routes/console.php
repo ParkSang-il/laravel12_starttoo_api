@@ -89,6 +89,48 @@ Artisan::command('starttoo:search-logs-prune', function () {
 });
 \Illuminate\Support\Facades\Schedule::command('starttoo:search-logs-prune')->dailyAt('04:40')->withoutOverlapping(30);
 
+// 채팅 감지 기록: 3년 보관 후 삭제(처리방침 제2조 표 「채팅 감지 기록」 · 소비자 분쟁처리 기록 기준)
+Artisan::command('starttoo:chat-detections-prune', function () {
+    $n = app(ProjectDatabase::class)->run('starttoo', function () {
+        $db = app(ProjectDatabase::class)->database();
+        $cut = now()->subYears(3);
+        $d = $db->table('starttoo_chat_detections')->where('created_at', '<', $cut)->delete();
+        $c = $db->table('starttoo_chat_detection_cases')->where('status', 'resolved')->where('resolved_at', '<', $cut)->delete();
+        return $d + $c;
+    });
+    $this->info("deleted {$n}");
+    return 0;
+});
+\Illuminate\Support\Facades\Schedule::command('starttoo:chat-detections-prune')->dailyAt('04:50')->withoutOverlapping(30);
+
+// 베타 직전 초기화(회원 · 회원 데이터 · 저장소 파일). 기본은 미리보기.
+// 실행: --execute --backup=<백업 파일 경로> --confirm=BETA-WIPE 세 가지를 모두 줘야 지운다.
+Artisan::command('starttoo:beta-wipe {--execute} {--backup=} {--confirm=}', function () {
+    return app(ProjectDatabase::class)->run('starttoo', function () {
+        $w = app(\App\Services\Starttoo\BetaWipe::class);
+        $tables = $w->wipeTables();
+        $this->info('남기는 테이블: '.implode(', ', \App\Services\Starttoo\BetaWipe::KEEP));
+        $this->table(['비울 테이블', '현재 건수'], collect($tables)->map(fn ($n, $t) => [$t, $n])->values()->all());
+        $this->info('비울 테이블 '.count($tables).'개, 지울 행 '.array_sum($tables).'건');
+        $plan = $w->storagePlan();
+        $local = $w->localPlan();
+        $this->info('저장소: 지울 파일 '.count($plan['delete']).'개 · 남길 파일 '.$plan['keep'].'개('.implode(', ', \App\Services\Starttoo\BetaWipe::STORAGE_PREFIXES).') · 로컬 '.count($local).'개');
+
+        if (!$this->option('execute')) { $this->warn('미리보기만 했어요. 지우지 않았습니다.'); return 0; }
+        $backup = (string) $this->option('backup');
+        if ($backup === '' || !is_file($backup) || filesize($backup) < 1024) { $this->error('--backup 에 DB 백업 파일 경로를 주세요(1KB 이상 파일이어야 해요).'); return 1; }
+        if ($this->option('confirm') !== 'BETA-WIPE') { $this->error('--confirm=BETA-WIPE 를 함께 주세요.'); return 1; }
+
+        $result = $w->execute(fn ($m) => $this->line($m));
+        $bad = array_filter($result['tables'], fn ($n) => $n !== 0);
+        $this->table(['테이블', '남은 건수'], collect($result['tables'])->map(fn ($n, $t) => [$t, $n])->values()->all());
+        $this->info('남은 파일: '.$result['files_left'].'개');
+        if ($bad || $result['files_left'] > 0) { $this->error('0건이 아닌 곳이 있어요: '.implode(', ', array_keys($bad))); return 1; }
+        $this->info('모든 테이블 0건 · 파일 0개 확인');
+        return 0;
+    });
+});
+
 // 금칙어 목록 파일(resources/starttoo/banned-words.txt)을 다시 넣는다(이미 있는 단어는 건너뜀, 콘솔에서 지운 것도 다시 들어간다)
 Artisan::command('starttoo:banned-words-import', function () {
     $lines = file(resource_path('starttoo/banned-words.txt'), FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [];
