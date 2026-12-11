@@ -11,6 +11,7 @@ use App\Http\Controllers\Admin\AdminController;
 use App\Http\Controllers\Admin\AdminFeaturesController;
 use App\Http\Controllers\Admin\AdminInquiryController;
 use App\Http\Controllers\Admin\AdminModerationController;
+use App\Http\Controllers\Admin\AdminReservationController;
 use App\Http\Controllers\Admin\AdminSearchTagsController;
 use Illuminate\Support\Facades\Route;
 
@@ -63,8 +64,16 @@ Route::prefix('admin')->name('admin.')->group(function () {
         Route::get('reports', [AdminModerationController::class, 'reports'])->name('reports');
         Route::post('reports/{id}/resolve', [AdminModerationController::class, 'resolveReport'])->whereNumber('id')->name('reports.resolve');
 
-        Route::get('payments', [AdminController::class, 'payments'])->name('payments');
-        Route::get('payments/export', [AdminController::class, 'exportPayments'])->name('payments.export');
+        // 예약 · 정산: 예약 · 결제 목록 · 예약 상세 · 규칙값 · 휴일(디자인 AdminPayments · AdminRsvDetail · AdminRules)
+        Route::get('payments', [AdminReservationController::class, 'index'])->name('payments');
+        Route::get('payments/export', [AdminReservationController::class, 'export'])->name('payments.export');
+        // 예약 상세(사이드바 「예약 · 결제」가 켜지도록 payments.* 이름)
+        Route::get('payments/{id}', [AdminReservationController::class, 'show'])->whereNumber('id')->name('payments.show');
+        Route::get('rules', [AdminReservationController::class, 'rules'])->name('rules');
+        Route::post('rules', [AdminReservationController::class, 'saveRules'])->name('rules.save');
+        Route::post('rules/holidays', [AdminReservationController::class, 'addHoliday'])->name('rules.holidays.add');
+        Route::post('rules/holidays/today', [AdminReservationController::class, 'closeToday'])->name('rules.holidays.today');
+        Route::post('rules/holidays/{id}/delete', [AdminReservationController::class, 'removeHoliday'])->whereNumber('id')->name('rules.holidays.delete');
 
         Route::get('ads', [AdminController::class, 'ads'])->name('ads');
         Route::post('ads/{id}/toggle', [AdminController::class, 'toggleAd'])->whereNumber('id')->name('ads.toggle');
@@ -102,14 +111,9 @@ Route::prefix('admin')->name('admin.')->group(function () {
         Route::get('ad-sales/contracts/{id}/cert', [AdminAdSalesController::class, 'cert'])->whereNumber('id')->name('ad-sales.cert');
         Route::post('ad-sales/advertisers/{id}/link', [AdminAdSalesController::class, 'advertiserLink'])->whereNumber('id')->name('ad-sales.advertiser.link');
 
-        Route::get('reservations/{id}', [AdminController::class, 'reservation'])->whereNumber('id')->name('reservations.show');
         Route::get('settings', [AdminController::class, 'settings'])->name('settings');
         Route::get('settings/logs/export', [AdminController::class, 'exportLogs'])->name('settings.logs.export');
         Route::post('settings/policies/{id}', [AdminController::class, 'togglePolicy'])->name('settings.policy');
-        // 예약 · 결제 · 정산 Phase 0: 규칙값(M-SYS-02) · 휴일(M-SYS-01)
-        Route::post('settings/rules', [AdminController::class, 'saveRule'])->name('settings.rules');
-        Route::post('settings/holidays', [AdminController::class, 'addHoliday'])->name('settings.holidays.add');
-        Route::post('settings/holidays/{id}/delete', [AdminController::class, 'removeHoliday'])->whereNumber('id')->name('settings.holidays.delete');
 
         // M-10 ~ M-13 AI 서비스
         Route::get('ai/usage', [AdminAiController::class, 'usage'])->name('ai-usage');

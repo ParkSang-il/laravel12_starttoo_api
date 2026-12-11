@@ -25,8 +25,12 @@
       ['route' => 'admin.notices', 'label' => '공지 · 배너 · FAQ', 'badge' => null, 'icon' => '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4h16v16H4zM8 9h8M8 13h8M8 17h5"/></svg>'],
       ['route' => 'admin.features', 'label' => '특집 관리', 'badge' => $badges['features'] ?? null, 'icon' => '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h11v14H4zM15 8h5v11h-5M7 9h5M7 13h5"/></svg>'],
     ]],
-    ['label' => '비즈니스', 'items' => [
+    // 예약 · 정산(디자인): 예약 · 결제, 규칙값 · 휴일. 오늘 처리할 일 · 정산 · 대사 · 판정 · 약관은 각 Phase 에서 추가
+    ['label' => '예약 · 정산', 'items' => [
       ['route' => 'admin.payments', 'label' => '예약 · 결제', 'badge' => $new['payments'] ?: null, 'icon' => '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5h18v16H3zM3 10h18M8 3v4M16 3v4"/></svg>'],
+      ['route' => 'admin.rules', 'label' => '규칙값 · 휴일', 'badge' => null, 'icon' => '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M14 4v4M8 10v4M16 16v4"/></svg>'],
+    ]],
+    ['label' => '비즈니스', 'items' => [
       ['route' => 'admin.ads', 'label' => '광고 · 프리미엄', 'badge' => $new['ads'] ?: null, 'icon' => '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 10v4h3l6 4V6L7 10zM17 9a4 4 0 0 1 0 6"/></svg>'],
       ['route' => 'admin.ad-sales', 'label' => '광고 문의 · 계약', 'badge' => $new['adSales'] ?: null, 'icon' => '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 3h10l4 4v14H3V3zM7 3v5h10M8 13h8M8 17h5"/></svg>'],
     ]],

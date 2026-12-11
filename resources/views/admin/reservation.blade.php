@@ -1,86 +1,99 @@
 @extends('admin.layouts.app')
-@section('title', '결제 예약 ' . $r['id'])
+@section('title', $title)
 @section('content')
 
+  {{-- 디자인 AdminRsvDetail. 「채팅 열람(사유 필요)」 · 「예외 조치」 버튼은 그 기능(Phase 2 · 4)과 함께 붙인다 --}}
   <div style="flex: 999 1 560px; min-width: 0; padding: 28px clamp(16px, 3vw, 40px) 48px; box-sizing: border-box; display: flex; flex-direction: column; gap: 24px">
     <header style="display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px">
       <div style="display: flex; flex-direction: column; gap: 6px">
-        <a href="{{ route('admin.payments', ['section' => '결제 예약']) }}" class="btn-a" style="font-size: 13px; color: #66625B">← 결제 예약 목록</a>
-        <h1 style="margin: 0; font-size: 26px; font-weight: 900; letter-spacing: -0.5px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap">{{ $r['id'] }} <span style="{{ $r['pill'] }}">{{ $r['state'] }}</span></h1>
-        <p style="margin: 0; font-size: 14px; color: #66625B">{{ $r['subject'] }} · {{ $r['payType'] }}</p>
+        <a href="{{ route('admin.payments') }}" class="btn-a" style="font-size: 13px; color: #66625B">← 예약 · 결제</a>
+        <h1 style="margin: 0; font-size: 26px; font-weight: 900; letter-spacing: -0.5px">{{ $title }}</h1>
+        <p style="margin: 0; font-size: 14px; color: #66625B">{{ $sub }}</p>
       </div>
     </header>
 
-    <section style="background: #FFFFFF; border: 1px solid #E4E0D8; border-radius: 16px; padding: 20px; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); gap: 16px">
-      @foreach ([
-        ['고객', $r['customer'], $r['customerHref']], ['작가', $r['artist'], $r['artistHref']], ['시술 일시', $r['when'], null], ['상담', $r['room'], null],
-        ['총액', $r['total'], null], ['예약금', $r['deposit'], null], ['잔금', $r['balance'], null], ['수수료율', $r['fee'], null],
-        ['예약 확정', $r['confirmed'], null], ['예약 확인서 발송', $r['receipt'], null],
-      ] as [$label, $value, $href])
-        <div style="display: flex; flex-direction: column; gap: 4px; min-width: 0">
-          <span style="font-size: 12px; color: #66625B">{{ $label }}</span>
-          @if ($href)
-            <a href="{{ $href }}" style="font-size: 15px; font-weight: 700; color: #141413; text-decoration: underline; text-underline-offset: 3px">{{ $value }}</a>
-          @else
-            <span style="font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums">{{ $value }}</span>
-          @endif
+    <section style="display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-start">
+      <div style="flex: 3 1 640px; min-width: 0; display: flex; flex-direction: column; gap: 14px">
+        <div style="background: #FFFFFF; border: 1px solid #E4E0D8; border-radius: 16px; padding: 18px; display: flex; flex-direction: column; gap: 14px">
+          <div style="display: flex; align-items: center; justify-content: space-between"><h2 style="margin: 0; font-size: 17px; font-weight: 700">상태 타임라인</h2><span style="{{ $stPill }}">{{ $state }}</span></div>
+          @foreach ($timeline as $t)
+            <div style="display: grid; grid-template-columns: 120px 1fr 140px; gap: 12px; font-size: 13px; padding-bottom: 10px; border-bottom: 1px solid #F0EDE7"><span style="color: #66625B">{{ $t['at'] }}</span><span><strong>{{ $t['move'] }}</strong> <span style="color: #66625B">· {{ $t['why'] }}</span></span><span style="text-align: right; color: #66625B">{{ $t['who'] }}</span></div>
+          @endforeach
         </div>
-      @endforeach
-    </section>
 
-    <section style="background: #FFFFFF; border: 1px solid #E4E0D8; border-radius: 16px; overflow: hidden">
-      <h2 style="margin: 0; padding: 16px 20px; font-size: 17px; font-weight: 700; border-bottom: 1px solid #E4E0D8">결제</h2>
-      <div style="overflow-x: auto">
-        <table style="width: 100%; min-width: 900px; border-collapse: collapse">
-          <thead><tr>@foreach (['결제 ID', '구분', '수단', '금액', '상태', '결제 시각', '고지 동의', '사유'] as $h)<th style="text-align: left; padding: 12px 16px; font-size: 12px; color: #66625B; border-bottom: 1px solid #E4E0D8; white-space: nowrap">{{ $h }}</th>@endforeach</tr></thead>
-          <tbody>
-            @forelse ($payments as $p)
-              <tr>
-                <td style="padding: 14px 16px; font-size: 13px; border-bottom: 1px solid #F0EDE7; white-space: nowrap; color: #66625B">{{ $p['order'] }}</td>
-                <td style="padding: 14px 16px; font-size: 14px; border-bottom: 1px solid #F0EDE7; white-space: nowrap">{{ $p['kind'] }}</td>
-                <td style="padding: 14px 16px; font-size: 14px; border-bottom: 1px solid #F0EDE7; white-space: nowrap">{{ $p['method'] }}</td>
-                <td style="padding: 14px 16px; font-size: 14px; border-bottom: 1px solid #F0EDE7; white-space: nowrap; font-variant-numeric: tabular-nums">{{ $p['amount'] }}</td>
-                <td style="padding: 14px 16px; font-size: 14px; border-bottom: 1px solid #F0EDE7; white-space: nowrap"><span style="{{ $p['pill'] }}">{{ $p['state'] }}</span></td>
-                <td style="padding: 14px 16px; font-size: 14px; border-bottom: 1px solid #F0EDE7; white-space: nowrap; font-variant-numeric: tabular-nums">{{ $p['paid'] }}</td>
-                <td style="padding: 14px 16px; font-size: 13px; border-bottom: 1px solid #F0EDE7; white-space: nowrap; color: #66625B">{{ $p['consent'] }}</td>
-                <td style="padding: 14px 16px; font-size: 13px; border-bottom: 1px solid #F0EDE7; white-space: nowrap; color: #66625B">{{ $p['reason'] }}</td>
-              </tr>
-            @empty
-              <tr><td colspan="8" style="padding: 28px 16px; font-size: 14px; color: #66625B; text-align: center">결제가 없어요.</td></tr>
-            @endforelse
-          </tbody>
-        </table>
-      </div>
-    </section>
-
-    <section style="background: #FFFFFF; border: 1px solid #E4E0D8; border-radius: 16px; overflow: hidden">
-      <h2 style="margin: 0; padding: 16px 20px; font-size: 17px; font-weight: 700; border-bottom: 1px solid #E4E0D8">상태 이력</h2>
-      <div style="overflow-x: auto">
-        <table style="width: 100%; min-width: 640px; border-collapse: collapse">
-          <thead><tr>@foreach (['시각', '변경', '원인', '처리자'] as $h)<th style="text-align: left; padding: 12px 16px; font-size: 12px; color: #66625B; border-bottom: 1px solid #E4E0D8; white-space: nowrap">{{ $h }}</th>@endforeach</tr></thead>
-          <tbody>
-            @foreach ($events as $e)
-              <tr>
-                <td style="padding: 14px 16px; font-size: 14px; border-bottom: 1px solid #F0EDE7; white-space: nowrap; font-variant-numeric: tabular-nums; color: #66625B">{{ $e['at'] }}</td>
-                <td style="padding: 14px 16px; font-size: 14px; border-bottom: 1px solid #F0EDE7; white-space: nowrap; font-weight: 700">{{ $e['change'] }}</td>
-                <td style="padding: 14px 16px; font-size: 13px; border-bottom: 1px solid #F0EDE7; white-space: nowrap; color: #66625B">{{ $e['cause'] }}</td>
-                <td style="padding: 14px 16px; font-size: 14px; border-bottom: 1px solid #F0EDE7; white-space: nowrap">{{ $e['actor'] }}</td>
-              </tr>
+        <div style="display: flex; flex-wrap: wrap; gap: 14px">
+          <div style="background: #FFFFFF; border: 1px solid #E4E0D8; border-radius: 16px; flex: 1 1 300px; padding: 18px; display: flex; flex-direction: column; gap: 10px">
+            <h2 style="margin: 0; font-size: 17px; font-weight: 700">견적 스냅샷</h2>
+            @foreach ($snap as [$k, $v])
+              <div style="display: flex; justify-content: space-between; gap: 12px; font-size: 13px"><span style="color: #66625B">{{ $k }}</span><strong style="text-align: right">{{ $v }}</strong></div>
             @endforeach
-          </tbody>
-        </table>
-      </div>
-    </section>
+          </div>
+          <div style="background: #FFFFFF; border: 1px solid #E4E0D8; border-radius: 16px; flex: 1 1 300px; padding: 18px; display: flex; flex-direction: column; gap: 10px">
+            <h2 style="margin: 0; font-size: 17px; font-weight: 700">타이머</h2>
+            @forelse ($timers as [$k, $v, $st])
+              <div style="display: flex; justify-content: space-between; gap: 12px; font-size: 13px"><span style="color: #66625B">{{ $k }}</span><strong style="text-align: right; {{ $st }}">{{ $v }}</strong></div>
+            @empty
+              <span style="font-size: 13px; color: #66625B">걸린 기한이 없어요.</span>
+            @endforelse
+          </div>
+        </div>
 
-    <section style="background: #FFFFFF; border: 1px solid #E4E0D8; border-radius: 16px; padding: 20px; display: flex; flex-direction: column; gap: 10px">
-      <h2 style="margin: 0; font-size: 17px; font-weight: 700">확정 때 저장된 규칙 · 약관</h2>
-      <p style="margin: 0; font-size: 13px; color: #66625B">이 예약은 규칙값이 바뀌어도 아래 값으로 처리돼요.</p>
-      <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); gap: 8px 16px">
-        @foreach ($rules as $rule)
-          <div style="display: flex; justify-content: space-between; gap: 8px; padding: 8px 0; border-bottom: 1px solid #F0EDE7; font-size: 13px"><span style="color: #66625B">{{ $rule['label'] }}</span><span style="font-weight: 700; white-space: nowrap">{{ $rule['value'] }}</span></div>
-        @endforeach
+        <div style="background: #FFFFFF; border: 1px solid #E4E0D8; border-radius: 16px; overflow: hidden">
+          <div style="padding: 16px 18px"><h2 style="margin: 0; font-size: 17px; font-weight: 700">결제 · 환불</h2></div>
+          <div style="overflow-x: auto">
+            <table style="width: 100%; min-width: 700px; border-collapse: collapse">
+              <thead><tr>@foreach (['시각', '구분', '수단', '금액', '결제 키', '상태'] as $h)<th style="text-align: left; padding: 12px 16px; font-size: 12px; color: #66625B; border-bottom: 1px solid #E4E0D8; white-space: nowrap">{{ $h }}</th>@endforeach</tr></thead>
+              <tbody>
+                @forelse ($pays as $p)
+                  <tr>
+                    <td style="padding: 14px 16px; font-size: 14px; border-bottom: 1px solid #F0EDE7; white-space: nowrap">{{ $p['at'] }}</td>
+                    <td style="padding: 14px 16px; font-size: 14px; border-bottom: 1px solid #F0EDE7; white-space: nowrap; font-weight: 700">{{ $p['kind'] }}</td>
+                    <td style="padding: 14px 16px; font-size: 14px; border-bottom: 1px solid #F0EDE7; white-space: nowrap">{{ $p['method'] }}</td>
+                    <td style="padding: 14px 16px; font-size: 14px; border-bottom: 1px solid #F0EDE7; white-space: nowrap; font-weight: 700">{{ $p['amt'] }}</td>
+                    <td style="padding: 14px 16px; border-bottom: 1px solid #F0EDE7; white-space: nowrap; font-family: monospace; font-size: 12px; color: #66625B">{{ $p['key'] }}</td>
+                    <td style="padding: 14px 16px; font-size: 14px; border-bottom: 1px solid #F0EDE7; white-space: nowrap"><span style="{{ $p['pill'] }}">{{ $p['state'] }}</span></td>
+                  </tr>
+                @empty
+                  <tr><td colspan="6" style="padding: 28px 16px; font-size: 14px; color: #66625B; text-align: center">결제 기록이 없어요.</td></tr>
+                @endforelse
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div style="background: #FFFFFF; border: 1px solid #E4E0D8; border-radius: 16px; overflow: hidden">
+          <div style="padding: 16px 18px"><h2 style="margin: 0; font-size: 17px; font-weight: 700">정산 줄</h2></div>
+          <div style="overflow-x: auto">
+            <table style="width: 100%; min-width: 700px; border-collapse: collapse">
+              <thead><tr>@foreach (['유형', 'gross', '수수료', 'PG', 'net', '지급 기한', '상태'] as $h)<th style="text-align: left; padding: 12px 16px; font-size: 12px; color: #66625B; border-bottom: 1px solid #E4E0D8; white-space: nowrap">{{ $h }}</th>@endforeach</tr></thead>
+              <tbody>
+                @forelse ($lines as $e)
+                  <tr>
+                    <td style="padding: 14px 16px; font-size: 14px; border-bottom: 1px solid #F0EDE7; white-space: nowrap; font-weight: 700">{{ $e['kind'] }}</td>
+                    <td style="padding: 14px 16px; font-size: 14px; border-bottom: 1px solid #F0EDE7; white-space: nowrap">{{ $e['gross'] }}</td>
+                    <td style="padding: 14px 16px; font-size: 14px; border-bottom: 1px solid #F0EDE7; white-space: nowrap">{{ $e['fee'] }}</td>
+                    <td style="padding: 14px 16px; font-size: 14px; border-bottom: 1px solid #F0EDE7; white-space: nowrap">{{ $e['pg'] }}</td>
+                    <td style="padding: 14px 16px; font-size: 14px; border-bottom: 1px solid #F0EDE7; white-space: nowrap; font-weight: 700">{{ $e['net'] }}</td>
+                    <td style="padding: 14px 16px; font-size: 14px; border-bottom: 1px solid #F0EDE7; white-space: nowrap">{{ $e['due'] }}</td>
+                    <td style="padding: 14px 16px; font-size: 14px; border-bottom: 1px solid #F0EDE7; white-space: nowrap"><span style="{{ $e['pill'] }}">{{ $e['state'] }}</span></td>
+                  </tr>
+                @empty
+                  <tr><td colspan="7" style="padding: 28px 16px; font-size: 14px; color: #66625B; text-align: center">정산 줄은 시술 완료 뒤에 생겨요.</td></tr>
+                @endforelse
+              </tbody>
+            </table>
+          </div>
+        </div>
       </div>
-      <p style="margin: 6px 0 0; font-size: 13px; color: #66625B">약관 버전: {{ $policies ? implode(' · ', $policies) : '-' }}</p>
+
+      <aside style="background: #FFFFFF; border: 1px solid #E4E0D8; border-radius: 16px; flex: 1 1 300px; min-width: 0; padding: 18px; display: flex; flex-direction: column; gap: 12px; align-self: stretch">
+        <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px"><h2 style="margin: 0; font-size: 17px; font-weight: 700">관련 약관</h2><span style="{{ \App\Support\AdminUi::pill('amber') }}">{{ $verLabel }}</span></div>
+        @forelse ($clauses as $c)
+          <div style="padding: 12px; border-radius: 12px; background: #F7F5F1; display: flex; flex-direction: column; gap: 6px"><span style="font-size: 12px; font-weight: 700; color: #A3301A">{{ $c['key'] }}</span><strong style="font-size: 14px">{{ $c['title'] }}</strong><span style="font-size: 13px; line-height: 1.6; color: #3A3731">{{ $c['body'] }}</span></div>
+        @empty
+          <span style="font-size: 13px; line-height: 1.6; color: #66625B">약관 버전과 조항 연결이 등록되면 이 예약에 적용된 조항이 여기에 나와요.</span>
+        @endforelse
+      </aside>
     </section>
   </div>
 @endsection

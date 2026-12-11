@@ -206,7 +206,9 @@ final class AdminUi
                 'reports' => $count('starttoo_reports'),
                 'chats' => $count('starttoo_consultations'),
                 'inquiries' => $schema->hasTable('starttoo_inquiries') ? $count('starttoo_inquiries') : 0,
-                'payments' => $count('starttoo_bookings'),
+                // 예약 · 결제: 오늘 생긴 결제 예약(입금 대기 포함) + 이전 방식 예약 요청
+                'payments' => $count('starttoo_bookings')
+                    + ($schema->hasTable('starttoo_rsv_reservations') ? $count('starttoo_rsv_reservations') : 0),
                 'ads' => $db->table('starttoo_ads')->whereNotNull('product')->where('created_at', '>=', $since)->count(),
                 'adSales' => $schema->hasTable('starttoo_ad_inquiries') ? $count('starttoo_ad_inquiries') : 0,
                 // 중고거래 관리: 오늘 새로 올라온 판매 글
