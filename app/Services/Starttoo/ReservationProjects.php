@@ -333,14 +333,15 @@ class ReservationProjects
     }
 
     /** 미예약 타이머: 마지막 회차 + 80일(미리 알림) · 90일(알림) · 104일(해지). 일수는 계약 때 값 */
-    private function scheduleIdle(int $projectId): void
+    /** 미예약 알림 · 해지 타이머를 $from(기본 지금 = 마지막 회차 끝) 기준으로 다시 건다. 관리자 기한 변경도 쓴다 */
+    public function scheduleIdle(int $projectId, ?Carbon $from = null): void
     {
         $timers = app(Timers::class);
         $timers->cancel('box_idle', 'project', $projectId);
         $first = $this->firstSession($projectId);
         $idle = $this->snapRule($first, 'box.idle_days');
         $grace = $this->snapRule($first, 'box.idle_grace_days');
-        $now = now();
+        $now = $from ?? now();
         foreach ([['pre', $idle - 10], ['notice', $idle], ['terminate', $idle + $grace]] as [$stage, $days]) {
             $timers->schedule('box_idle', 'project', $projectId, $now->copy()->addDays(max(1, $days)), ['stage' => $stage, 'from' => $now->timestamp], $stage . $now->timestamp);
         }

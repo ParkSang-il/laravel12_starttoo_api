@@ -111,6 +111,28 @@ Artisan::command('starttoo:points-expire-notice', function () {
 });
 \Illuminate\Support\Facades\Schedule::command('starttoo:points-expire-notice')->dailyAt('11:00')->withoutOverlapping(30);
 
+// 한 번만: 이 수정 전에 시술 전 취소된 예약의 상담 건이 「예약 확정」으로 남은 것을 「상담 중」으로(ReservationStates::reopenCase 와 같은 규칙)
+Artisan::command('starttoo:reopen-cancelled-cases {--execute}', function () {
+    return app(ProjectDatabase::class)->run('starttoo', function () {
+        $db = app(ProjectDatabase::class)->database();
+        $rows = $db->table('starttoo_rsv_reservations as r')->join('starttoo_quotes as q', 'q.id', '=', 'r.quote_id')
+            ->join('starttoo_consultation_cases as c', 'c.id', '=', 'q.case_id')
+            ->whereIn('r.status', \App\Services\Starttoo\ReservationStates::CANCELLED)->where('c.status', 'booked')
+            ->get(['r.id as rid', 'r.status', 'c.id as case_id', 'q.consultation_id']);
+        // 같은 건에 더 최근의 살아 있는 예약이 있으면 건드리지 않는다
+        $rows = $rows->filter(fn ($x) => !$db->table('starttoo_rsv_reservations as r')->join('starttoo_quotes as q', 'q.id', '=', 'r.quote_id')
+            ->where('q.case_id', $x->case_id)->whereNotIn('r.status', \App\Services\Starttoo\ReservationStates::CANCELLED)->exists());
+        $this->table(['예약', '상태', '상담 건', '상담방'], $rows->map(fn ($x) => [$x->rid, $x->status, $x->case_id, $x->consultation_id])->all());
+        if (!$this->option('execute')) { $this->warn('미리보기예요. 바꾸려면 --execute'); return 0; }
+        foreach ($rows->unique('case_id') as $x) {
+            $db->table('starttoo_consultation_cases')->where('id', $x->case_id)->where('status', 'booked')->update(['status' => 'consulting', 'updated_at' => now()]);
+            $db->table('starttoo_consultations')->where('id', $x->consultation_id)->where('current_case_id', $x->case_id)->update(['status' => 'consulting']);
+        }
+        $this->info('되돌림 '.$rows->unique('case_id')->count().'건');
+        return 0;
+    });
+});
+
 // 기기 실확인용(2026-12-11 결정 9-2): 테스트 고객 1명 = 본인인증 완료(만 19세 이상), 테스트 작가 1명 = 판매자 승인 · 계좌 확인 완료.
 // 회원 번호 또는 닉네임. 기본은 미리보기, --execute 로 기록한다. 기록은 provider='test' 로 남고 베타 전체 삭제(starttoo:beta-wipe) 대상이다.
 // 지급대행 셀러 번호는 가짜(test-작가번호)라 실제 지급은 되지 않는다(결제 · 잔금 · 노쇼 · 박스페이 해지 확인용).

@@ -329,6 +329,8 @@ class Reservations
                 'points_available' => app(Points::class)->available($viewer),
                 'points_max' => app(Points::class)->maxFor($viewer, (int) $q->deposit)],
             'cancel_policy' => $this->cancelTable($start, now()),
+            // 일정 변경 요청 마감(시술 − reschedule.before_hours). 이미 지났으면 앱이 「일정 변경 불가」
+            'change_deadline' => $start->copy()->subHours($this->rules()->int('reschedule.before_hours') ?: 24)->toIso8601String(),
             'seller' => $this->seller((int) $q->artist_id),
             'notices' => $this->notices(),
             // 결제 전 본인확인 · 만 19세 확인 상태(identity_required · underage 이면 앱이 본인인증을 연다)

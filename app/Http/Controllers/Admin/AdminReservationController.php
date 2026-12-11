@@ -302,8 +302,33 @@ class AdminReservationController extends AdminBaseController
             }
         }
 
+        // 기한 변경 패널(M-ADJ-01): 지금 값 · 걸려 있는 작업 시각
+        $adjust = null;
+        if ($this->can($request, 'case.decide')) {
+            $project = $r->project_id ? $db->table('starttoo_rsv_projects')->where('id', $r->project_id)->first() : null;
+            $local = fn ($v) => $v ? Carbon::parse($v)->format('Y-m-d\TH:i') : '';
+            $jobs = [];
+            foreach (self::ADJUST_JOBS as $key => $label) {
+                [$kind, $type, $stage] = \App\Services\Starttoo\ReservationAdjust::RUNNABLE[$key];
+                if ($type === 'project' && !$project) continue;
+                if ($key === 'box_session_confirm' && !$r->project_id) continue;
+                $tq = $db->table('starttoo_timers')->where('kind', $kind)->where('subject_type', $type)
+                    ->where('subject_id', $type === 'project' ? $project->id : $r->id)->where('status', 'pending');
+                if ($stage) $tq->where('payload', 'like', '%"stage":"' . $stage . '"%');
+                $due = $tq->min('due_at');
+                $jobs[] = ['key' => $key, 'label' => $label, 'due' => $due ? Ui::date($due, 'm.d H:i') : '걸린 작업 없음(실행하면 지금 하나 걸고 처리)'];
+            }
+            $adjust = [
+                'starts_at' => $local($r->starts_at), 'ends_at' => $local($r->ends_at), 'terminal' => in_array($r->status, ReservationStates::TERMINAL, true),
+                'jobs' => $jobs,
+                'project' => $project ? ['id' => (int) $project->id, 'status' => $project->status,
+                    'last_session_at' => $local($project->last_session_at), 'idle_notified_at' => $local($project->idle_notified_at)] : null,
+            ];
+        }
+
         $this->audit($request, '결제', '예약 상세 열람', 'R-' . $id);
         return view('admin.reservation', [
+            'adjust' => $adjust, 'rid' => (int) $r->id,
             'title' => '예약 R-' . $r->id,
             'sub' => implode(' · ', array_filter([
                 self::PAY_TYPE[$r->pay_type] ?? $r->pay_type,
@@ -458,6 +483,67 @@ class AdminReservationController extends AdminBaseController
             return back()->withErrors(['case' => $e->getResponse()->getData(true)['message'] ?? '연장하지 못했어요.']);
         }
         return back()->with('status', '판정 기한을 ' . $due->format('m.d') . '까지 늘렸어요.');
+    }
+
+    // ================================================================ 기한 변경(기획 F13 M-ADJ-01). 사유 필수 · 감사 로그
+
+    private const ADJUST_JOBS = ['balance_due' => '잔금 기한 처리(미결제 종료)', 'noshow_appeal' => '노쇼 이의 기한 처리(노쇼 확정)',
+        'box_session_confirm' => '박스페이 회차 자동 확정', 'box_finish_confirm' => '박스페이 작품 완성 자동 확인',
+        'box_idle_notice' => '박스페이 미예약 알림', 'box_idle_terminate' => '박스페이 미예약 해지'];
+
+    public function adjustSchedule(Request $request, int $id): RedirectResponse
+    {
+        $this->need($request, 'case.decide');
+        $data = $request->validate([
+            'starts_at' => ['required', 'date'], 'ends_at' => ['nullable', 'date'], 'reason' => ['required', 'string', 'min:2', 'max:300'],
+        ], ['reason.required' => '사유를 입력해주세요.', 'starts_at.required' => '시작 시각을 입력해주세요.']);
+        try {
+            $changes = app(\App\Services\Starttoo\ReservationAdjust::class)->moveSchedule($id, Carbon::parse($data['starts_at']),
+                ($data['ends_at'] ?? null) ? Carbon::parse($data['ends_at']) : null);
+        } catch (\InvalidArgumentException $e) {
+            return back()->withErrors(['adjust' => $e->getMessage()])->withInput();
+        }
+        $this->audit($request, '결제', '기한 변경 · 예약 시각', 'R-' . $id, $changes + ['reason' => trim($data['reason'])]);
+        return back()->with('status', '예약 시각을 옮겼어요. 일정 변경 마감 · 노쇼 · 잔금 기한도 같이 옮겼어요(타이머 ' . $changes['timers_shifted'] . '개).');
+    }
+
+    public function adjustRun(Request $request, int $id): RedirectResponse
+    {
+        $this->need($request, 'case.decide');
+        $data = $request->validate([
+            'job' => ['required', 'in:' . implode(',', array_keys(self::ADJUST_JOBS))], 'reason' => ['required', 'string', 'min:2', 'max:300'],
+        ], ['reason.required' => '사유를 입력해주세요.']);
+        try {
+            $res = app(\App\Services\Starttoo\ReservationAdjust::class)->runNow($id, $data['job']);
+        } catch (\InvalidArgumentException $e) {
+            return back()->withErrors(['adjust' => $e->getMessage()]);
+        }
+        $this->audit($request, '결제', '기한 변경 · 작업 바로 실행', 'R-' . $id . ' · ' . self::ADJUST_JOBS[$data['job']], $res + ['reason' => trim($data['reason'])]);
+        $label = self::ADJUST_JOBS[$data['job']];
+        return match ($res['result']) {
+            'done' => back()->with('status', "{$label}: 실행했어요(상태 " . $res['status_before'] . ' → ' . $res['status_after'] . '). 조건이 안 맞으면 처리기가 그대로 둬요.'),
+            'failed' => back()->withErrors(['adjust' => "{$label}: 실행하지 못했어요 · " . ($res['error'] ?? '')]),
+            default => back()->withErrors(['adjust' => "{$label}: 다른 작업자가 처리 중이에요. 잠시 뒤 확인해주세요."]),
+        };
+    }
+
+    public function adjustProject(Request $request, int $id): RedirectResponse
+    {
+        $this->need($request, 'case.decide');
+        $data = $request->validate([
+            'last_session_at' => ['nullable', 'date'], 'idle_notified_at' => ['nullable', 'date'], 'clear_notified' => ['nullable', 'boolean'],
+            'reason' => ['required', 'string', 'min:2', 'max:300'],
+        ], ['reason.required' => '사유를 입력해주세요.']);
+        try {
+            $changes = app(\App\Services\Starttoo\ReservationAdjust::class)->setProjectDates($id,
+                ($data['last_session_at'] ?? null) ? Carbon::parse($data['last_session_at']) : null,
+                ($data['idle_notified_at'] ?? null) ? Carbon::parse($data['idle_notified_at']) : null,
+                (bool) ($data['clear_notified'] ?? false));
+        } catch (\InvalidArgumentException $e) {
+            return back()->withErrors(['adjust' => $e->getMessage()]);
+        }
+        $this->audit($request, '결제', '기한 변경 · 박스페이 날짜', 'R-' . $id . ' · P-' . $changes['project_id'], $changes + ['reason' => trim($data['reason'])]);
+        return back()->with('status', '박스페이 날짜를 바꿨어요.' . ($changes['idle_timers_rescheduled'] ? ' 미예약 알림 · 해지 타이머를 마지막 시술일 기준으로 다시 걸었어요.' : ''));
     }
 
     // ================================================================ 규칙값 · 휴일

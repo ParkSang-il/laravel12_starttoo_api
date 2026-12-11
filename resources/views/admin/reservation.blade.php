@@ -38,6 +38,60 @@
           </div>
         </div>
 
+        {{-- 기한 변경(기획 F13 M-ADJ-01). 모든 변경은 사유 필수 · 감사 로그에 바뀌기 전 · 뒤가 남는다. 기존 콘솔 카드 · 입력 모양을 그대로 쓴다 --}}
+        @if ($adjust)
+          @php($in = 'height: 40px; border-radius: 10px; border: 1px solid #D9D4CB; padding: 0 12px; font-size: 14px; color: #141413; background: #FFFFFF; box-sizing: border-box; width: 100%')
+          @php($lb = 'flex: 1 1 200px; display: flex; flex-direction: column; gap: 6px')
+          @php($cap = 'font-size: 12px; font-weight: 700; color: #3A3731')
+          @php($btn = 'height: 40px; padding: 0 16px; border-radius: 10px; border: none; background: #141413; color: #FFFFFF; font-size: 13px; font-weight: 700')
+          <div style="background: #FFFFFF; border: 1px solid #E4E0D8; border-radius: 16px; padding: 18px; display: flex; flex-direction: column; gap: 16px">
+            <div style="display: flex; align-items: baseline; justify-content: space-between; gap: 8px">
+              <h2 style="margin: 0; font-size: 17px; font-weight: 700">기한 변경</h2>
+              <span style="font-size: 12px; color: #66625B">사유 필수 · 감사 로그에 남아요</span>
+            </div>
+            @error('adjust')<div style="font-size: 13px; color: #A3301A">{{ $message }}</div>@enderror
+
+            @unless ($adjust['terminal'])
+              <form method="POST" action="{{ route('admin.payments.adjust.schedule', $rid) }}" style="display: flex; flex-direction: column; gap: 10px">@csrf
+                <strong style="font-size: 14px">예약 시각 옮기기</strong>
+                <span style="font-size: 12px; color: #66625B">일정 변경 마감 · 노쇼 열림은 시작 시각에서 계산되고, 잔금 기한과 걸려 있는 예약 타이머도 같은 만큼 옮겨요. 종료를 비우면 소요 시간을 그대로 둬요.</span>
+                <div style="display: flex; flex-wrap: wrap; gap: 10px">
+                  <label style="{{ $lb }}"><span style="{{ $cap }}">시작</span><input type="datetime-local" name="starts_at" value="{{ old('starts_at', $adjust['starts_at']) }}" required style="{{ $in }}"></label>
+                  <label style="{{ $lb }}"><span style="{{ $cap }}">종료</span><input type="datetime-local" name="ends_at" value="{{ old('ends_at') }}" style="{{ $in }}"></label>
+                  <label style="flex: 2 1 260px; display: flex; flex-direction: column; gap: 6px"><span style="{{ $cap }}">사유</span><input type="text" name="reason" required maxlength="300" placeholder="예: 기기 확인 · 잔금 단계 테스트" style="{{ $in }}"></label>
+                </div>
+                <div><button type="submit" style="{{ $btn }}">시각 옮기기</button></div>
+              </form>
+            @endunless
+
+            <form method="POST" action="{{ route('admin.payments.adjust.run', $rid) }}" style="display: flex; flex-direction: column; gap: 10px; padding-top: 14px; border-top: 1px solid #F0EDE7">@csrf
+              <strong style="font-size: 14px">예약 작업 지금 실행</strong>
+              <span style="font-size: 12px; color: #66625B">처리기가 상태를 다시 확인해요. 조건이 맞지 않으면(이의 대기 중 · 이미 끝남 등) 아무것도 바뀌지 않아요.</span>
+              @foreach ($adjust['jobs'] as $j)
+                <label style="display: flex; align-items: center; gap: 8px; font-size: 13px"><input type="radio" name="job" value="{{ $j['key'] }}" required> <strong>{{ $j['label'] }}</strong> <span style="color: #66625B">· {{ $j['due'] }}</span></label>
+              @endforeach
+              <div style="display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end">
+                <label style="flex: 2 1 260px; display: flex; flex-direction: column; gap: 6px"><span style="{{ $cap }}">사유</span><input type="text" name="reason" required maxlength="300" style="{{ $in }}"></label>
+                <button type="submit" style="{{ $btn }}">지금 실행</button>
+              </div>
+            </form>
+
+            @if ($adjust['project'])
+              <form method="POST" action="{{ route('admin.payments.adjust.project', $rid) }}" style="display: flex; flex-direction: column; gap: 10px; padding-top: 14px; border-top: 1px solid #F0EDE7">@csrf
+                <strong style="font-size: 14px">박스페이 날짜 · P-{{ $adjust['project']['id'] }} ({{ $adjust['project']['status'] }})</strong>
+                <span style="font-size: 12px; color: #66625B">마지막 시술일을 바꾸면 미예약 알림 · 해지 타이머를 그 날 기준으로 다시 걸어요. 해지는 「미예약 알림 시각 + 유예 일수」가 지나야 실행돼요.</span>
+                <div style="display: flex; flex-wrap: wrap; gap: 10px">
+                  <label style="{{ $lb }}"><span style="{{ $cap }}">마지막 시술일</span><input type="datetime-local" name="last_session_at" value="{{ $adjust['project']['last_session_at'] }}" style="{{ $in }}"></label>
+                  <label style="{{ $lb }}"><span style="{{ $cap }}">미예약 알림 시각</span><input type="datetime-local" name="idle_notified_at" value="{{ $adjust['project']['idle_notified_at'] }}" style="{{ $in }}"></label>
+                  <label style="flex: 2 1 260px; display: flex; flex-direction: column; gap: 6px"><span style="{{ $cap }}">사유</span><input type="text" name="reason" required maxlength="300" style="{{ $in }}"></label>
+                </div>
+                <label style="display: flex; align-items: center; gap: 8px; font-size: 13px"><input type="checkbox" name="clear_notified" value="1"> 미예약 알림 시각 지우기(알림 전 상태로)</label>
+                <div><button type="submit" style="{{ $btn }}">날짜 바꾸기</button></div>
+              </form>
+            @endif
+          </div>
+        @endif
+
         <div style="background: #FFFFFF; border: 1px solid #E4E0D8; border-radius: 16px; overflow: hidden">
           <div style="padding: 16px 18px"><h2 style="margin: 0; font-size: 17px; font-weight: 700">결제 · 환불</h2></div>
           <div style="overflow-x: auto">

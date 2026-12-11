@@ -71,6 +71,10 @@ Route::prefix('admin')->name('admin.')->group(function () {
         Route::get('payments/export', [AdminReservationController::class, 'export'])->name('payments.export');
         // 예약 상세(사이드바 「예약 · 결제」가 켜지도록 payments.* 이름)
         Route::get('payments/{id}', [AdminReservationController::class, 'show'])->whereNumber('id')->name('payments.show');
+        // 기한 변경(M-ADJ-01): 예약 시각 · 작업 바로 실행 · 박스페이 날짜
+        Route::post('payments/{id}/adjust/schedule', [AdminReservationController::class, 'adjustSchedule'])->whereNumber('id')->name('payments.adjust.schedule');
+        Route::post('payments/{id}/adjust/run', [AdminReservationController::class, 'adjustRun'])->whereNumber('id')->name('payments.adjust.run');
+        Route::post('payments/{id}/adjust/project', [AdminReservationController::class, 'adjustProject'])->whereNumber('id')->name('payments.adjust.project');
         Route::post('refunds/{id}/retry', [AdminReservationController::class, 'retryRefund'])->whereNumber('id')->name('refunds.retry');
         Route::post('refunds/{id}/delay-transfer', [AdminReservationController::class, 'transferDelay'])->whereNumber('id')->name('refunds.delay-transfer');
         Route::get('cases', [AdminReservationController::class, 'cases'])->name('cases');
