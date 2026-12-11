@@ -42,7 +42,8 @@ class ReservationStates
             'performed' => ['artist.perform'],
             'completed' => ['artist.perform_zero_balance'],
             'no_show_pending' => ['artist.no_show'],
-            'cancelled_customer' => ['customer.cancel'],
+            // 신분증 확인 불가는 고객 사유 취소(F04)
+            'cancelled_customer' => ['customer.cancel', 'artist.id_check_failed'],
             'cancelled_artist' => ['artist.cancel'],
         ],
         'no_show_pending' => [
@@ -58,7 +59,7 @@ class ReservationStates
     private const OPERATOR_TRANSITIONS = [
         'awaiting_deposit' => ['cancelled_admin'],
         'confirmed' => ['cancelled_admin', 'cancelled_artist'],
-        'no_show_pending' => ['confirmed', 'no_show'],       // 이의 인용 → 확정 복구 / 판정
+        'no_show_pending' => ['confirmed', 'no_show', 'cancelled_admin'], // 이의 인용 → 일정 재조정(확정 복구) · 전액 환불(운영 취소) / 기각
         'no_show' => ['confirmed'],                          // 노쇼 → 예약 확정 복구(F14)
         'performed' => ['cancelled_admin'],
         'balance_unpaid' => ['performed'],                   // 잔금 재요청(새 기한)

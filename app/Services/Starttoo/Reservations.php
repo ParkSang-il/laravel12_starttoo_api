@@ -72,9 +72,10 @@ class Reservations
     }
 
     /** 같은 작가의 (시작~끝)이 확정 · 입금 대기 예약이나 유효한 결제 예약 견적과 겹치면 막는다 */
-    public function assertSlotFree(int $artist, Carbon $start, Carbon $end, ?int $exceptQuote = null): void
+    public function assertSlotFree(int $artist, Carbon $start, Carbon $end, ?int $exceptQuote = null, ?int $exceptReservation = null): void
     {
         $reserved = $this->db()->table('starttoo_rsv_reservations')->where('artist_id', $artist)->whereIn('status', self::HOLDING)
+            ->when($exceptReservation, fn ($q) => $q->where('id', '!=', $exceptReservation))
             ->where('starts_at', '<', $end)->whereRaw('COALESCE(ends_at, starts_at) > ?', [$start])->exists();
         $held = $this->db()->table('starttoo_quotes')->where('artist_id', $artist)->whereNotNull('pay_type')
             ->whereNull('superseded_at')->whereNull('cancelled_at')->whereNull('reservation_id')->where('valid_until', '>', now())
@@ -97,22 +98,7 @@ class Reservations
         [$feePct, $feeReason] = $this->feeFor(now());
         $validHours = $this->rules()->int('quote.valid_hours');
         $earliest = now()->addHours($validHours);
-        $bookings = app(Bookings::class);
-        $slots = [];
-        foreach ([now(), now()->addMonthNoOverflow()] as $month) {
-            $a = $bookings->availability($viewer, $month->format('Y-m'));
-            $taken = (array) $a['taken'];
-            $day = Carbon::parse($a['month'].'-01');
-            for (; $day->format('Y-m') === $a['month'] && count($slots) < 9; $day->addDay()) {
-                if (in_array($day->dayOfWeekIso, $a['closed_weekdays'], true) || in_array($day->toDateString(), $a['closures'], true)) continue;
-                foreach ($a['start_times'] as $time) {
-                    $at = Carbon::parse($day->toDateString().' '.$time);
-                    if ($at->lte($earliest)) continue;
-                    $slots[] = ['starts_at' => $at->toIso8601String(), 'busy' => in_array($time, $taken[$day->toDateString()] ?? [], true)];
-                    if (count($slots) >= 9) break;
-                }
-            }
-        }
+        $slots = $this->suggestSlots($viewer, $earliest, 9);
         $customer = $this->db()->table('starttoo_users')->where('id', $room->customer_id)->value('nickname');
         return [
             'customer' => ['id' => (int) $room->customer_id, 'name' => $customer ?? ''],
@@ -125,6 +111,34 @@ class Reservations
             'pay_types' => self::QUOTE_PAY_TYPES,
             'slots' => $slots,
         ];
+    }
+
+    /**
+     * 작가 가용 시간(휴무 요일 · 특정 휴무일 · 시작 가능 시간) 중 $earliest 이후 가까운 시간 $count 개.
+     * 이미 잡힌 시간은 busy=true. $exceptReservation 의 시간은 비어 있는 것으로 본다(일정 변경 때 자기 예약).
+     */
+    public function suggestSlots(int $artist, Carbon $earliest, int $count, ?int $exceptReservation = null): array
+    {
+        $bookings = app(Bookings::class);
+        $own = $exceptReservation ? $this->db()->table('starttoo_rsv_reservations')->where('id', $exceptReservation)->value('starts_at') : null;
+        $ownKey = $own ? Carbon::parse($own)->format('Y-m-d H:i') : null;
+        $slots = [];
+        for ($m = 0, $month = $earliest->copy()->startOfMonth(); $m < 3 && count($slots) < $count; $m++, $month->addMonthNoOverflow()) {
+            $a = $bookings->availability($artist, $month->format('Y-m'));
+            $taken = (array) $a['taken'];
+            $day = Carbon::parse($a['month'].'-01');
+            for (; $day->format('Y-m') === $a['month'] && count($slots) < $count; $day->addDay()) {
+                if (in_array($day->dayOfWeekIso, $a['closed_weekdays'], true) || in_array($day->toDateString(), $a['closures'], true)) continue;
+                foreach ($a['start_times'] as $time) {
+                    $at = Carbon::parse($day->toDateString().' '.$time);
+                    if ($at->lte($earliest)) continue;
+                    if ($ownKey === $at->format('Y-m-d H:i')) continue;
+                    $slots[] = ['starts_at' => $at->toIso8601String(), 'busy' => in_array($time, $taken[$day->toDateString()] ?? [], true)];
+                    if (count($slots) >= $count) break;
+                }
+            }
+        }
+        return $slots;
     }
 
     /** 작가가 보낸 결제 예약 견적을 취소(결제 전만). 시간대가 풀린다 */
@@ -240,6 +254,102 @@ class Reservations
         }, 3);
     }
 
+    /**
+     * C-PAY-10 잔금 결제 준비. 작가가 잔금을 올렸으면(증액) 고객이 동의해야 적용되고,
+     * 거절하면 원래 잔금으로 결제하고 차액 분쟁 건을 자동으로 만든다(F04).
+     */
+    public function prepareBalance(int $viewer, int $reservationId, array $input): array
+    {
+        $method = (string) ($input['method'] ?? '');
+        if (!isset(self::METHODS[$method])) $this->fail(422, 'INVALID_METHOD', '결제 수단을 골라 주세요.');
+        $gateway = app(PaymentGateway::class);
+        $channel = $gateway->clientConfig()['channels'][$method] ?? null;
+        if (!$gateway->configured() || !$channel) $this->fail(503, 'PAYMENT_UNAVAILABLE', '지금은 이 결제 수단을 쓸 수 없어요.');
+
+        $result = $this->db()->transaction(function () use ($viewer, $reservationId, $input, $method, $channel, $gateway) {
+            $r = $this->db()->table('starttoo_rsv_reservations')->where('id', $reservationId)->lockForUpdate()->first();
+            if (!$r || (int) $r->customer_id !== $viewer) $this->fail(404, 'RESERVATION_NOT_FOUND', '예약을 찾을 수 없어요.');
+            if ($r->status !== 'performed') $this->fail(409, 'ALREADY_HANDLED', '결제할 잔금이 없어요.');
+            if ($r->balance_due_at && Carbon::parse($r->balance_due_at)->isPast()) $this->fail(409, 'BALANCE_DUE_PASSED', '잔금 결제 기한이 지났어요.');
+            $openVa = $this->db()->table('starttoo_pay_payments')->where('reservation_id', $r->id)->where('kind', 'balance')
+                ->where('status', 'va_issued')->where('va_due_at', '>', now())->exists();
+            if ($openVa) $this->fail(409, 'VA_PENDING', '입금 대기 중인 가상계좌가 있어요.');
+            if ($r->balance_proposed !== null) {
+                if (!array_key_exists('accept_increase', $input)) $this->fail(422, 'INCREASE_DECISION', '작가가 바꾼 잔금에 동의하는지 골라 주세요.');
+                $accept = filter_var($input['accept_increase'], FILTER_VALIDATE_BOOLEAN);
+                $this->db()->table('starttoo_rsv_reservations')->where('id', $r->id)->update(
+                    ($accept ? ['balance' => (int) $r->balance_proposed] : []) + ['balance_proposed' => null, 'updated_at' => now()]);
+                if (!$accept) {
+                    $this->db()->table('starttoo_rsv_appeals')->insert([
+                        'reservation_id' => $r->id, 'kind' => 'balance_dispute', 'user_id' => $viewer, 'reason' => 'increase_declined',
+                        'details' => '작가 증액 ' . number_format((int) $r->balance) . '원 → ' . number_format((int) $r->balance_proposed) . '원에 고객이 동의하지 않음. 사유: ' . ($r->balance_change_reason ?? '-'),
+                        'status' => 'pending', 'decide_by' => app(BusinessDays::class)->addServiceDays(now(), $this->rules()->int('ops.report_decide_days')),
+                        'created_at' => now(), 'updated_at' => now(),
+                    ]);
+                }
+                $r = $this->db()->table('starttoo_rsv_reservations')->where('id', $r->id)->first();
+            }
+            $amount = (int) $r->balance;
+            if ($amount < 100) $this->fail(422, 'BALANCE_TOO_SMALL', '결제할 잔금이 너무 적어요. 작가에게 문의해 주세요.');
+            $attempt = (int) $this->db()->table('starttoo_pay_payments')->where('reservation_id', $r->id)->where('kind', 'balance')->count() + 1;
+            $orderId = $gateway->newOrderId('balance', (int) $r->id, $attempt);
+            $vaDue = now()->addHours($this->rules()->int('payment.va_hours'));
+            if ($r->balance_due_at && $vaDue->gt(Carbon::parse($r->balance_due_at))) $vaDue = Carbon::parse($r->balance_due_at);
+            $this->db()->table('starttoo_pay_payments')->insert([
+                'reservation_id' => $r->id, 'quote_id' => $r->quote_id, 'customer_id' => $viewer, 'kind' => 'balance', 'order_id' => $orderId,
+                'provider' => 'portone', 'method' => $method, 'amount' => $amount, 'points_used' => 0, 'status' => 'ready',
+                'va_due_at' => $method === 'virtual_account' ? $vaDue : null,
+                'consent' => json_encode(['agreed_at' => now()->toIso8601String(), 'balance' => $amount], JSON_UNESCAPED_UNICODE),
+                'created_at' => now(), 'updated_at' => now(),
+            ]);
+            $subject = $this->db()->table('starttoo_quotes')->where('id', $r->quote_id)->value('subject') ?? '타투 시술';
+            $client = $gateway->clientConfig();
+            return [
+                'payment_id' => $orderId, 'store_id' => $client['store_id'], 'channel_key' => $channel, 'pay_method' => self::METHODS[$method],
+                'order_name' => mb_substr('스타투 잔금 · ' . $subject, 0, 50), 'total_amount' => $amount, 'currency' => 'KRW',
+                'virtual_account_due' => $method === 'virtual_account' ? $vaDue->toIso8601String() : null,
+                'customer_id' => (string) $viewer, 'customer_name' => (string) ($this->db()->table('starttoo_users')->where('id', $viewer)->value('nickname') ?? ''),
+                'quote_valid_until' => null,
+            ];
+        }, 3);
+        return $result;
+    }
+
+    /** 잔금 결제 반영(sync 트랜잭션 안) */
+    private function applyBalance(object $p, array $remote, string $status, array $base, ?string &$toCancel): void
+    {
+        $r = $this->db()->table('starttoo_rsv_reservations')->where('id', $p->reservation_id)->lockForUpdate()->first();
+        switch ($status) {
+            case 'VIRTUAL_ACCOUNT_ISSUED':
+                if ($p->status !== 'ready') return;
+                $va = $remote['method'] ?? [];
+                $this->db()->table('starttoo_pay_payments')->where('id', $p->id)->update($base + ['status' => 'va_issued',
+                    'va_info' => app(Pii::class)->encryptJson(['bank' => $va['bank'] ?? null, 'account' => $va['accountNumber'] ?? null,
+                        'holder' => $va['remitteeName'] ?? null, 'expired_at' => $va['expiredAt'] ?? null])]);
+                return;
+            case 'PAID':
+                $amount = (int) ($remote['amount']['total'] ?? -1);
+                $problem = ($remote['currency'] ?? 'KRW') !== 'KRW' || $amount !== (int) $p->amount ? 'amount_mismatch'
+                    : ($r->status !== 'performed' ? 'reservation_closed' : null);
+                if ($problem) { $toCancel = $problem; $this->markCancelPending($p, $problem, $base); return; }
+                $paidAt = isset($remote['paidAt']) ? Carbon::parse($remote['paidAt']) : now();
+                $this->db()->table('starttoo_pay_payments')->where('id', $p->id)->update($base + ['status' => 'paid', 'paid_at' => $paidAt]);
+                $fresh = app(ReservationStates::class)->transition((int) $r->id, 'completed', 'payment.paid', ['actor_type' => 'customer', 'actor_id' => (int) $p->customer_id]);
+                app(ReservationFulfillment::class)->log((int) $r->id, 'balance_paid', 'customer', (int) $p->customer_id, ['amount' => (int) $p->amount]);
+                app(ReservationActions::class)->afterCompleted($fresh);
+                $room = $this->db()->table('starttoo_quotes')->where('id', $r->quote_id)->value('consultation_id');
+                if ($room) app(Consultations::class)->systemMessage((int) $room, (int) $p->customer_id, '잔금 결제가 끝나 예약이 완료됐어요.',
+                    ['event' => 'rsv_completed', 'reservation_id' => (int) $r->id]);
+                return;
+            case 'FAILED':
+                if ($p->status === 'ready') $this->db()->table('starttoo_pay_payments')->where('id', $p->id)->update($base + ['status' => 'failed']);
+                return;
+            case 'CANCELLED':
+                if ($p->status !== 'cancelled') $this->db()->table('starttoo_pay_payments')->where('id', $p->id)->update($base + ['status' => 'cancelled']);
+                return;
+        }
+    }
+
     /** 앱이 결제창을 닫은 뒤 부른다. 결과는 결제대행사 조회로 정한다 */
     public function complete(int $viewer, string $orderId): array
     {
@@ -266,10 +376,12 @@ class Reservations
         $toCancel = null;
         $this->db()->transaction(function () use ($orderId, $remote, $status, &$toCancel) {
             $p = $this->db()->table('starttoo_pay_payments')->where('order_id', $orderId)->lockForUpdate()->first();
-            if (in_array($p->status, ['paid', 'cancelled', 'failed', 'cancel_pending'], true) && $status !== 'CANCELLED') return;
+            if (in_array($p->status, ['paid', 'partial_cancelled', 'cancelled', 'failed', 'cancel_pending'], true) && $status !== 'CANCELLED') return;
+            $base = ['provider_payment_id' => $remote['transactionId'] ?? $p->provider_payment_id, 'raw' => json_encode($this->safeRaw($remote), JSON_UNESCAPED_UNICODE), 'updated_at' => now()];
+            // 잔금 결제(C-PAY-10)는 따로
+            if ($p->kind === 'balance') { $this->applyBalance($p, $remote, $status, $base, $toCancel); return; }
             $q = $this->db()->table('starttoo_quotes')->where('id', $p->quote_id)->lockForUpdate()->first();
             $this->lockArtist((int) $q->artist_id);
-            $base = ['provider_payment_id' => $remote['transactionId'] ?? $p->provider_payment_id, 'raw' => json_encode($this->safeRaw($remote), JSON_UNESCAPED_UNICODE), 'updated_at' => now()];
 
             switch ($status) {
                 case 'VIRTUAL_ACCOUNT_ISSUED':
@@ -582,6 +694,58 @@ class Reservations
             'notices' => $this->notices(),
             // 수수료율은 작가에게만
             'fee_pct' => (int) $r->artist_id === $viewer && $r->fee_rate !== null ? round((float) $r->fee_rate * 100, 2) : null,
+        ] + $this->phase2View($r, $viewer, $rules);
+    }
+
+    /** Phase 2: 일정 변경 · 시술 당일 · 잔금 · 노쇼 · 이의 상태와 지금 할 수 있는 일(앱 버튼) */
+    private function phase2View(object $r, int $viewer, array $rules): array
+    {
+        $iso = fn ($v) => $v ? Carbon::parse($v)->toIso8601String() : null;
+        $asArtist = (int) $r->artist_id === $viewer;
+        $start = Carbon::parse($r->starts_at);
+        $now = now();
+        $confirmed = $r->status === 'confirmed';
+        $beforeHours = (int) ($rules['reschedule.before_hours'] ?? 24);
+        $noShowOpen = $start->copy()->addMinutes((int) ($rules['noshow.open_minutes'] ?? 30));
+        $appeals = $this->db()->table('starttoo_rsv_appeals')->where('reservation_id', $r->id)->orderBy('id')->get()
+            ->map(fn ($a) => ['id' => (int) $a->id, 'kind' => $a->kind, 'status' => $a->status, 'decision' => $a->decision,
+                'created_at' => $iso($a->created_at), 'decide_by' => $iso($a->decide_by)])->all();
+        $pendingAppeal = fn (string $kind) => collect($appeals)->contains(fn ($a) => $a['kind'] === $kind && $a['status'] === 'pending');
+        $noShowDue = $r->status === 'no_show_pending'
+            ? $this->db()->table('starttoo_timers')->where('kind', 'noshow_appeal')->where('subject_type', 'reservation')->where('subject_id', $r->id)
+                ->whereIn('status', ['pending', 'running'])->value('due_at') : null;
+        return [
+            'change' => $r->change_starts_at ? ['starts_at' => $iso($r->change_starts_at), 'by' => $r->change_by, 'due_at' => $iso($r->change_due_at),
+                'mine' => ($r->change_by === 'artist') === $asArtist] : null,
+            'customer_changes_left' => max(0, (int) ($rules['reschedule.max'] ?? 1) - (int) $r->customer_changes),
+            'change_deadline' => $start->copy()->subHours($beforeHours)->toIso8601String(),
+            'proposal_rejected' => $r->proposal_rejected_at !== null,
+            'id_check' => $r->id_check, 'balance_due_at' => $iso($r->balance_due_at),
+            'balance_original' => $r->balance_original !== null ? (int) $r->balance_original : null,
+            'balance_proposed' => $r->balance_proposed !== null ? (int) $r->balance_proposed : null,
+            'balance_change_reason' => $r->balance_change_reason,
+            'no_show_opens_at' => $noShowOpen->toIso8601String(), 'no_show_appeal_due' => $iso($noShowDue),
+            'cancel_reason' => $r->cancel_reason, 'cancel_tier' => $r->cancel_tier,
+            'appeals' => $appeals,
+            'refunds' => $this->db()->table('starttoo_pay_refunds')->where('reservation_id', $r->id)->orderBy('id')->get()
+                ->map(fn ($f) => ['amount' => (int) $f->amount, 'status' => $f->status, 'due_at' => $iso($f->due_at), 'completed_at' => $iso($f->completed_at)])->all(),
+            // 지금 누를 수 있는 버튼(서버가 다시 확인한다)
+            'can' => $asArtist ? [
+                'cancel' => $confirmed,
+                'propose_change' => $confirmed && !$r->change_starts_at && $now->lt($start),
+                'answer_change' => $confirmed && $r->change_by === 'customer',
+                'id_check' => $confirmed && $r->id_check !== 'ok' && $now->gte($start->copy()->subHours(2)),
+                'complete' => $confirmed && $r->id_check === 'ok' && $now->gte($start),
+                'no_show' => $confirmed && $now->gte($noShowOpen),
+            ] : [
+                'cancel' => in_array($r->status, ['awaiting_deposit', 'confirmed'], true) && $now->lt($start),
+                'request_change' => $confirmed && !$r->change_starts_at && (int) $r->customer_changes < (int) ($rules['reschedule.max'] ?? 1)
+                    && $now->lt($start->copy()->subHours($beforeHours)),
+                'answer_change' => $confirmed && $r->change_by === 'artist',
+                'pay_balance' => $r->status === 'performed' && (!$r->balance_due_at || Carbon::parse($r->balance_due_at)->isFuture()),
+                'noshow_appeal' => $r->status === 'no_show_pending' && !$pendingAppeal('noshow'),
+                'artist_absent' => $confirmed && $now->gte($start) && !$pendingAppeal('artist_absent'),
+            ],
         ];
     }
 

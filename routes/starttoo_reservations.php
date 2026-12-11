@@ -14,6 +14,20 @@ Route::prefix('v1/projects/starttoo')->middleware([StarttooDatabase::class])->gr
     Route::post('reservations/quotes/{quote}/cancel', [C::class, 'cancelQuote'])->whereNumber('quote')->middleware('throttle:20,1,rsv-quote-cancel');
     Route::post('reservations/payments/{payment}/complete', [C::class, 'complete'])
         ->where('payment', '[A-Za-z0-9\-]{1,64}')->middleware('throttle:30,1,rsv-complete');
+
+    // Phase 2: 취소 · 일정 변경 · 시술 당일 · 잔금 · 노쇼 · 이의
+    Route::get('reservations/{reservation}/cancel', [C::class, 'cancelPreview'])->whereNumber('reservation');
+    Route::get('reservations/{reservation}/artist-cancel', [C::class, 'artistCancelPreview'])->whereNumber('reservation');
+    Route::get('reservations/{reservation}/slots', [C::class, 'slots'])->whereNumber('reservation');
+    Route::get('reservations/{reservation}/no-show', [C::class, 'noShowPreview'])->whereNumber('reservation');
+    foreach ([
+        'cancel' => 'cancel', 'artist-cancel' => 'artistCancel', 'change' => 'requestChange', 'propose' => 'proposeChange',
+        'change/answer' => 'answerChange', 'id-check' => 'idCheck', 'complete' => 'completeSession', 'no-show' => 'noShow',
+        'appeals' => 'appeal', 'balance/prepare' => 'prepareBalance',
+    ] as $path => $action) {
+        Route::post("reservations/{reservation}/{$path}", [C::class, $action])->whereNumber('reservation')
+            ->middleware('throttle:20,1,rsv-' . str_replace('/', '-', $path));
+    }
 });
 
 // 결제대행사(포트원) 웹훅 — 로그인 없음, 서명으로 확인

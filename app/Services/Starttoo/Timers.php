@@ -22,6 +22,9 @@ class Timers
         'quote_expire' => 'handleQuoteExpire',       // 결제 예약 견적 24시간
         'noshow_appeal' => 'handleNoShowAppeal',     // 노쇼 이의 48시간
         'balance_due' => 'handleBalanceDue',         // 잔금 72시간
+        'balance_remind' => 'handleBalanceRemind',   // 잔금 알림(다음 날 · 그다음 날 · 기한 2시간 전)
+        'reschedule_due' => 'handleRescheduleDue',   // 일정 변경 요청 응답 24시간
+        'refund_retry' => 'handleRefundRetry',       // 환불 재시도
         'selftest' => 'handleSelfTest',              // starttoo:phase0-check
     ];
 
@@ -129,14 +132,31 @@ class Timers
         app(Reservations::class)->expireQuote((int) $timer->subject_id);
     }
 
+    /** 노쇼 확정 + 예약금 위약금 정산 줄(이의가 들어와 있으면 운영 판정까지 대기) */
     private function handleNoShowAppeal(object $timer, array $payload): void
     {
-        $this->transitionIdempotent((int) $timer->subject_id, 'no_show', 'timer.noshow_appeal');
+        app(ReservationActions::class)->onNoShowFinal((int) $timer->subject_id);
     }
 
+    /** 잔금 미결제 + 예약금 작가 정산 줄 */
     private function handleBalanceDue(object $timer, array $payload): void
     {
-        $this->transitionIdempotent((int) $timer->subject_id, 'balance_unpaid', 'timer.balance_due');
+        app(ReservationActions::class)->onBalanceDue((int) $timer->subject_id);
+    }
+
+    private function handleBalanceRemind(object $timer, array $payload): void
+    {
+        app(ReservationActions::class)->onBalanceRemind((int) $timer->subject_id, (int) ($payload['n'] ?? 1));
+    }
+
+    private function handleRescheduleDue(object $timer, array $payload): void
+    {
+        app(ReservationActions::class)->onChangeExpired((int) $timer->subject_id);
+    }
+
+    private function handleRefundRetry(object $timer, array $payload): void
+    {
+        app(Refunds::class)->process((int) $timer->subject_id);
     }
 
     private function handleSelfTest(object $timer, array $payload): void

@@ -47,6 +47,7 @@ class AdminReservationController extends AdminBaseController
         'timer.va_expire' => '입금 기한 지남', 'timer.noshow_appeal' => '이의 기간 지남', 'timer.balance_due' => '잔금 기한 지남',
         'customer.cancel' => '고객 취소', 'artist.cancel' => '작가 취소', 'artist.perform' => '작가 시술 완료',
         'artist.perform_zero_balance' => '시술 완료 · 잔금 없음', 'artist.no_show' => '작가 노쇼 처리',
+        'artist.id_check_failed' => '신분증 확인 불가(고객 사유 취소)', 'change.accepted' => '일정 변경',
     ];
     private const ACTOR = ['customer' => '고객', 'artist' => '작가', 'admin' => '운영', 'system' => '시스템'];
 

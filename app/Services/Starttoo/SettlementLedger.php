@@ -1,0 +1,63 @@
+<?php
+
+namespace App\Services\Starttoo;
+
+use App\Services\ProjectDatabase;
+use Illuminate\Support\Carbon;
+
+/**
+ * 작가 정산 원장 줄 쌓기(개발 플랜 Phase 2 「정산 원장에 줄 쌓기 시작」). 지급 배치 · 결제대행 수수료 · 원천징수는 Phase 4.
+ * - 줄은 고치지 않는다. 바로잡을 때는 반대 부호 줄(reversal)을 더한다.
+ * - 수수료는 예약 확정 때 고정한 요율(fee_rate), 수수료 부가세 10% 별도.
+ * - 지급 기한 = 사유 확정 + 은행 영업일 7일(규칙값 settle.pay_bank_days).
+ */
+class SettlementLedger
+{
+    private function db() { return app(ProjectDatabase::class)->database(); }
+
+    /**
+     * @param  string  $type  service · cancel_fee · noshow · unpaid · deduct …
+     * @param  int  $gross  작가 몫이 되는 금액(위약금 · 시술 대금)
+     * @param  int  $pointsCovered  그중 적립금으로 낸 부분(회사가 보전)
+     */
+    public function add(object $r, string $type, int $gross, int $pointsCovered = 0, array $paymentIds = [], array $basis = [], ?int $actionId = null): int
+    {
+        $rate = (float) ($r->fee_rate ?? 0);
+        // 작가가 내는 차감 줄(작가 취소 결제 수수료 등)은 수수료를 붙이지 않는다
+        $fee = $gross > 0 && $type !== 'deduct' ? (int) floor($gross * $rate) : 0;
+        $vat = (int) floor($fee * 0.1);
+        $now = now();
+        $payBy = app(BusinessDays::class)->addBankDays($now, app(RuleValues::class)->int('settle.pay_bank_days'));
+        return (int) $this->db()->table('starttoo_stl_entries')->insertGetId([
+            'artist_id' => $r->artist_id, 'reservation_id' => $r->id, 'payment_ids' => $paymentIds ? json_encode(array_values($paymentIds)) : null,
+            'action_id' => $actionId, 'type' => $type, 'gross' => $gross, 'points_covered' => $pointsCovered,
+            'fee_rate' => $type === 'deduct' ? 0 : $rate, 'fee' => $fee, 'fee_vat' => $vat,
+            'pg_fee' => 0, 'income_tax' => 0, 'local_tax' => 0, 'net' => $gross - $fee - $vat,
+            'settled_at' => $now, 'pay_by' => $payBy, 'status' => 'waiting',
+            'basis' => json_encode($basis + ['fee_reason' => $r->fee_reason ?? null], JSON_UNESCAPED_UNICODE), 'created_at' => $now,
+        ]);
+    }
+
+    /** 예약금 · 잔금 결제 ID(정산 줄에 연결) */
+    public function paymentIds(int $reservationId, array $kinds = ['deposit', 'balance']): array
+    {
+        return $this->db()->table('starttoo_pay_payments')->where('reservation_id', $reservationId)->whereIn('kind', $kinds)
+            ->where('status', 'paid')->pluck('id')->map(fn ($v) => (int) $v)->all();
+    }
+
+    /** 적립금 지급(완료 때). 결제 수단으로 낸 금액 × 1%, 원 미만 버림, 유효기간 1년 */
+    public function earnPoints(object $r): int
+    {
+        $paid = (int) $this->db()->table('starttoo_pay_payments')->where('reservation_id', $r->id)->where('status', 'paid')->sum('amount');
+        $rules = app(RuleValues::class);
+        $amount = intdiv($paid * $rules->int('points.earn_pct'), 100);
+        if ($amount <= 0) return 0;
+        $exists = $this->db()->table('starttoo_point_ledger')->where('reservation_id', $r->id)->where('kind', 'earn')->exists();
+        if ($exists) return 0;
+        $this->db()->table('starttoo_point_ledger')->insert([
+            'user_id' => $r->customer_id, 'kind' => 'earn', 'amount' => $amount, 'remaining' => $amount, 'reservation_id' => $r->id,
+            'expires_at' => Carbon::now()->addDays($rules->int('points.valid_days')), 'created_at' => now(),
+        ]);
+        return $amount;
+    }
+}

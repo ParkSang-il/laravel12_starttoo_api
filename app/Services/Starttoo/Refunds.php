@@ -1,0 +1,109 @@
+<?php
+
+namespace App\Services\Starttoo;
+
+use App\Services\ProjectDatabase;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Log;
+
+/**
+ * 환불(기획안 F03 「환불 처리」).
+ * - 카드 · 간편결제 · 계좌이체: 결제대행사 부분 취소. 가상계좌: 고객이 등록한 환불 계좌로.
+ * - 기한 = 환불 사유 시각 + 서비스 영업일 3일. 넘기면 지연배상금 = 환불액 × 15% × 지연일수 ÷ 365 (회사 부담, 따로 지급).
+ * - 실패하면 재시도(5분 · 30분 · 2시간), 3회 실패하면 failed → 관리자 환불 큐 경보.
+ */
+class Refunds
+{
+    /** 결제대행사(포트원) 은행 코드 → 이름 */
+    public const BANKS = [
+        'KOOKMIN' => 'KB국민', 'SHINHAN' => '신한', 'WOORI' => '우리', 'HANA' => '하나', 'NONGHYUP' => 'NH농협', 'LOCAL_NONGHYUP' => '지역농축협',
+        'IBK' => 'IBK기업', 'KAKAO' => '카카오뱅크', 'TOSS' => '토스뱅크', 'K_BANK' => '케이뱅크', 'SC_FIRST' => 'SC제일', 'CITI' => '씨티',
+        'KDB' => 'KDB산업', 'SUHYUP' => '수협', 'KFCC' => '새마을금고', 'SHINHYUP' => '신협', 'POST' => '우체국',
+        'BUSAN' => '부산', 'DAEGU' => 'iM뱅크(대구)', 'KYONGNAM' => '경남', 'KWANGJU' => '광주', 'JEONBUK' => '전북', 'JEJU' => '제주',
+    ];
+    private const RETRY_MINUTES = [5, 30, 120];
+
+    private function db() { return app(ProjectDatabase::class)->database(); }
+
+    /**
+     * 환불 건 만들기(트랜잭션 안). 실제 취소 요청은 커밋 뒤 process() 로.
+     * @param  array{bank:string, number:string, holder:string}|null  $account  가상계좌 환불 계좌
+     */
+    public function create(object $payment, int $amount, int $pointsRestored, string $reason, ?array $account = null, ?int $actionId = null): ?int
+    {
+        if ($amount <= 0 && $pointsRestored <= 0) return null;
+        $now = now();
+        $due = app(BusinessDays::class)->addServiceDays($now, app(RuleValues::class)->int('refund.due_service_days'));
+        $id = (int) $this->db()->table('starttoo_pay_refunds')->insertGetId([
+            'payment_id' => $payment->id, 'reservation_id' => $payment->reservation_id, 'amount' => max(0, $amount),
+            'points_restored' => $pointsRestored, 'reason' => mb_substr($reason, 0, 40), 'status' => $amount > 0 ? 'requested' : 'done',
+            'refund_account' => $account ? app(Pii::class)->encryptJson($account) : null,
+            'occurred_at' => $now, 'due_at' => $due, 'completed_at' => $amount > 0 ? null : $now, 'action_id' => $actionId,
+            'created_at' => $now, 'updated_at' => $now,
+        ]);
+        if ($amount > 0) {
+            $this->db()->afterCommit(fn () => $this->process($id));
+        }
+        return $id;
+    }
+
+    /** 결제대행사에 취소 요청. 성공 → done, 실패 → 재시도 타이머 · 3회면 failed */
+    public function process(int $refundId): bool
+    {
+        $f = $this->db()->table('starttoo_pay_refunds')->where('id', $refundId)->first();
+        if (!$f || $f->status === 'done') return true;
+        $p = $this->db()->table('starttoo_pay_payments')->where('id', $f->payment_id)->first();
+        $account = $f->refund_account ? app(Pii::class)->decryptJson($f->refund_account) : null;
+        $paidFull = (int) $p->amount;
+        $refundedBefore = (int) $this->db()->table('starttoo_pay_refunds')->where('payment_id', $p->id)->where('status', 'done')->where('id', '!=', $f->id)->sum('amount');
+        $full = (int) $f->amount + $refundedBefore >= $paidFull;
+        try {
+            $res = app(PaymentGateway::class)->cancel($p->order_id, $full && $refundedBefore === 0 ? null : (int) $f->amount, '예약 환불(' . $f->reason . ')',
+                $account ? ['bank' => $account['bank'], 'number' => $account['number'], 'holderName' => $account['holder']] : null);
+            $delay = $this->delayInterest($f);
+            $this->db()->table('starttoo_pay_refunds')->where('id', $f->id)->update([
+                'status' => 'done', 'provider_cancel_id' => $res['cancellation']['id'] ?? null, 'completed_at' => now(),
+                'delay_interest' => $delay, 'attempts' => (int) $f->attempts + 1, 'last_error' => null, 'updated_at' => now(),
+            ]);
+            $this->db()->table('starttoo_pay_payments')->where('id', $p->id)->update([
+                'status' => $full ? 'cancelled' : 'partial_cancelled', 'updated_at' => now(),
+            ]);
+            if ($delay > 0) {
+                $this->db()->table('starttoo_stl_company_entries')->insert(['reservation_id' => $f->reservation_id, 'payment_id' => $p->id,
+                    'kind' => 'delay_interest', 'amount' => $delay, 'meta' => json_encode(['refund_id' => $f->id]), 'created_at' => now()]);
+            }
+            return true;
+        } catch (\Throwable $e) {
+            $attempts = (int) $f->attempts + 1;
+            $giveUp = $attempts >= count(self::RETRY_MINUTES);
+            $this->db()->table('starttoo_pay_refunds')->where('id', $f->id)->update([
+                'status' => $giveUp ? 'failed' : 'requested', 'attempts' => $attempts, 'last_error' => mb_substr($e->getMessage(), 0, 500), 'updated_at' => now(),
+            ]);
+            if (!$giveUp) {
+                app(Timers::class)->schedule('refund_retry', 'refund', (int) $f->id, now()->addMinutes(self::RETRY_MINUTES[$attempts - 1]), [], 'a' . $attempts);
+            }
+            Log::warning('starttoo refund failed', ['refund' => $f->id, 'attempts' => $attempts, 'error' => $e->getMessage()]);
+            return false;
+        }
+    }
+
+    /** 기한을 넘긴 날수만큼 지연배상금(원 미만 버림) */
+    public function delayInterest(object $f, ?Carbon $at = null): int
+    {
+        $at ??= now();
+        $due = Carbon::parse($f->due_at);
+        if ($at->lte($due)) return 0;
+        $days = (int) ceil($due->diffInHours($at, true) / 24);
+        $rate = app(RuleValues::class)->int('refund.delay_rate_pct', $f->occurred_at);
+        return (int) floor((int) $f->amount * $rate / 100 * $days / 365);
+    }
+
+    public static function validateAccount(?array $a): ?string
+    {
+        if (!$a) return '환불 받을 계좌를 입력해주세요.';
+        if (!isset(self::BANKS[$a['bank'] ?? ''])) return '은행을 골라주세요.';
+        if (!preg_match('/^\d{8,16}$/', preg_replace('/\D/', '', (string) ($a['number'] ?? '')))) return '계좌번호를 확인해주세요.';
+        if (mb_strlen(trim((string) ($a['holder'] ?? ''))) < 2) return '예금주 이름을 입력해주세요.';
+        return null;
+    }
+}

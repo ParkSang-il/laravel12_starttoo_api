@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Services\Starttoo\Artworks;
 use App\Services\Starttoo\AuthSessions;
 use App\Services\Starttoo\PaymentGateway;
+use App\Services\Starttoo\ReservationActions;
 use App\Services\Starttoo\Reservations;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
@@ -18,6 +19,22 @@ class StarttooReservationController extends Controller
     public function cancelQuote(Request $r, int $quote, Reservations $s, AuthSessions $a, Artworks $w) { return $this->json($s->cancelQuote($this->viewer($r, $a, $w), $quote)); }
     public function complete(Request $r, string $payment, Reservations $s, AuthSessions $a, Artworks $w) { return $this->json($s->complete($this->viewer($r, $a, $w), $payment)); }
     public function list(Request $r, Reservations $s, AuthSessions $a, Artworks $w) { return $this->json($s->list($this->viewer($r, $a, $w), $r->query())); }
+
+    // ── Phase 2: 취소 · 일정 변경 · 시술 당일 · 잔금 · 노쇼 · 이의 ──
+    public function cancelPreview(Request $r, int $reservation, ReservationActions $s, AuthSessions $a, Artworks $w) { return $this->json($s->cancelPreview($this->viewer($r, $a, $w), $reservation)); }
+    public function cancel(Request $r, int $reservation, ReservationActions $s, AuthSessions $a, Artworks $w) { return $this->json($s->cancel($this->viewer($r, $a, $w), $reservation, $r->all())); }
+    public function artistCancelPreview(Request $r, int $reservation, ReservationActions $s, AuthSessions $a, Artworks $w) { return $this->json($s->artistCancelPreview($this->viewer($r, $a, $w), $reservation)); }
+    public function artistCancel(Request $r, int $reservation, ReservationActions $s, AuthSessions $a, Artworks $w) { return $this->json($s->artistCancel($this->viewer($r, $a, $w), $reservation, $r->all())); }
+    public function slots(Request $r, int $reservation, ReservationActions $s, AuthSessions $a, Artworks $w) { return $this->json($s->changeSlots($this->viewer($r, $a, $w), $reservation)); }
+    public function requestChange(Request $r, int $reservation, ReservationActions $s, AuthSessions $a, Artworks $w) { return $this->json($s->requestChange($this->viewer($r, $a, $w), $reservation, $r->all())); }
+    public function proposeChange(Request $r, int $reservation, ReservationActions $s, AuthSessions $a, Artworks $w) { return $this->json($s->proposeChange($this->viewer($r, $a, $w), $reservation, $r->all())); }
+    public function answerChange(Request $r, int $reservation, ReservationActions $s, AuthSessions $a, Artworks $w) { return $this->json($s->answerChange($this->viewer($r, $a, $w), $reservation, filter_var($r->input('accept'), FILTER_VALIDATE_BOOLEAN))); }
+    public function idCheck(Request $r, int $reservation, ReservationActions $s, AuthSessions $a, Artworks $w) { return $this->json($s->idCheck($this->viewer($r, $a, $w), $reservation, filter_var($r->input('ok'), FILTER_VALIDATE_BOOLEAN))); }
+    public function completeSession(Request $r, int $reservation, ReservationActions $s, AuthSessions $a, Artworks $w) { return $this->json($s->complete($this->viewer($r, $a, $w), $reservation, $r->all())); }
+    public function noShowPreview(Request $r, int $reservation, ReservationActions $s, AuthSessions $a, Artworks $w) { return $this->json($s->noShowPreview($this->viewer($r, $a, $w), $reservation)); }
+    public function noShow(Request $r, int $reservation, ReservationActions $s, AuthSessions $a, Artworks $w) { return $this->json($s->noShow($this->viewer($r, $a, $w), $reservation)); }
+    public function appeal(Request $r, int $reservation, ReservationActions $s, AuthSessions $a, Artworks $w) { return $this->json($s->appeal($this->viewer($r, $a, $w), $reservation, $r->all())); }
+    public function prepareBalance(Request $r, int $reservation, Reservations $s, AuthSessions $a, Artworks $w) { return $this->json($s->prepareBalance($this->viewer($r, $a, $w), $reservation, $r->all())); }
     public function show(Request $r, int $reservation, Reservations $s, AuthSessions $a, Artworks $w) { return $this->json($s->detail($this->viewer($r, $a, $w), $reservation)); }
 
     /**
