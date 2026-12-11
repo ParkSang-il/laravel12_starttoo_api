@@ -629,6 +629,8 @@ class ReservationActions
         if ($kind === 'artist_absent' && ($r->status !== 'confirmed' || now()->lt(Carbon::parse($r->starts_at)))) {
             $this->fail(409, 'ALREADY_HANDLED', '시술 시작 시각 이후에 신고할 수 있어요.');
         }
+        // 운영이 다시 확정한 예약은 지난 시각 기준으로 신고하지 않는다(새 일정 뒤에 다시 열린다)
+        if ($kind === 'artist_absent' && $this->freeReschedule($r)) $this->fail(409, 'RESCHEDULE_FIRST', '운영이 다시 확정한 예약이에요. 먼저 새 일정을 정해주세요.');
         // 시술 불만은 시술 완료 처리 뒤(잔금 대기 · 완료)에만. 잔금 결제 기한은 멈추지 않는다
         if ($kind === 'service_complaint' && !in_array($r->status, ['performed', 'completed'], true)) {
             $this->fail(409, 'ALREADY_HANDLED', '시술이 끝난 뒤에 신고할 수 있어요.');

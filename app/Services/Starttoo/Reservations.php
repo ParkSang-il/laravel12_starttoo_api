@@ -1056,7 +1056,7 @@ class Reservations
                 'answer_change' => $confirmed && $r->change_by === 'artist',
                 'pay_balance' => $r->status === 'performed' && !$r->balance_paused_at && (!$r->balance_due_at || Carbon::parse($r->balance_due_at)->isFuture()),
                 'noshow_appeal' => $r->status === 'no_show_pending' && !$pendingAppeal('noshow'),
-                'artist_absent' => $confirmed && $now->gte($start) && !$pendingAppeal('artist_absent'),
+                'artist_absent' => $confirmed && !$freeReschedule && $now->gte($start) && !$pendingAppeal('artist_absent'),
                 'time_dispute' => $r->pay_type === 'hourly' && $r->status === 'performed' && !$r->balance_paused_at,
                 'answer_session' => $r->session_status === 'awaiting_confirm',
                 // 시술 불만 신고(잔금 화면): 시술 완료 처리 뒤, 판정 전 신고가 없을 때
