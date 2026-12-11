@@ -116,9 +116,32 @@ class ReservationStates
                 $this->db()->table('starttoo_rsv_projects')->where('id', $r->project_id)->where('status', 'active')
                     ->update(['status' => 'terminated', 'terminated_at' => $now, 'terminate_reason' => mb_substr($cause, 0, 40), 'updated_at' => $now]);
             }
+            // 시술 전에 끝난 예약(고객 · 작가 · 운영 취소, 입금 기한 지남, 자격 철회)은 상담 건을 「상담 중」으로 되돌린다.
+            // 같은 방에서 견적 보내기 · 상담 종료 · 새 요청서가 다시 동작한다(기기 확인 2026-12-11)
+            if (in_array($to, self::CANCELLED, true) && in_array($r->status, self::BEFORE_SERVICE, true)) {
+                $this->reopenCase($fresh);
+            }
             if ($within) $within($fresh, $r->status);
             return $fresh;
         }, 3);
+    }
+
+    /** 시술 전에 끝났다고 보는 상태 */
+    public const CANCELLED = ['cancelled_customer', 'cancelled_artist', 'cancelled_admin', 'expired'];
+    private const BEFORE_SERVICE = ['awaiting_deposit', 'confirmed', 'no_show_pending'];
+
+    /** 이 예약의 상담 건이 「예약 확정」이면 「상담 중」으로(종료된 건은 다시 열지 않는다) */
+    private function reopenCase(object $r): void
+    {
+        if (!$r->quote_id) return;
+        $q = $this->db()->table('starttoo_quotes')->where('id', $r->quote_id)->first(['case_id', 'consultation_id']);
+        if (!$q || !$q->case_id) return;
+        $n = $this->db()->table('starttoo_consultation_cases')->where('id', $q->case_id)->where('status', 'booked')
+            ->update(['status' => 'consulting', 'updated_at' => now()]);
+        if ($n) {
+            $this->db()->table('starttoo_consultations')->where('id', $q->consultation_id)->where('current_case_id', $q->case_id)
+                ->update(['status' => 'consulting']);
+        }
     }
 
     /** 처음 상태: 입금 대기(가상계좌) · 예약 확정(결제 승인 · 무료 리터치 승인 · 박스페이 다음 회차 예약) */

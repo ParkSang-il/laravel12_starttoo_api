@@ -527,6 +527,7 @@ class Consultations
         if (!empty($q->pay_type)) {
             if (!empty($q->reservation_id)) {
                 $status = $this->db()->table('starttoo_rsv_reservations')->where('id', $q->reservation_id)->value('status');
+                if (in_array($status, ReservationStates::CANCELLED, true)) return 'reservation_cancelled';
                 return $status === 'awaiting_deposit' ? 'pending_deposit' : 'reserved';
             }
             if (!empty($q->cancelled_at)) return 'cancelled';
@@ -645,12 +646,22 @@ class Consultations
         ];
     }
 
+    private function caseReservationCancelled(int $caseId): bool
+    {
+        $q = $this->db()->table('starttoo_quotes')->where('case_id', $caseId)->whereNotNull('pay_type')->orderByDesc('id')->first(['reservation_id']);
+        if (!$q || !$q->reservation_id) return false;
+        $status = $this->db()->table('starttoo_rsv_reservations')->where('id', $q->reservation_id)->value('status');
+        return in_array($status, ReservationStates::CANCELLED, true);
+    }
+
     /** 종료 사유는 아티스트에게만 보낸다. */
     private function caseBrief(object $k, bool $asArtist): array
     {
         $reason = $asArtist ? $k->close_reason : null;
         return ['id' => (int) $k->id, 'status' => $k->status, 'open' => in_array($k->status, self::OPEN, true),
             'closed_from' => $k->closed_from ?? null,
+            // 이 건의 가장 최근 결제 견적으로 만든 예약이 시술 전에 취소됐는지(채팅 위쪽 「예약 취소됨」)
+            'reservation_cancelled' => $this->caseReservationCancelled((int) $k->id),
             'close_reason' => $reason, 'close_reason_label' => $reason ? (self::CLOSE_REASONS[$reason] ?? null) : null,
             'closed_at' => $this->time($k->closed_at), 'created_at' => $this->time($k->created_at)];
     }

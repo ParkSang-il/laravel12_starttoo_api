@@ -655,6 +655,7 @@ class Reservations
         if ((int) $q->artist_id === $viewer) return 'self';
         if ($q->reservation_id) {
             $status = $this->db()->table('starttoo_rsv_reservations')->where('id', $q->reservation_id)->value('status');
+            if (in_array($status, ReservationStates::CANCELLED, true)) return 'reservation_cancelled';
             return $status === 'awaiting_deposit' ? 'awaiting_deposit' : 'reserved';
         }
         if ($q->cancelled_at) return 'cancelled';
