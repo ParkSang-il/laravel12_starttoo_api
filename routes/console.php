@@ -135,7 +135,8 @@ Artisan::command('starttoo:device-test-accounts {customer} {artist} {--execute}'
             // person_hash 는 비워 둔다: 실제 본인인증과 겹쳐 IDENTITY_IN_USE 가 나지 않도록
             'provider' => 'test', 'person_hash' => null,
             'name_enc' => \Illuminate\Support\Facades\Crypt::encryptString($name), 'phone_enc' => null,
-            'birth_enc' => \Illuminate\Support\Facades\Crypt::encryptString('19900101'),
+            // 저장 형식은 Y-m-d(IdentityVerifications::isAdult)
+            'birth_enc' => \Illuminate\Support\Facades\Crypt::encryptString('1990-01-01'),
             'verified_at' => now(), 'created_at' => now(),
         ]);
         $db->transaction(function () use ($db, $pii, $identity, $customer, $artist) {
