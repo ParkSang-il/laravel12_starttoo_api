@@ -111,6 +111,15 @@ class Bookings
             $at = Carbon::parse($at);
             $taken[$at->toDateString()][] = $at->format('H:i');
         }
+        // 결제 예약(확정 · 입금 대기)과 유효한 결제 예약 견적이 잡은 시간도 막는다(시작 시각 기준 표시, 겹침은 서버가 다시 확인)
+        $held = $this->db()->table('starttoo_rsv_reservations')->where('artist_id', $artist)
+            ->whereIn('status', ['awaiting_deposit', 'confirmed', 'no_show_pending'])->whereBetween('starts_at', [$start, $end])->pluck('starts_at')
+            ->merge($this->db()->table('starttoo_quotes')->where('artist_id', $artist)->whereNotNull('pay_type')->whereNull('superseded_at')
+                ->whereNull('cancelled_at')->whereNull('reservation_id')->where('valid_until', '>', now())->whereBetween('starts_at', [$start, $end])->pluck('starts_at'));
+        foreach ($held as $at) {
+            $at = Carbon::parse($at);
+            $taken[$at->toDateString()][] = $at->format('H:i');
+        }
         return $s + [
             'month' => $start->format('Y-m'),
             'closures' => $this->db()->table('starttoo_booking_closures')->where('user_id', $artist)->whereBetween('date', [$start->toDateString(), $end->toDateString()])

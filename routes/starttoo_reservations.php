@@ -8,6 +8,7 @@ use Illuminate\Support\Facades\Route;
 Route::prefix('v1/projects/starttoo')->middleware([StarttooDatabase::class])->group(function () {
     Route::get('reservations', [C::class, 'list']);
     Route::get('reservations/{reservation}', [C::class, 'show'])->whereNumber('reservation');
+    Route::get('reservations/quote-form/{consultation}', [C::class, 'quoteForm'])->whereNumber('consultation');
     Route::get('reservations/quotes/{quote}/checkout', [C::class, 'checkout'])->whereNumber('quote');
     Route::post('reservations/quotes/{quote}/prepare', [C::class, 'prepare'])->whereNumber('quote')->middleware('throttle:20,1,rsv-prepare');
     Route::post('reservations/quotes/{quote}/cancel', [C::class, 'cancelQuote'])->whereNumber('quote')->middleware('throttle:20,1,rsv-quote-cancel');

@@ -86,6 +86,47 @@ class Reservations
         if ($reserved || $held || $legacy) $this->fail(409, 'SLOT_TAKEN', '그 시간에는 이미 다른 예약이나 견적이 있어요. 다른 시간을 골라 주세요.');
     }
 
+    /**
+     * A-QUO-01 견적 보내기 화면 준비: 규칙(예약금 비율 · 유효 시간 · 수수료), 추천 시간(내 가용 시간 중 가까운 것),
+     * 시술 장소(상점), 고객 이름. 추천 시간에서 이미 잡힌 시간은 busy=true.
+     */
+    public function quoteForm(int $viewer, int $consultationId): array
+    {
+        $room = app(Consultations::class)->room($viewer, $consultationId);
+        if ((int) $room->artist_id !== $viewer) $this->fail(403, 'QUOTE_ARTIST_ONLY', '상담 받은 작가만 견적을 보낼 수 있어요.');
+        [$feePct, $feeReason] = $this->feeFor(now());
+        $validHours = $this->rules()->int('quote.valid_hours');
+        $earliest = now()->addHours($validHours);
+        $bookings = app(Bookings::class);
+        $slots = [];
+        foreach ([now(), now()->addMonthNoOverflow()] as $month) {
+            $a = $bookings->availability($viewer, $month->format('Y-m'));
+            $taken = (array) $a['taken'];
+            $day = Carbon::parse($a['month'].'-01');
+            for (; $day->format('Y-m') === $a['month'] && count($slots) < 9; $day->addDay()) {
+                if (in_array($day->dayOfWeekIso, $a['closed_weekdays'], true) || in_array($day->toDateString(), $a['closures'], true)) continue;
+                foreach ($a['start_times'] as $time) {
+                    $at = Carbon::parse($day->toDateString().' '.$time);
+                    if ($at->lte($earliest)) continue;
+                    $slots[] = ['starts_at' => $at->toIso8601String(), 'busy' => in_array($time, $taken[$day->toDateString()] ?? [], true)];
+                    if (count($slots) >= 9) break;
+                }
+            }
+        }
+        $customer = $this->db()->table('starttoo_users')->where('id', $room->customer_id)->value('nickname');
+        return [
+            'customer' => ['id' => (int) $room->customer_id, 'name' => $customer ?? ''],
+            'shop' => $this->seller($viewer),
+            'rules' => [
+                'deposit_min_pct' => $this->rules()->int('quote.deposit_min_pct'), 'deposit_max_pct' => $this->rules()->int('quote.deposit_max_pct'),
+                'valid_hours' => $validHours, 'fee_pct' => $feePct, 'fee_reason' => $feeReason,
+                'earliest_start' => $earliest->toIso8601String(),
+            ],
+            'pay_types' => self::QUOTE_PAY_TYPES,
+            'slots' => $slots,
+        ];
+    }
+
     /** 작가가 보낸 결제 예약 견적을 취소(결제 전만). 시간대가 풀린다 */
     public function cancelQuote(int $viewer, int $quoteId): array
     {
@@ -133,6 +174,7 @@ class Reservations
         $start = Carbon::parse($q->starts_at);
         $gateway = app(PaymentGateway::class);
         return [
+            'consultation_id' => (int) $q->consultation_id,
             'quote' => app(Consultations::class)->quoteDetail($viewer, (int) $q->consultation_id, (int) $q->id)['quote'],
             'amounts' => ['total' => (int) $q->total, 'deposit' => (int) $q->deposit, 'balance' => (int) $q->total - (int) $q->deposit,
                 // 적립금은 Phase 2. 그전에는 사용 불가(0)
@@ -190,7 +232,10 @@ class Reservations
                 'pay_method' => self::METHODS[$method], 'order_name' => mb_substr('스타투 예약금 · '.$q->subject, 0, 50),
                 'total_amount' => $amount, 'currency' => 'KRW',
                 'virtual_account_due' => $method === 'virtual_account' ? $vaDue->toIso8601String() : null,
-                'customer_id' => (string) $viewer, 'quote_valid_until' => Carbon::parse($q->valid_until)->toIso8601String(),
+                'customer_id' => (string) $viewer,
+                // 가상계좌 발급에 구매자 이름이 필요하다(실명 확인 전이라 닉네임)
+                'customer_name' => (string) ($this->db()->table('starttoo_users')->where('id', $viewer)->value('nickname') ?? ''),
+                'quote_valid_until' => Carbon::parse($q->valid_until)->toIso8601String(),
             ];
         }, 3);
     }
@@ -487,12 +532,17 @@ class Reservations
     }
 
     /** 판매자(작가) 표시. 사업자 정보는 판매자 등록(A-SET-01) 후 채워진다 */
-    private function seller(int $artist): array
+    private function seller(int $artist, bool $withAddress = false): array
     {
         $u = $this->db()->table('starttoo_users')->where('id', $artist)->first(['id', 'nickname']);
         $account = $this->db()->table('starttoo_seller_accounts')->where('artist_id', $artist)->first(['seller_type', 'status']);
+        $shop = $this->db()->table('starttoo_shops')->where('user_id', $artist)->first(['activity_name', 'studio_name', 'area', 'address', 'address_detail']);
         return [
             'artist_id' => $artist, 'name' => $u->nickname ?? '',
+            'activity_name' => $shop->activity_name ?? null, 'studio_name' => $shop->studio_name ?? null,
+            // 시술 장소는 상점 주소로 고정. 전체 주소는 예약 확정 뒤 고객 · 작가에게만
+            'area' => $shop->area ?? null,
+            'address' => $withAddress && $shop && $shop->address ? trim($shop->address.' '.($shop->address_detail ?? '')) : null,
             'seller_type' => $account->seller_type ?? null, // business · individual · null(등록 전)
             'business' => null, // Phase 1 판매자 등록 후: 상호 · 대표자 · 사업자등록번호 · 연락처
         ];
@@ -519,7 +569,7 @@ class Reservations
             'pay_type' => $r->pay_type, 'subject' => $quote->subject ?? null, 'consultation_id' => $quote ? (int) $quote->consultation_id : null,
             'starts_at' => Carbon::parse($r->starts_at)->toIso8601String(), 'ends_at' => $r->ends_at ? Carbon::parse($r->ends_at)->toIso8601String() : null,
             'total' => (int) $r->total, 'deposit' => (int) $r->deposit, 'balance' => (int) $r->balance,
-            'artist' => $this->seller((int) $r->artist_id),
+            'artist' => $this->seller((int) $r->artist_id, $full && in_array($r->status, ['confirmed', 'no_show_pending', 'performed', 'completed'], true)),
         ];
         if (!$full) return $out;
         $payments = $this->db()->table('starttoo_pay_payments')->where('reservation_id', $r->id)->orderBy('id')->get();

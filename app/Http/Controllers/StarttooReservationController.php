@@ -12,6 +12,7 @@ use Illuminate\Support\Facades\Log;
 /** 결제 예약(기획안 F02 · 개발 플랜 Phase 1): 견적 확인 · 결제 준비 · 결제 완료 · 예약 조회 · 결제대행사 웹훅 */
 class StarttooReservationController extends Controller
 {
+    public function quoteForm(Request $r, int $consultation, Reservations $s, AuthSessions $a, Artworks $w) { return $this->json($s->quoteForm($this->viewer($r, $a, $w), $consultation)); }
     public function checkout(Request $r, int $quote, Reservations $s, AuthSessions $a, Artworks $w) { return $this->json($s->checkout($this->viewer($r, $a, $w), $quote)); }
     public function prepare(Request $r, int $quote, Reservations $s, AuthSessions $a, Artworks $w) { return $this->json($s->prepare($this->viewer($r, $a, $w), $quote, $r->all())); }
     public function cancelQuote(Request $r, int $quote, Reservations $s, AuthSessions $a, Artworks $w) { return $this->json($s->cancelQuote($this->viewer($r, $a, $w), $quote)); }
