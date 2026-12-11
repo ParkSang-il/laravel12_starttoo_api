@@ -136,5 +136,9 @@ return [
         'channel_virtual_account' => env('STARTTOO_PORTONE_CHANNEL_VIRTUAL_ACCOUNT', ''),
         'channel_transfer' => env('STARTTOO_PORTONE_CHANNEL_TRANSFER', ''),
         'test_mode' => (bool) env('STARTTOO_PORTONE_TEST_MODE', true),
+        // 파트너 정산 자동화(지급): 기본 계약 ID(포트원 콘솔 또는 starttoo:platform-setup 으로 만든다).
+        // payout_provider: portone(수기 정산건 등록 → 콘솔 일괄 이체) · manual(운영이 직접 이체 후 완료 처리)
+        'platform_contract_id' => env('STARTTOO_PORTONE_PLATFORM_CONTRACT_ID', 'starttoo_default'),
+        'payout_provider' => env('STARTTOO_PAYOUT_PROVIDER', 'portone'),
     ],
 ];

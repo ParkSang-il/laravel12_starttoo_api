@@ -50,6 +50,23 @@ class Points
         return true;
     }
 
+    /** 탈퇴: 남은 적립금을 모두 소멸(expire 줄). 반환: 소멸액 */
+    public function forfeit(int $userId): int
+    {
+        $rows = $this->db()->table('starttoo_point_ledger')->where('user_id', $userId)->whereIn('kind', ['earn', 'restore'])
+            ->where('remaining', '>', 0)->lockForUpdate()->get();
+        $total = 0;
+        foreach ($rows as $row) {
+            $this->db()->table('starttoo_point_ledger')->where('id', $row->id)->update(['remaining' => 0]);
+            $this->db()->table('starttoo_point_ledger')->insert([
+                'user_id' => $userId, 'kind' => 'expire', 'amount' => -(int) $row->remaining, 'earn_id' => $row->id,
+                'expires_at' => $row->expires_at, 'created_at' => now(),
+            ]);
+            $total += (int) $row->remaining;
+        }
+        return $total;
+    }
+
     /** 결제 건에서 쓴 적립금을 $amount 만큼 돌려준다(취소 · 환불 · 입금 기한 만료). 이미 돌려준 만큼은 빼고 */
     public function restore(int $paymentId, int $amount): int
     {

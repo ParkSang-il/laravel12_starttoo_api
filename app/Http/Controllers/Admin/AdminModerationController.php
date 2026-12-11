@@ -45,7 +45,12 @@ class AdminModerationController extends AdminBaseController
         $urls = app(MediaUrls::class);
 
         $q = $this->db()->table('starttoo_artist_applications as a')->join('starttoo_users as u', 'u.id', '=', 'a.user_id')
-            ->select('a.id', 'a.user_id', 'a.status', 'a.region', 'a.submitted_at', 'u.nickname', 'u.avatar_path', 'u.artist_status');
+            ->select('a.id', 'a.user_id', 'a.status', 'a.region', 'a.submitted_at', 'a.revoke_due_at', 'u.nickname', 'u.avatar_path', 'u.artist_status');
+        // 소명 대기 · D-n(기한까지 남은 날, 당일은 D-day)
+        $dDay = function ($due): string {
+            $days = (int) ceil(now()->diffInSeconds(\Illuminate\Support\Carbon::parse($due), false) / 86400);
+            return '소명 대기 · ' . ($days > 0 ? 'D-' . $days : 'D-day');
+        };
         if (self::ARTIST_TABS[$tab]) $q->whereIn('a.status', self::ARTIST_TABS[$tab]);
         // 대기는 먼저 들어온 순, 나머지는 최근 순
         $tab === '대기' ? $q->orderBy('a.submitted_at') : $q->orderByDesc('a.submitted_at');
@@ -59,9 +64,10 @@ class AdminModerationController extends AdminBaseController
             'region' => $regions[$a->region] ?? $a->region,
             'date' => Ui::date($a->submitted_at, 'm.d'),
             'avatar' => $urls->url($a->avatar_path, 300),
-            // 자격 철회: 신청서는 반려 상태로 두고(재신청 가능) 목록에는 「자격 철회」로 보인다
-            'status' => $a->artist_status === 'revoked' && $a->status === 'rejected' ? '자격 철회' : (self::ARTIST_LABEL[$a->status] ?? $a->status),
-            'pill' => Ui::pill(self::ARTIST_KIND[$a->status] ?? 'gray'),
+            // 자격 철회: 신청서는 반려 상태로 두고(재신청 가능) 목록에는 「자격 철회」로 보인다. 소명 중이면 「소명 대기 · D-n」
+            'status' => $a->revoke_due_at ? $dDay($a->revoke_due_at)
+                : ($a->artist_status === 'revoked' && $a->status === 'rejected' ? '자격 철회' : (self::ARTIST_LABEL[$a->status] ?? $a->status)),
+            'pill' => Ui::pill($a->revoke_due_at ? 'red' : (self::ARTIST_KIND[$a->status] ?? 'gray')),
             'href' => Ui::url(['sel' => $a->id, 'lic' => null]),
             'rowStyle' => 'width: 100%; min-height: 72px; padding: 12px 16px; border: 0; border-bottom: 1px solid #F0EDE7; display: flex; align-items: center; gap: 12px; '
                 . ((int) $a->id === $selId ? 'background: #F4F2EE' : 'background: #FFFFFF'),
@@ -120,9 +126,13 @@ class AdminModerationController extends AdminBaseController
                 // 소명 요청 중(7일 뒤 자동 철회) · 소명 인정으로 거두기
                 'revokePending' => $row->revoke_requested_at ? [
                     'requested' => Ui::date($row->revoke_requested_at, 'm.d H:i'), 'due' => Ui::date($row->revoke_due_at, 'm.d H:i'),
+                    'dday' => $dDay($row->revoke_due_at),
                     'reason' => $row->revoke_reason, 'operator' => $row->revoke_operator,
+                    // 소명은 1:1 문의로 받는다 → 이 작가의 문의만 모아 보기
+                    'inquiriesHref' => route('admin.inquiries', ['tab' => '전체', 'user' => $row->user_id]),
                 ] : null,
                 'revokeCancelAction' => route('admin.artist-review.revoke-cancel', $selId),
+                'revokeConfirmAction' => route('admin.artist-review.revoke-confirm', $selId),
             ];
         }
 
@@ -198,7 +208,29 @@ class AdminModerationController extends AdminBaseController
         }
         $this->audit($request, '심사', '아티스트 자격 철회 요청 거둠', "{$row->nickname} (U-{$row->user_id})", ['note' => trim($data['cancel_note'])]);
 
-        return back()->with('status', "{$row->nickname}님 · 소명을 받아들여 철회 요청을 거뒀어요");
+        return back()->with('status', "{$row->nickname}님 · 철회를 취소했어요. 견적 · 결제 제한을 풀고 작가에게 알렸어요");
+    }
+
+    /** 철회 확정: 소명을 받아들이지 않으면 기한 전이라도 바로 철회한다(기한이 지나면 타이머가 같은 처리를 한다) */
+    public function confirmRevokeArtist(Request $request, int $id): RedirectResponse
+    {
+        $this->need($request, 'artist.review');
+        $data = $request->validate([
+            'confirm_note' => ['required', 'string', 'max:1000'],
+        ], ['confirm_note.required' => '확정 사유(소명을 받아들이지 않는 이유)를 입력해주세요.']);
+        $row = $this->db()->table('starttoo_artist_applications as a')->join('starttoo_users as u', 'u.id', '=', 'a.user_id')
+            ->where('a.id', $id)->first(['a.user_id', 'u.nickname']);
+        abort_unless($row, 404);
+        try {
+            $done = app(ArtistApplications::class)->confirmRevoke($id, $this->operator($request), trim($data['confirm_note']), (int) $this->admin($request)->id);
+        } catch (\InvalidArgumentException $e) {
+            return back()->withErrors(['confirm_note' => $e->getMessage()]);
+        }
+        Ui::forgetBadges();
+        Cache::forget('starttoo:admin:dashboard');
+        $this->audit($request, '심사', '아티스트 자격 철회 확정', "{$row->nickname} (U-{$row->user_id})", ['note' => trim($data['confirm_note'])] + $done);
+
+        return back()->with('status', "{$row->nickname}님 · 자격 철회를 확정했어요. 환불 예약 {$done['reservations']}건 · 박스페이 {$done['projects']}건 · 정산 보류 {$done['held']}건");
     }
 
     // ================================================================ M-05 게시물 · 작품

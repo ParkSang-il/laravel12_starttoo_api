@@ -134,6 +134,8 @@ class ArtistApplications
                     ->update(['artist_status' => 'approved', 'artist_approved_at' => now(), 'artist_revoked_at' => null, 'updated_at' => now()]);
                 // 승인과 함께 신청서 내용으로 상점을 만들어 둔다.
                 app(Studios::class)->open((int) $row->user_id, $row);
+                // 정산 계좌가 이미 확인돼 있으면 판매자 등록도 승인(결제 예약 견적 열림)
+                app(Sellers::class)->refreshStatus((int) $row->user_id);
                 // 자격 철회 뒤 다시 승인: 철회 때 숨긴 작품 · 도안만 다시 공개(작가가 직접 숨긴 것은 그대로)
                 $this->db()->table('starttoo_artworks')->where('user_id', $row->user_id)->where('revoked_hidden', true)
                     ->update(['visibility' => 'public', 'revoked_hidden' => false, 'updated_at' => now()]);
@@ -204,6 +206,28 @@ class ArtistApplications
         }
     }
 
+    /**
+     * 소명 기간 중인 작가인지(작가 약관 제23조 제2항). 이 기간에는 새 견적 발송과 고객 결제를 막고,
+     * 확정된 예약 · 작품 노출 · 상담 채팅 · 광고는 철회가 확정되기 전까지 그대로 둔다.
+     */
+    public function revokePending(int $userId): bool
+    {
+        return $this->db()->table('starttoo_artist_applications')->where('user_id', $userId)->whereNotNull('revoke_requested_at')->exists();
+    }
+
+    /** 운영자 「철회 확정」: 소명을 받아들이지 않기로 했으면 기한 전이라도 바로 철회한다 */
+    public function confirmRevoke(int $applicationId, string $operator, string $note, int $adminId): array
+    {
+        $note = trim($note);
+        if ($note === '') throw new \InvalidArgumentException('확정 사유(소명을 받아들이지 않는 이유)를 적어주세요.');
+        $row = $this->db()->table('starttoo_artist_applications')->where('id', $applicationId)->first();
+        if (!$row || !$row->revoke_requested_at) throw new \InvalidArgumentException('소명 요청 중인 건이 아니에요.');
+        $done = $this->revoke($applicationId, $operator, (string) $row->revoke_reason, $adminId);
+        // 철회가 실제로 끝난 뒤에만 확정 이력을 남긴다
+        $this->event((int) $row->id, 'revoke_confirmed', $note, 'operator:'.trim($operator), (int) $row->version);
+        return $done;
+    }
+
     /** 타이머(artist_revoke): 소명 기한이 지난 건을 철회한다. 이미 거뒀거나 처리됐으면 아무것도 하지 않는다(멱등) */
     public function executeRevoke(int $applicationId): ?array
     {
@@ -215,7 +239,7 @@ class ArtistApplications
     }
 
     /**
-     * 자격 철회 실행(소명 기한이 지난 뒤 executeRevoke 에서만 부른다).
+     * 자격 철회 실행(소명 기한이 지난 뒤 executeRevoke, 또는 운영자 「철회 확정」 confirmRevoke 에서만 부른다).
      * - 회원 artist_status = revoked → 작품 · 도안 등록, 상점, 상담, 예약, 광고 등 아티스트 기능이 닫힌다
      * - 공개 작품 · 도안을 숨긴다(revoked_hidden 표시, 다시 승인하면 되돌림). 무빙 피드 · 상점 · 검색에서도 빠진다
      * - 시술하지 않은 결제 예약 · 박스페이 작품은 전액 환불, 정산은 보류(작가 약관 제24조 제2항)
@@ -237,6 +261,8 @@ class ArtistApplications
             $this->db()->table('starttoo_artist_applications')->where('id', $row->id)
                 ->update(['status' => 'rejected', 'review_note' => $reason, 'reviewed_at' => now(),
                     'revoke_requested_at' => null, 'revoke_due_at' => null, 'updated_at' => now()]);
+            // 운영자가 기한 전에 확정했으면 남은 타이머를 끈다
+            app(Timers::class)->cancel('artist_revoke', 'artist_app', (int) $row->id);
             $this->db()->table('starttoo_artworks')->where('user_id', $row->user_id)->where('visibility', 'public')
                 ->update(['visibility' => 'hidden', 'revoked_hidden' => true, 'updated_at' => now()]);
             $this->event((int) $row->id, 'revoked', $reason, 'operator:'.trim($operator), (int) $row->version);

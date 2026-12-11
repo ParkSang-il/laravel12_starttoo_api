@@ -160,6 +160,10 @@ class Reservations
 
     private function assertSellerReady(int $artist): void
     {
+        // 자격 철회 소명 기간에는 새 견적을 보낼 수 없다(작가 약관 제23조 제2항)
+        if (app(ArtistApplications::class)->revokePending($artist)) {
+            $this->fail(409, 'ARTIST_REVOKE_PENDING', '자격 철회 소명 기간에는 새 견적을 보낼 수 없어요. MY › 1:1 문의로 소명해 주세요.');
+        }
         if (!$this->sellerReady($artist)) {
             $this->fail(409, 'SELLER_NOT_READY', '판매자 등록과 정산 계좌 확인을 마쳐야 결제 예약 견적을 보낼 수 있어요.');
         }
@@ -650,6 +654,8 @@ class Reservations
         if ($q->superseded_at) return 'superseded';
         if (Carbon::parse($q->valid_until)->lte(now())) return 'expired';
         if (!$this->artistPayable((int) $q->artist_id)) return 'artist_unavailable';
+        // 작가 자격 철회 소명 기간: 이미 보낸 견적도 결제를 막는다(작가 약관 제23조 제2항)
+        if (app(ArtistApplications::class)->revokePending((int) $q->artist_id)) return 'artist_paused';
         $customerStatus = $this->db()->table('starttoo_users')->where('id', $viewer)->value('status');
         if ($customerStatus !== 'active') return 'customer_restricted';
         // 결제 전 본인확인 · 만 19세 확인(서비스 약관 제7조 · 제16조, 부칙: 기존 회원은 첫 결제 전)
@@ -675,6 +681,7 @@ class Reservations
             'reserved' => '이미 결제된 견적이에요.',
             'awaiting_deposit' => '입금 대기 중인 가상계좌가 있어요.',
             'artist_unavailable' => '지금은 이 작가에게 예약할 수 없어요.',
+            'artist_paused' => '지금은 결제할 수 없어요.',
             'customer_restricted' => '지금은 예약할 수 없는 상태예요.',
             'self' => '본인 견적은 결제할 수 없어요.',
             'identity_required' => '결제하려면 본인인증이 필요해요.',
@@ -696,6 +703,8 @@ class Reservations
         if (!$p->reservation_id && (int) $p->points_used > 0 && app(Points::class)->available((int) $p->customer_id) < (int) $p->points_used) return 'points_unavailable';
         if (!$p->reservation_id && Carbon::parse($q->valid_until)->lt($at)) return 'quote_expired';
         if (!$this->artistPayable((int) $q->artist_id)) return 'artist_unavailable';
+        // 결제창을 연 사이 소명 요청이 시작됐으면 새 예약을 만들지 않는다(이미 입금 대기 중인 가상계좌 예약은 그대로)
+        if (!$p->reservation_id && app(ArtistApplications::class)->revokePending((int) $q->artist_id)) return 'artist_unavailable';
         if (!$p->reservation_id) {
             try {
                 $this->assertSlotFree((int) $q->artist_id, Carbon::parse($q->starts_at), Carbon::parse($q->ends_at), (int) $q->id);

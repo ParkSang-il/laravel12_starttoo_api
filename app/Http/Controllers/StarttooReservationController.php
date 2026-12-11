@@ -5,7 +5,10 @@ namespace App\Http\Controllers;
 use App\Services\Starttoo\Artworks;
 use App\Services\Starttoo\AuthSessions;
 use App\Services\Starttoo\PaymentGateway;
+use App\Services\Starttoo\AccountClosure;
+use App\Services\Starttoo\Payouts;
 use App\Services\Starttoo\ReservationActions;
+use App\Services\Starttoo\Sellers;
 use App\Services\Starttoo\ReservationProjects;
 use App\Services\Starttoo\Reservations;
 use Illuminate\Http\Request;
@@ -54,6 +57,19 @@ class StarttooReservationController extends Controller
     }
     public function answerSession(Request $r, int $reservation, ReservationProjects $s, AuthSessions $a, Artworks $w) { return $this->json($s->answerSession($this->viewer($r, $a, $w), $reservation, filter_var($r->input('accept'), FILTER_VALIDATE_BOOLEAN), (string) $r->input('details', ''))); }
     public function timeDispute(Request $r, int $reservation, ReservationProjects $s, AuthSessions $a, Artworks $w) { return $this->json($s->timeDispute($this->viewer($r, $a, $w), $reservation, (string) $r->input('details', ''))); }
+
+    // ── Phase 4: 정산 내역(A-SET-10) · 정산 계좌(A-SET-01) · 탈퇴 미리보기(C-OUT-01) · 활동 종료(A-OUT-01) ──
+    public function settlements(Request $r, Payouts $s, AuthSessions $a, Artworks $w)
+    {
+        $tab = in_array($r->query('tab'), ['scheduled', 'held', 'paid'], true) ? (string) $r->query('tab') : 'all';
+        return $this->json($s->artistSummary($this->viewer($r, $a, $w), $tab));
+    }
+    public function seller(Request $r, Sellers $s, AuthSessions $a, Artworks $w) { return $this->json($s->view($this->viewer($r, $a, $w))); }
+    public function saveSeller(Request $r, Sellers $s, AuthSessions $a, Artworks $w) { return $this->json($s->save($this->viewer($r, $a, $w), $r->all())); }
+    public function withdrawPreview(Request $r, AccountClosure $s, AuthSessions $a, Artworks $w) { return $this->json($s->withdrawPreview($this->viewer($r, $a, $w))); }
+    public function leave(Request $r, AccountClosure $s, AuthSessions $a, Artworks $w) { return $this->json($s->leaveView($this->viewer($r, $a, $w))); }
+    public function requestLeave(Request $r, AccountClosure $s, AuthSessions $a, Artworks $w) { return $this->json($s->requestLeave($this->viewer($r, $a, $w))); }
+    public function cancelLeave(Request $r, AccountClosure $s, AuthSessions $a, Artworks $w) { return $this->json($s->cancelLeave($this->viewer($r, $a, $w))); }
 
     /**
      * 결제대행사 웹훅. 서명을 확인한 뒤 결제 ID 만 꺼내 다시 조회한다(본문 내용은 믿지 않는다).

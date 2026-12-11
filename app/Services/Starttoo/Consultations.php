@@ -440,6 +440,10 @@ class Consultations
             ->where('client_id', $in['client_id'])->first();
         if ($done) return $this->format($done, $viewer);
         $this->assertCanSend($viewer, $room);
+        // 자격 철회 소명 기간에는 어떤 견적도 새로 보낼 수 없다(작가 약관 제23조 제2항). 상담 채팅은 그대로 쓸 수 있다
+        if (app(ArtistApplications::class)->revokePending($viewer)) {
+            $this->fail(409, 'ARTIST_REVOKE_PENDING', '자격 철회 소명 기간에는 새 견적을 보낼 수 없어요. MY › 1:1 문의로 소명해 주세요.');
+        }
         $this->limit('quote', $viewer);
         // 결제 예약 견적이면 결제 방식별 금액 · 예약금 · 시간대 · 유효기간(24시간)을 규칙값으로 계산한다
         $plan = !empty($in['pay_type']) ? app(Reservations::class)->planQuote($viewer, (int) $room->customer_id, $in) : null;

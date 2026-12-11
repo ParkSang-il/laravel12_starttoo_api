@@ -7,6 +7,9 @@
       <div style="display: flex; flex-direction: column; gap: 6px">
         <h1 style="margin: 0; font-size: 26px; font-weight: 900; letter-spacing: -0.5px">1:1 문의</h1>
         <p style="margin: 0; font-size: 14px; color: #66625B">앱 MY 「1:1 문의」에 남긴 문의에 답변해요. 답변하면 회원에게 앱 알림이 가고, 답변 대기 {{ $lateHours }}시간이 지나면 빨갛게 표시돼요.</p>
+        @if ($userFilter)
+          <p style="margin: 0; font-size: 13px; font-weight: 700; color: #A3301A">{{ $userFilter['label'] }} · <a href="{{ $userFilter['clearHref'] }}" style="color: #141413">전체 보기</a></p>
+        @endif
       </div>
     </header>
     <section style="display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-start">

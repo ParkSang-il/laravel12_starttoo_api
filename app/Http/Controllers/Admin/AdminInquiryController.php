@@ -27,6 +27,9 @@ class AdminInquiryController extends AdminBaseController
 
         $q = $this->db()->table('starttoo_inquiries as i')->leftJoin('starttoo_users as u', 'u.id', '=', 'i.user_id');
         if ($status) $q->where('i.status', $status);
+        // 회원 한 명의 문의만(아티스트 심사의 「소명 문의 보기」 링크: 자격 철회 소명은 1:1 문의로 받는다)
+        $userId = (int) $request->query('user', 0);
+        if ($userId > 0) $q->where('i.user_id', $userId);
         $total = (clone $q)->count();
         // 답변 대기는 오래 기다린 문의부터, 나머지는 최근 순
         $status === 'waiting' ? $q->orderBy('i.asked_at') : $q->orderByDesc('i.updated_at');
@@ -70,6 +73,7 @@ class AdminInquiryController extends AdminBaseController
         return view('admin.inquiries', [
             'tabs' => Ui::tabs(array_keys(self::TABS), $tab),
             'list' => $list, 'sel' => $sel,
+            'userFilter' => $userId > 0 ? ['label' => 'U-' . $userId . ' 회원의 문의만 보는 중', 'clearHref' => route('admin.inquiries', ['tab' => $tab])] : null,
             'pages' => Ui::pages($page, false, (int) ceil($total / self::PER_PAGE)),
             'canAnswer' => $this->can($request, 'inquiry.answer'),
             'answerMax' => Inquiries::ANSWER_MAX,

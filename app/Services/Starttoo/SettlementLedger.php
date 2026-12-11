@@ -26,13 +26,16 @@ class SettlementLedger
         // 작가가 내는 차감 줄(작가 취소 결제 수수료 등)은 수수료를 붙이지 않는다
         $fee = $gross > 0 && $type !== 'deduct' ? (int) floor($gross * $rate) : 0;
         $vat = (int) floor($fee * 0.1);
+        // PG 수수료(Q23 「차감」): 결제와 연결된 작가 몫 줄에만, 적립금 충당분은 빼고. 대사에서 실제 값으로 고친다
+        $pg = $gross > 0 && $paymentIds && in_array($type, ['service', 'cancel_fee', 'noshow', 'unpaid', 'box_session', 'box_terminate'], true)
+            ? intdiv(max(0, $gross - $pointsCovered) * app(RuleValues::class)->int('settle.pg_fee_bp'), 10000) : 0;
         $now = now();
         $payBy = app(BusinessDays::class)->addBankDays($now, app(RuleValues::class)->int('settle.pay_bank_days'));
         return (int) $this->db()->table('starttoo_stl_entries')->insertGetId([
             'artist_id' => $r->artist_id, 'reservation_id' => $r->id, 'payment_ids' => $paymentIds ? json_encode(array_values($paymentIds)) : null,
             'action_id' => $actionId, 'type' => $type, 'gross' => $gross, 'points_covered' => $pointsCovered,
             'fee_rate' => $type === 'deduct' ? 0 : $rate, 'fee' => $fee, 'fee_vat' => $vat,
-            'pg_fee' => 0, 'income_tax' => 0, 'local_tax' => 0, 'net' => $gross - $fee - $vat,
+            'pg_fee' => $pg, 'pg_fee_source' => $pg > 0 ? 'estimate' : null, 'income_tax' => 0, 'local_tax' => 0, 'net' => $gross - $fee - $vat - $pg,
             // 자격이 철회된 작가의 줄은 처음부터 보류(작가 약관 제24조, ArtistApplications::executeRevoke)
             'settled_at' => $now, 'pay_by' => $payBy, 'status' => $this->artistHeld((int) $r->artist_id) ? 'held' : 'waiting',
             'basis' => json_encode($basis + ['fee_reason' => $r->fee_reason ?? null], JSON_UNESCAPED_UNICODE), 'created_at' => $now,

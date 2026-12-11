@@ -16,12 +16,14 @@ use Illuminate\Validation\Rule;
  */
 class Withdrawals
 {
-    public const REASONS = ['rarely_used', 'no_content', 'privacy', 'new_account', 'inconvenient', 'other'];
+    // 디자인 Withdraw(2026-12): 원하는 작가가 없어요 · 예약 · 결제가 불편해요 · 알림이 너무 많아요 · 기타. 사유는 선택
+    public const REASONS = ['rarely_used', 'no_content', 'privacy', 'new_account', 'inconvenient', 'other',
+        'no_artist', 'payment_inconvenient', 'too_many_alerts'];
 
     public function withdraw(string $token, array $input, AuthSessions $sessions): void
     {
         if (Validator::make($input, [
-            'reason' => ['required', 'string', Rule::in(self::REASONS)],
+            'reason' => ['nullable', 'string', Rule::in(self::REASONS)],
             'note' => ['nullable', 'string', 'max:300'],
             'apple_authorization_code' => ['nullable', 'string', 'max:2000'],
         ])->fails()) {
@@ -29,6 +31,7 @@ class Withdrawals
         }
         $userId = (int) $sessions->authenticate($token)['account']['id'];
         $db = app(ProjectDatabase::class)->database();
+        app(AccountClosure::class)->assertCanWithdraw($userId);
 
         // Apple 연결 해지는 외부 요청이라 트랜잭션 밖에서 먼저 시도한다. 실패해도 탈퇴는 진행한다.
         $hasApple = $db->table('starttoo_auth_identities')->where('user_id', $userId)
@@ -37,14 +40,23 @@ class Withdrawals
             app(AppleRevocation::class)->revoke($input['apple_authorization_code']);
         }
 
-        $db->transaction(function () use ($db, $userId, $input) {
+        // 끝나지 않은 예약 · 박스페이 · 미지급 정산이 있으면 막는다(기획안 F10, 위에서 확인)
+        $this->close($userId, (string) ($input['reason'] ?? 'other'), isset($input['note']) ? trim((string) $input['note']) ?: null : null);
+    }
+
+    /** 탈퇴 처리 본체(작가 활동 종료 자동 탈퇴도 여기로). 남은 적립금은 소멸한다 */
+    public function close(int $userId, string $reason, ?string $note): void
+    {
+        $db = app(ProjectDatabase::class)->database();
+        $db->transaction(function () use ($db, $userId, $reason, $note) {
             $user = $db->table('starttoo_users')->where('id', $userId)->lockForUpdate()->first();
             if (! $user || $user->status === 'withdrawn') return;
             $now = now();
+            app(Points::class)->forfeit($userId);
             $db->table('starttoo_users')->where('id', $userId)->update([
                 'status' => 'withdrawn', 'withdrawn_at' => $now,
-                'withdraw_reason' => $input['reason'],
-                'withdraw_note' => isset($input['note']) ? trim((string) $input['note']) ?: null : null,
+                'withdraw_reason' => $reason,
+                'withdraw_note' => $note,
                 'updated_at' => $now,
             ]);
             // 작품은 작성자 공개 상태도 비공개로 바꾼다. 게시물은 작성자 상태로 비공개 처리된다.

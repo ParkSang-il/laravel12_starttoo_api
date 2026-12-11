@@ -67,6 +67,14 @@ class RuleValues
         'settle.reclaim_days' => ['수수료 · 정산', '미수 반환 청구', 30, '일', 'ART.SETTLE.RECLAIM'],
         'settle.wht_income_pct' => ['수수료 · 정산', '원천징수 소득세율', 3, '%', 'ART.TAX'],
         'settle.wht_local_pct' => ['수수료 · 정산', '지방소득세(소득세 대비)', 10, '%', 'ART.TAX'],
+        // Phase 4 지급 게이트(개발 플랜 · 작가 제12조 제7항): 사유 확정 뒤 이의 대기 시간, 신규 작가 첫 지급 지연
+        'settle.gate_wait_hours' => ['수수료 · 정산', '지급 전 이의 대기', 72, '시간', 'ART.SETTLE'],
+        'settle.new_artist_delay_days' => ['수수료 · 정산', '신규 작가 첫 지급 지연', 0, '일', 'ART.SETTLE'],
+        'settle.spike_multiple' => ['수수료 · 정산', '이상치 — 지난 4주 평균 대비', 3, '배', null],
+        'settle.weekly_kyc_amount' => ['수수료 · 정산', '개인 판매자 주간 누적 확인 기준', 9000000, '원', null],
+        'settle.carry_claim_days' => ['수수료 · 정산', '차감 이월 청구', 60, '일', 'ART.SETTLE'],
+        // PG 수수료 처리 방식 = 작가 정산에서 차감(Q23). 결제 수단으로 낸 금액(적립금 제외) × 요율. 대사 때 실제 값으로 고친다
+        'settle.pg_fee_bp' => ['수수료 · 정산', 'PG 수수료(추정, 0.01% 단위)', 300, 'bp', 'ART.SETTLE'],
 
         'sanction.deposit_only_warn' => ['제재 · 운영', '작가 예약금만 누적 — 경고(90일)', 3, '건', 'ART.SANCTION'],
         'sanction.deposit_only_suspend' => ['제재 · 운영', '작가 예약금만 누적 — 30일 정지', 5, '건', 'ART.SANCTION'],

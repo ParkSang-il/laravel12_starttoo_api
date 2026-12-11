@@ -52,6 +52,7 @@ Route::prefix('admin')->name('admin.')->group(function () {
         Route::post('artists/{id}/decide', [AdminModerationController::class, 'decideArtist'])->whereNumber('id')->name('artist-review.decide');
         Route::post('artists/{id}/revoke', [AdminModerationController::class, 'revokeArtist'])->whereNumber('id')->name('artist-review.revoke');
         Route::post('artists/{id}/revoke-cancel', [AdminModerationController::class, 'cancelRevokeArtist'])->whereNumber('id')->name('artist-review.revoke-cancel');
+        Route::post('artists/{id}/revoke-confirm', [AdminModerationController::class, 'confirmRevokeArtist'])->whereNumber('id')->name('artist-review.revoke-confirm');
 
         Route::get('contents', [AdminModerationController::class, 'contents'])->name('contents');
         Route::post('contents/bulk', [AdminModerationController::class, 'bulkContents'])->name('contents.bulk');

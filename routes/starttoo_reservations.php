@@ -39,6 +39,15 @@ Route::prefix('v1/projects/starttoo')->middleware([StarttooDatabase::class])->gr
         Route::post("reservations/projects/{project}/{$path}", [C::class, $action])->whereNumber('project')
             ->middleware('throttle:20,1,rsv-project-' . str_replace('/', '-', $path));
     }
+
+    // Phase 4: 정산 내역 · 정산 계좌(셀러 등록) · 탈퇴 미리보기 · 작가 활동 종료
+    Route::get('settlements', [C::class, 'settlements']);
+    Route::get('seller', [C::class, 'seller']);
+    Route::post('seller', [C::class, 'saveSeller'])->middleware('throttle:10,1,rsv-seller');
+    Route::get('me/withdraw-preview', [C::class, 'withdrawPreview']);
+    Route::get('artist/leave', [C::class, 'leave']);
+    Route::post('artist/leave', [C::class, 'requestLeave'])->middleware('throttle:10,1,rsv-leave');
+    Route::delete('artist/leave', [C::class, 'cancelLeave'])->middleware('throttle:10,1,rsv-leave');
 });
 
 // 결제대행사(포트원) 웹훅 — 로그인 없음, 서명으로 확인

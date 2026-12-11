@@ -585,3 +585,80 @@ Artisan::command('starttoo:phase0-check {--keep}', function () {
         return $ok ? 0 : 1;
     });
 })->purpose('예약 · 결제 · 정산 Phase 0 완료 기준 점검');
+
+// ── 예약 · 결제 · 정산 Phase 4: 지급 ────────────────────────────────
+// 매 은행 영업일 배치 시각(규칙값 settle.batch_time, 기본 09:00)에 지급 배치 초안을 만든다.
+// 정산 담당 검토 → 정산 승인자 승인은 관리자 화면에서. 스케줄은 10분마다 돌고 시각이 된 날 한 번만 만든다.
+Artisan::command('starttoo:settle-draft {--force}', function () {
+    return app(ProjectDatabase::class)->run('starttoo', function () {
+        $now = now('Asia/Seoul');
+        $days = app(\App\Services\Starttoo\BusinessDays::class);
+        $time = (string) app(\App\Services\Starttoo\RuleValues::class)->get('settle.batch_time');
+        if (!$this->option('force')) {
+            if (!$days->isBankDay($now->copy()->startOfDay())) return 0;
+            if ($now->format('H:i') < $time) return 0;
+            $exists = app(ProjectDatabase::class)->database()->table('starttoo_stl_batches')->where('run_on', $now->toDateString())->exists();
+            if ($exists) return 0;
+        }
+        $b = app(\App\Services\Starttoo\Payouts::class)->draft($now);
+        $this->info("지급 배치 {$b->run_on} · {$b->status} · 작가 {$b->artist_count}명 · {$b->total_amount}원");
+        return 0;
+    });
+})->purpose('지급 배치 초안 만들기');
+\Illuminate\Support\Facades\Schedule::command('starttoo:settle-draft')->everyTenMinutes()->withoutOverlapping(10);
+
+// 요청한 지급의 결과를 결제대행사에서 다시 읽고(콘솔 일괄 이체 뒤 PAID_OUT 반영), 신고 · 이의가 끝난 보류를 푼다
+Artisan::command('starttoo:settle-sync', function () {
+    return app(ProjectDatabase::class)->run('starttoo', function () {
+        $payouts = app(\App\Services\Starttoo\Payouts::class);
+        $released = $payouts->releaseResolved();
+        $synced = $payouts->syncRequested();
+        if ($released || $synced) $this->info("보류 해제 {$released}건 · 지급 결과 반영 {$synced}건");
+        return 0;
+    });
+})->purpose('지급 결과 동기화 · 보류 해제');
+\Illuminate\Support\Facades\Schedule::command('starttoo:settle-sync')->everyThirtyMinutes()->withoutOverlapping(20);
+
+// 대사: 매일 05:10 어제 치 결제 · 취소를 결제대행사 내역과 맞춰 대사 큐에 올린다(기획안 F12)
+Artisan::command('starttoo:recon {--day=}', function () {
+    $day = $this->option('day') ? \Illuminate\Support\Carbon::parse((string) $this->option('day'), 'Asia/Seoul') : null;
+    $n = app(ProjectDatabase::class)->run('starttoo', fn () => app(\App\Services\Starttoo\Reconciliation::class)->run($day));
+    $this->info("대사 불일치 {$n}건");
+    return 0;
+})->purpose('결제 대사');
+\Illuminate\Support\Facades\Schedule::command('starttoo:recon')->dailyAt('05:10')->withoutOverlapping(60);
+
+// 작가 활동 종료(A-OUT-01): 남은 예약 · 정산 · 보류가 모두 끝난 작가를 자동 탈퇴(기획안 F10)
+Artisan::command('starttoo:artist-leaves', function () {
+    $n = app(ProjectDatabase::class)->run('starttoo', fn () => app(\App\Services\Starttoo\AccountClosure::class)->finalizeLeaves());
+    if ($n) $this->info("활동 종료 탈퇴 {$n}명");
+    return 0;
+})->purpose('활동 종료 작가 자동 탈퇴');
+\Illuminate\Support\Facades\Schedule::command('starttoo:artist-leaves')->hourly()->withoutOverlapping(30);
+
+// 결제대행사 파트너 정산 준비(한 번): 기본 계약(수수료 0% · 수기 정산) 만들기, 원천징수 차감 켜기, 셀러 재등록
+Artisan::command('starttoo:platform-setup {--sellers}', function () {
+    return app(ProjectDatabase::class)->run('starttoo', function () {
+        $platform = app(\App\Services\Starttoo\PortonePlatform::class);
+        if (!$platform->configured()) { $this->error('STARTTOO_PORTONE_API_SECRET 이 없어요.'); return 1; }
+        try {
+            $c = $platform->ensureContract();
+            $this->info('기본 계약: '.($c['id'] ?? config('starttoo.portone.platform_contract_id')));
+            $platform->configureSetting();
+            $this->info('플랫폼 설정: 원천징수 차감(deductWht) 켬');
+        } catch (\Throwable $e) {
+            $this->error('실패: '.$e->getMessage());
+            return 1;
+        }
+        if ($this->option('sellers')) {
+            $sellers = app(\App\Services\Starttoo\Sellers::class);
+            $n = 0;
+            foreach (app(ProjectDatabase::class)->database()->table('starttoo_seller_accounts')->where('kyc_status', 'verified')->pluck('artist_id') as $artist) {
+                if ($sellers->syncPartner((int) $artist)) $n++;
+                $sellers->refreshStatus((int) $artist);
+            }
+            $this->info("셀러 등록 {$n}명");
+        }
+        return 0;
+    });
+})->purpose('결제대행사 파트너 정산 계약 · 설정');

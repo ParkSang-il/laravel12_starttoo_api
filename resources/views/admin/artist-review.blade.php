@@ -108,24 +108,39 @@
           </div>
         @endif
 
-        {{-- 아티스트 자격 철회 = 소명 요청 → 7일 → 철회(작가 약관 제23조 제2항, 예외 없음). 소명 중이면 기한 · 사유와 「철회 요청 거두기」 --}}
+        {{-- 아티스트 자격 철회 = 소명 요청 → 7일 → 철회(작가 약관 제23조 제2항, 예외 없음).
+             소명 중: 「소명 대기 · D-n」 · 사유 · 1:1 문의 링크 · 「철회 확정」 / 「철회 취소」. 이 기간에는 새 견적 · 결제만 막히고 나머지는 그대로 --}}
         @if ($sel['approved'] && $sel['revokePending'] && $canDecide)
-          <form method="POST" action="{{ $sel['revokeCancelAction'] }}" style="display: flex; flex-direction: column; gap: 10px; padding: 14px; border-radius: 10px; border: 1px solid #F1C9BF; background: #FFF8F6">
-            @csrf
-            <span style="font-size: 14px; font-weight: 700">자격 철회 소명 요청 중 <span style="font-weight: 400; font-size: 12px; color: #66625B">{{ $sel['revokePending']['requested'] }} 요청 · {{ $sel['revokePending']['operator'] }} · {{ $sel['revokePending']['due'] }}에 자동 철회</span></span>
+          <div style="display: flex; flex-direction: column; gap: 10px; padding: 14px; border-radius: 10px; border: 1px solid #F1C9BF; background: #FFF8F6">
+            <span style="font-size: 14px; font-weight: 700; color: #A3301A">{{ $sel['revokePending']['dday'] }} <span style="font-weight: 400; font-size: 12px; color: #66625B">{{ $sel['revokePending']['requested'] }} 요청 · {{ $sel['revokePending']['operator'] }} · {{ $sel['revokePending']['due'] }}까지 소명이 없으면 자동 철회</span></span>
             <p style="margin: 0; font-size: 14px; line-height: 1.6; white-space: pre-line">{{ $sel['revokePending']['reason'] }}</p>
-            <label style="display: flex; flex-direction: column; gap: 8px; font-size: 14px; font-weight: 700">소명을 받아들이면 <span style="font-weight: 400; font-size: 12px; color: #66625B">작가가 1:1 문의로 보낸 소명을 확인하고, 받아들이면 사유를 적고 거둬 주세요. 작가에게 알림이 가요</span>
-              <textarea name="cancel_note" required maxlength="1000" rows="2" placeholder="예: 원작자 동의서를 확인했어요" style="border-radius: 10px; border: 1px solid #D9D4CB; padding: 12px; font-size: 14px; font-weight: 400; line-height: 1.5; resize: vertical; color: #141413">{{ old('cancel_note') }}</textarea>
-            </label>
-            @error('cancel_note')<span style="font-size: 12px; color: #A3301A">{{ $message }}</span>@enderror
-            <div style="display: flex; justify-content: flex-end">
-              <button type="submit" style="height: 40px; padding: 0 16px; border-radius: 10px; font-size: 14px; font-weight: 700; display: inline-flex; align-items: center; gap: 6px; border: 1px solid #D9D4CB; background: #FFFFFF; color: #141413">철회 요청 거두기</button>
-            </div>
-          </form>
+            <p style="margin: 0; font-size: 12px; color: #66625B">소명 기간에는 새 견적 발송과 고객 결제만 막혀요. 확정된 예약 · 작품 노출 · 상담 채팅 · 광고는 철회가 확정될 때까지 그대로예요.</p>
+            <a href="{{ $sel['revokePending']['inquiriesHref'] }}" style="align-self: flex-start; font-size: 14px; font-weight: 700; color: #141413">이 작가의 1:1 문의(소명) 보기 →</a>
+            <form method="POST" action="{{ $sel['revokeCancelAction'] }}" style="display: flex; flex-direction: column; gap: 8px; padding-top: 10px; border-top: 1px solid #F1C9BF">
+              @csrf
+              <label style="display: flex; flex-direction: column; gap: 8px; font-size: 14px; font-weight: 700">철회 취소 <span style="font-weight: 400; font-size: 12px; color: #66625B">소명을 받아들이면 사유를 적고 취소해 주세요. 견적 · 결제 제한이 풀리고 작가에게 알림이 가요</span>
+                <textarea name="cancel_note" required maxlength="1000" rows="2" placeholder="예: 원작자 동의서를 확인했어요" style="border-radius: 10px; border: 1px solid #D9D4CB; padding: 12px; font-size: 14px; font-weight: 400; line-height: 1.5; resize: vertical; color: #141413">{{ old('cancel_note') }}</textarea>
+              </label>
+              @error('cancel_note')<span style="font-size: 12px; color: #A3301A">{{ $message }}</span>@enderror
+              <div style="display: flex; justify-content: flex-end">
+                <button type="submit" style="height: 40px; padding: 0 16px; border-radius: 10px; font-size: 14px; font-weight: 700; display: inline-flex; align-items: center; gap: 6px; border: 1px solid #D9D4CB; background: #FFFFFF; color: #141413">철회 취소</button>
+              </div>
+            </form>
+            <form method="POST" action="{{ $sel['revokeConfirmAction'] }}" onsubmit="return confirm({{ \Illuminate\Support\Js::from($sel['name'] . "님의 자격 철회를 지금 확정할까요?\n작품 · 도안 숨김, 시술 전 예약 · 박스페이 전액 환불, 정산 보류, 상담 종료, 광고 중지, 중고 글 숨김이 바로 처리되고 작가에게 결과 알림이 가요.") }})" style="display: flex; flex-direction: column; gap: 8px; padding-top: 10px; border-top: 1px solid #F1C9BF">
+              @csrf
+              <label style="display: flex; flex-direction: column; gap: 8px; font-size: 14px; font-weight: 700">철회 확정 <span style="font-weight: 400; font-size: 12px; color: #66625B">소명을 받아들이지 않으면 기한 전이라도 확정할 수 있어요. 기한까지 소명이 없으면 자동으로 확정돼요</span>
+                <textarea name="confirm_note" required maxlength="1000" rows="2" placeholder="예: 제출한 자료로는 도용이 아니라는 점이 확인되지 않았어요" style="border-radius: 10px; border: 1px solid #D9D4CB; padding: 12px; font-size: 14px; font-weight: 400; line-height: 1.5; resize: vertical; color: #141413">{{ old('confirm_note') }}</textarea>
+              </label>
+              @error('confirm_note')<span style="font-size: 12px; color: #A3301A">{{ $message }}</span>@enderror
+              <div style="display: flex; justify-content: flex-end">
+                <button type="submit" style="height: 40px; padding: 0 16px; border-radius: 10px; font-size: 14px; font-weight: 700; display: inline-flex; align-items: center; gap: 6px; border: 0; background: #A3301A; color: #FFFFFF">철회 확정</button>
+              </div>
+            </form>
+          </div>
         @elseif ($sel['approved'] && !$sel['open'] && $canDecide)
-          <form method="POST" action="{{ $sel['revokeAction'] }}" onsubmit="return confirm({{ \Illuminate\Support\Js::from($sel['name'] . "님에게 자격 철회 소명 요청을 보낼까요?\n7일 안에 소명을 받아들이지 않으면 자동으로 철회돼요. 철회되면 작품 · 도안이 숨겨지고, 시술 전 예약 · 박스페이는 전액 환불, 정산은 보류돼요.") }})" style="display: flex; flex-direction: column; gap: 10px; padding: 14px; border-radius: 10px; border: 1px solid #F1C9BF; background: #FFF8F6">
+          <form method="POST" action="{{ $sel['revokeAction'] }}" onsubmit="return confirm({{ \Illuminate\Support\Js::from($sel['name'] . "님에게 자격 철회 소명 요청을 보낼까요?\n소명 기간 7일 동안 새 견적 발송과 고객 결제가 막혀요. 소명을 받아들이지 않으면 철회가 확정되고, 작품 · 도안이 숨겨지고, 시술 전 예약 · 박스페이는 전액 환불, 정산은 보류돼요.") }})" style="display: flex; flex-direction: column; gap: 10px; padding: 14px; border-radius: 10px; border: 1px solid #F1C9BF; background: #FFF8F6">
             @csrf
-            <label style="display: flex; flex-direction: column; gap: 8px; font-size: 14px; font-weight: 700">아티스트 자격 철회 <span style="font-weight: 400; font-size: 12px; color: #66625B">먼저 소명 요청을 보내고 7일 뒤 철회돼요. 철회되면 작품 · 도안 숨김 · 시술 전 예약 · 박스페이 전액 환불 · 정산 보류 · 상담 종료 · 광고 중지 · 중고 글 숨김. 사유는 회원에게 보여요 · 다시 신청할 수 있어요</span>
+            <label style="display: flex; flex-direction: column; gap: 8px; font-size: 14px; font-weight: 700">아티스트 자격 철회 <span style="font-weight: 400; font-size: 12px; color: #66625B">먼저 소명 요청을 보내요(작가는 7일 안에 1:1 문의로 소명, 그동안 새 견적 · 결제는 막힘). 철회가 확정되면 작품 · 도안 숨김 · 시술 전 예약 · 박스페이 전액 환불 · 정산 보류 · 상담 종료 · 광고 중지 · 중고 글 숨김. 사유는 회원에게 보여요 · 다시 신청할 수 있어요</span>
               <textarea name="revoke_reason" required maxlength="1000" rows="2" placeholder="예: 타인 작품 도용이 확인되어 자격을 철회합니다" style="border-radius: 10px; border: 1px solid #D9D4CB; padding: 12px; font-size: 14px; font-weight: 400; line-height: 1.5; resize: vertical; color: #141413">{{ old('revoke_reason') }}</textarea>
             </label>
             @error('revoke_reason')<span style="font-size: 12px; color: #A3301A">{{ $message }}</span>@enderror
