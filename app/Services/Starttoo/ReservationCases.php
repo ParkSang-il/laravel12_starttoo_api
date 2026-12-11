@@ -41,6 +41,11 @@ class ReservationCases
             'reject' => ['작품 완성 확정', '작품 완성을 인정하고 남은 작품 금액을 마지막 회차에 정산해요.'],
             'accept_refund' => ['이의 인정 · 작품 계속', '작품 완성을 되돌리고 회차를 이어서 진행하게 해요.'],
         ],
+        // 시술 불만(서비스 약관 제30조 제2항 · 제39조, 기획 F04): 접수 때 정산 보류. 판정 근거가 양쪽에 보내는 조정 의견(구속력 없음)이 된다
+        'service_complaint' => [
+            'accept_mediate' => ['조정 의견 전달', '판정 근거를 조정 의견으로 양쪽 채팅에 보내고 정산 보류를 풀어요. 합의한 환불은 「결제 · 환불」에서 따로 처리해요. 합의가 안 되면 한국소비자원 등 분쟁조정 기관을 안내해요.'],
+            'reject' => ['불만 기각', '신고 내용이 시술 문제로 보기 어려워 기각하고 정산 보류를 풀어요. 판정 근거를 양쪽에 알려요.'],
+        ],
         // 우회 방지 기록(진행 중 박스페이 고객에게 새 박스페이 견적)
         'box_overlap' => [
             'accept_customer' => ['문제없음', '별도 작품으로 확인했어요. 기록만 닫아요.'],
@@ -135,6 +140,15 @@ class ReservationCases
                     break;
                 case 'box_overlap.accept_customer':
                     $message = null;
+                    break;
+                case 'service_complaint.accept_mediate':
+                case 'service_complaint.reject':
+                    // 판정을 먼저 저장해야 보류를 풀 수 있다(판정 전 신고가 남아 있으면 풀지 않는다)
+                    $this->db()->table('starttoo_rsv_appeals')->where('id', $a->id)->update(['status' => $verdict === 'reject' ? 'rejected' : 'accepted']);
+                    app(SettlementLedger::class)->releaseComplaint($r);
+                    $message = ($verdict === 'reject' ? '시술 불만 신고는 기각됐어요. ' : '시술 불만 신고에 대한 조정 의견이에요. ')
+                        . mb_substr(trim($memo), 0, 300)
+                        . ($verdict === 'reject' ? '' : ' (조정 의견은 구속력이 없어요. 합의가 어려우면 한국소비자원 등 분쟁조정 기관에 신청할 수 있어요.)');
                     break;
                 default:
                     $message = '잔금 증액 분쟁을 판정했어요: ' . $label . '.';

@@ -15,7 +15,9 @@ class ReservationActions
 {
     // 문구는 디자인 CancelConfirm 과 같게
     public const CANCEL_REASONS = ['schedule' => '일정이 맞지 않아요', 'rethink' => '마음이 바뀌었어요', 'other_artist' => '다른 작가에게 받기로 했어요', 'other' => '기타'];
-    public const APPEAL_KINDS = ['noshow' => '노쇼 이의', 'artist_absent' => '작가가 없어요', 'balance_dispute' => '잔금 증액 분쟁'];
+    public const APPEAL_KINDS = ['noshow' => '노쇼 이의', 'artist_absent' => '작가가 없어요', 'balance_dispute' => '잔금 증액 분쟁',
+        // 시술 불만(서비스 약관 제30조 제2항 · 제39조, 기획 F04): 접수 즉시 정산 보류, 운영이 조정 의견을 낸다(구속력 없음)
+        'service_complaint' => '시술 불만'];
 
     private function db() { return app(ProjectDatabase::class)->database(); }
     private function states(): ReservationStates { return app(ReservationStates::class); }
@@ -485,9 +487,12 @@ class ReservationActions
                     }
                 });
             // 기획안 F03(2026-12-11): 완료 처리 때 「시술이 완료되어 청약철회가 제한됩니다」 알림(푸시 + 알림톡)을 잔금 요청과 함께
+            // 박스페이는 시작된 회차만 철회가 제한된다(서비스 약관 제26조 제1항). 남은 회차는 확인서 + 7일 안이면 위약금 없이 철회
+            $box = $r->pay_type === 'box';
             app(ReservationNotifier::class)->send((int) $r->customer_id, 'performed_withdrawal_limited', ['push', 'alimtalk'],
-                ['body' => '시술이 완료되어 청약철회가 제한됩니다.'], $id);
-            $this->chat($r, $viewer, '시술이 완료되어 청약철회가 제한돼요. 잔금 ' . number_format((int) ($update['balance_proposed'] ?? $balance)) . '원을 ' . $this->when($due) . '까지 결제해주세요.', 'performed');
+                ['body' => $box ? '1회차 시술이 완료됐어요. 시작된 회차만 청약철회가 제한됩니다.' : '시술이 완료되어 청약철회가 제한됩니다.'], $id);
+            $this->chat($r, $viewer, ($box ? '1회차 시술이 완료됐어요. 시작된 회차만 철회가 제한돼요. ' : '시술이 완료되어 청약철회가 제한돼요. ')
+                . '잔금 ' . number_format((int) ($update['balance_proposed'] ?? $balance)) . '원을 ' . $this->when($due) . '까지 결제해주세요.', 'performed');
             return ['status' => 'performed', 'balance' => $balance, 'balance_proposed' => $update['balance_proposed'] ?? null, 'balance_due_at' => $due->toIso8601String()];
         }, 3);
     }
@@ -565,8 +570,9 @@ class ReservationActions
     {
         $r = $this->find($viewer, $id, 'artist');
         $room = $this->db()->table('starttoo_quotes')->where('id', $r->quote_id)->value('consultation_id');
+        // 고객이 직접 쓴 텍스트 채팅만 센다(요청서 · 사진 · 시스템 안내 제외, 기기 확인 2026-12-11)
         $recent = $room ? $this->db()->table('starttoo_messages')->where('consultation_id', $room)->where('sender_id', $r->customer_id)
-            ->where('created_at', '>=', Carbon::parse($r->starts_at)->subHours(2))->count() : 0;
+            ->where('kind', 'text')->where('created_at', '>=', Carbon::parse($r->starts_at)->subHours(2))->count() : 0;
         $p = $this->depositPayment((int) $r->id);
         return ['opens_at' => Carbon::parse($r->starts_at)->addMinutes($this->rule($r, 'noshow.open_minutes'))->toIso8601String(),
             'customer_messages_recent' => $recent, 'penalty' => $p ? (int) $p->amount + (int) $p->points_used : 0,
@@ -603,6 +609,10 @@ class ReservationActions
         if ($kind === 'artist_absent' && ($r->status !== 'confirmed' || now()->lt(Carbon::parse($r->starts_at)))) {
             $this->fail(409, 'ALREADY_HANDLED', '시술 시작 시각 이후에 신고할 수 있어요.');
         }
+        // 시술 불만은 시술 완료 처리 뒤(잔금 대기 · 완료)에만. 잔금 결제 기한은 멈추지 않는다
+        if ($kind === 'service_complaint' && !in_array($r->status, ['performed', 'completed'], true)) {
+            $this->fail(409, 'ALREADY_HANDLED', '시술이 끝난 뒤에 신고할 수 있어요.');
+        }
         if ($this->db()->table('starttoo_rsv_appeals')->where('reservation_id', $id)->where('kind', $kind)->where('status', 'pending')->exists()) {
             $this->fail(409, 'APPEAL_PENDING', '이미 접수된 건이 있어요. 운영팀이 확인하고 있어요.');
         }
@@ -614,7 +624,12 @@ class ReservationActions
             'details' => mb_substr($details, 0, 2000), 'attachments' => $paths ? json_encode(array_values($paths)) : null,
             'status' => 'pending', 'decide_by' => $decideBy, 'created_at' => now(), 'updated_at' => now(),
         ]);
-        $this->db()->transaction(fn () => $this->chat($r, $viewer, $kind === 'noshow' ? '고객이 노쇼 처리에 이의를 냈어요. 운영팀이 확인해요.' : '고객이 「작가가 없어요」를 신고했어요. 운영팀이 확인해요.', 'appeal'));
+        if ($kind === 'service_complaint') app(SettlementLedger::class)->holdForComplaint($r);
+        $this->db()->transaction(fn () => $this->chat($r, $viewer, match ($kind) {
+            'noshow' => '고객이 노쇼 처리에 이의를 냈어요. 운영팀이 확인해요.',
+            'service_complaint' => '고객이 시술 불만을 신고했어요. 운영팀이 확인하는 동안 이 예약의 정산은 보류돼요.',
+            default => '고객이 「작가가 없어요」를 신고했어요. 운영팀이 확인해요.',
+        }, 'appeal'));
         return ['appeal_id' => (int) $appealId, 'decide_by' => $decideBy->toIso8601String()];
     }
 

@@ -360,9 +360,10 @@ class AdminReservationController extends AdminBaseController
     // ================================================================ 노쇼 · 분쟁 판정(M-NS-01, 디자인 AdminCases)
 
     private const CASE_TABS = ['대기 전체' => ['pending', null], '노쇼' => ['pending', ['noshow', 'artist_absent']],
-        '금액 · 시간' => ['pending', ['balance_dispute', 'time_dispute']], '박스페이' => ['pending', ['box_session', 'box_finish', 'box_overlap']], '처리됨' => ['done', null]];
+        '금액 · 시간' => ['pending', ['balance_dispute', 'time_dispute', 'service_complaint']], '박스페이' => ['pending', ['box_session', 'box_finish', 'box_overlap']], '처리됨' => ['done', null]];
     private const CASE_KIND = ['noshow' => ['노쇼 이의', 'amber', 'NS'], 'artist_absent' => ['작가 부재', 'red', 'AB'], 'balance_dispute' => ['잔금 증액', 'blue', 'BD'],
-        'time_dispute' => ['시간 이의', 'blue', 'TD'], 'box_session' => ['회차 이의', 'amber', 'BS'], 'box_finish' => ['완성 이의', 'amber', 'BF'], 'box_overlap' => ['우회 의심', 'red', 'BO']];
+        'time_dispute' => ['시간 이의', 'blue', 'TD'], 'box_session' => ['회차 이의', 'amber', 'BS'], 'box_finish' => ['완성 이의', 'amber', 'BF'], 'box_overlap' => ['우회 의심', 'red', 'BO'],
+        'service_complaint' => ['시술 불만', 'red', 'SC']];
 
     public function cases(Request $request): View
     {

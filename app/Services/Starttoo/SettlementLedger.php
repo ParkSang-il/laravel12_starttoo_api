@@ -39,7 +39,8 @@ class SettlementLedger
             'fee_rate' => $type === 'deduct' ? 0 : $rate, 'fee' => $fee, 'fee_vat' => $vat,
             'pg_fee' => $pg, 'pg_fee_source' => $pg > 0 ? 'estimate' : null, 'income_tax' => 0, 'local_tax' => 0, 'net' => $gross - $fee - $vat - $pg,
             // 자격이 철회된 작가의 줄은 처음부터 보류(작가 약관 제24조, ArtistApplications::executeRevoke)
-            'settled_at' => $now, 'pay_by' => $payBy, 'status' => $this->artistHeld((int) $r->artist_id) ? 'held' : 'waiting',
+            // 시술 불만 신고가 판정 전이면 그 예약(박스페이는 작품 전체)의 줄도 보류(서비스 약관 제39조, 기획 F04)
+            'settled_at' => $now, 'pay_by' => $payBy, 'status' => $this->artistHeld((int) $r->artist_id) || $this->complaintPending($r) ? 'held' : 'waiting',
             'basis' => json_encode($basis + ['fee_reason' => $r->fee_reason ?? null], JSON_UNESCAPED_UNICODE), 'created_at' => $now,
         ]);
     }
@@ -47,6 +48,34 @@ class SettlementLedger
     private function artistHeld(int $artist): bool
     {
         return $this->db()->table('starttoo_users')->where('id', $artist)->value('artist_status') === 'revoked';
+    }
+
+    /** 이 예약과 정산을 같이 하는 예약들(박스페이는 작품의 모든 회차) */
+    public function relatedReservationIds(object $r): array
+    {
+        if (empty($r->project_id)) return [(int) $r->id];
+        return $this->db()->table('starttoo_rsv_reservations')->where('project_id', $r->project_id)->pluck('id')->map(fn ($v) => (int) $v)->all();
+    }
+
+    private function complaintPending(object $r): bool
+    {
+        return $this->db()->table('starttoo_rsv_appeals')->whereIn('reservation_id', $this->relatedReservationIds($r))
+            ->where('kind', 'service_complaint')->where('status', 'pending')->exists();
+    }
+
+    /** 시술 불만 신고 접수: 지급 전(waiting) 줄을 보류. 반환: 보류한 줄 수 */
+    public function holdForComplaint(object $r): int
+    {
+        return $this->db()->table('starttoo_stl_entries')->whereIn('reservation_id', $this->relatedReservationIds($r))
+            ->where('status', 'waiting')->update(['status' => 'held']);
+    }
+
+    /** 시술 불만 판정 뒤: 보류를 푼다(자격 철회 작가의 줄은 그대로 보류). 반환: 푼 줄 수 */
+    public function releaseComplaint(object $r): int
+    {
+        if ($this->artistHeld((int) $r->artist_id) || $this->complaintPending($r)) return 0;
+        return $this->db()->table('starttoo_stl_entries')->whereIn('reservation_id', $this->relatedReservationIds($r))
+            ->where('status', 'held')->update(['status' => 'waiting']);
     }
 
     /** 자격 철회: 이 작가의 지급 전(waiting) 줄을 모두 보류. 반환: 보류한 줄 수 */

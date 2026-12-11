@@ -42,6 +42,15 @@ final class CancelPolicy
     }
 
     /**
+     * 박스페이 시작하지 않은 회차의 청약철회 끝(서비스 약관 제26조 제1항): 확인서 + 7일. 시술 시각으로 자르지 않는다
+     * (시작된 회차만 제한되고, 남은 회차는 이 기간 안이면 위약금 없이 철회). 확인서 전이면 null(기간이 아직 시작되지 않음 = 기간 안)
+     */
+    public static function boxWithdrawalEnd(array $rules, ?Carbon $receipt): ?Carbon
+    {
+        return $receipt ? $receipt->copy()->addDays($rules['cancel.withdrawal_days']) : null;
+    }
+
+    /**
      * 구간 목록(시간순). 각 구간: tier(free · mid · late), pct, from(첫 구간은 null), until
      * @return list<array{tier: string, pct: int, from: ?Carbon, until: Carbon}>
      */

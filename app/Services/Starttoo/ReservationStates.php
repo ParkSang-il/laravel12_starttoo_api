@@ -121,6 +121,14 @@ class ReservationStates
             if (in_array($to, self::CANCELLED, true) && in_array($r->status, self::BEFORE_SERVICE, true)) {
                 $this->reopenCase($fresh);
             }
+            // 시술 뒤 끝난 예약(완료 · 노쇼 · 잔금 미결제)은 상담 건 · 방을 「완료」로. 박스페이는 작품이 끝났을 때만(진행 중이면 그대로)
+            // 운영 복구(노쇼 → 확정, 잔금 미결제 → 잔금 대기)는 「예약 확정」으로 되돌린다(기기 확인 2026-12-11)
+            if (in_array($to, self::FINISHED, true)) {
+                $done = !$r->project_id || !$this->db()->table('starttoo_rsv_projects')->where('id', $r->project_id)->where('status', 'active')->exists();
+                if ($done) $this->completeCase($fresh);
+            } elseif (in_array($r->status, self::FINISHED, true) && !in_array($to, self::TERMINAL, true)) {
+                $this->caseStatus($fresh, 'completed', 'booked');
+            }
             if ($within) $within($fresh, $r->status);
             return $fresh;
         }, 3);
@@ -130,17 +138,32 @@ class ReservationStates
     public const CANCELLED = ['cancelled_customer', 'cancelled_artist', 'cancelled_admin', 'expired'];
     private const BEFORE_SERVICE = ['awaiting_deposit', 'confirmed', 'no_show_pending'];
 
+    /** 시술 뒤 끝났다고 보는 상태(상담 건 「완료」) */
+    public const FINISHED = ['completed', 'no_show', 'balance_unpaid'];
+
     /** 이 예약의 상담 건이 「예약 확정」이면 「상담 중」으로(종료된 건은 다시 열지 않는다) */
     private function reopenCase(object $r): void
+    {
+        $this->caseStatus($r, 'booked', 'consulting');
+    }
+
+    /** 이 예약의 상담 건이 「예약 확정」이면 「완료」로. 박스페이 작품 완성 · 해지(ReservationProjects)에서도 부른다 */
+    public function completeCase(object $r): void
+    {
+        $this->caseStatus($r, 'booked', 'completed');
+    }
+
+    /** 예약 → 견적 → 상담 건. 건이 $from 이면 $to 로, 방은 그 건이 현재 건일 때만 같이 바꾼다 */
+    private function caseStatus(object $r, string $from, string $to): void
     {
         if (!$r->quote_id) return;
         $q = $this->db()->table('starttoo_quotes')->where('id', $r->quote_id)->first(['case_id', 'consultation_id']);
         if (!$q || !$q->case_id) return;
-        $n = $this->db()->table('starttoo_consultation_cases')->where('id', $q->case_id)->where('status', 'booked')
-            ->update(['status' => 'consulting', 'updated_at' => now()]);
+        $n = $this->db()->table('starttoo_consultation_cases')->where('id', $q->case_id)->where('status', $from)
+            ->update(['status' => $to, 'updated_at' => now()]);
         if ($n) {
             $this->db()->table('starttoo_consultations')->where('id', $q->consultation_id)->where('current_case_id', $q->case_id)
-                ->update(['status' => 'consulting']);
+                ->update(['status' => $to]);
         }
     }
 

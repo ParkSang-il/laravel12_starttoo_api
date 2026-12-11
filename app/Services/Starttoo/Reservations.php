@@ -339,6 +339,29 @@ class Reservations
             'privacy_provide' => ['to' => '예약한 작가', 'purpose' => self::PROVIDE_PURPOSE, 'items' => self::PROVIDE_ITEMS, 'retention' => self::PROVIDE_RETENTION],
             'payable' => $reason === null, 'unpayable_reason' => $reason,
             'methods' => array_keys(array_filter($gateway->clientConfig()['channels'])),
+            // 박스페이 중도 해지 규칙(결제 전 고지, 약관 제17조 제1항 · 제31조)
+            'box_terms' => $q->pay_type === 'box' ? $this->boxTerms([], (int) $q->total, (int) ($q->planned_sessions ?? 0)) : null,
+        ];
+    }
+
+    /** 이 예약으로 적립된 금액(earn) − 회수(revoke). 적립 전이면 0 */
+    private function pointsEarned(int $reservationId): int
+    {
+        return max(0, (int) $this->db()->table('starttoo_point_ledger')->where('reservation_id', $reservationId)
+            ->whereIn('kind', ['earn', 'revoke'])->sum('amount'));
+    }
+
+    /**
+     * 박스페이 해지 규칙: 고객 사유 위약금 = min(다음 회차분, 정산하지 않은 금액 × terminate_pct%),
+     * 마지막 시술 뒤 idle_days일 + 알림 뒤 idle_grace_days일 미예약이면 고객 사유 해지. $snapshot 이 있으면 계약 때 값
+     */
+    private function boxTerms(array $snapshot, int $total, int $planned): array
+    {
+        $rule = fn (string $k) => array_key_exists($k, $snapshot) ? (int) $snapshot[$k] : $this->rules()->int($k);
+        return [
+            'planned_sessions' => $planned, 'session_amount' => $planned > 0 ? intdiv($total, $planned) : $total,
+            'terminate_pct' => $rule('box.terminate_pct'), 'idle_days' => $rule('box.idle_days'),
+            'idle_grace_days' => $rule('box.idle_grace_days'), 'withdrawal_days' => $rule('cancel.withdrawal_days'),
         ];
     }
 
@@ -959,6 +982,11 @@ class Reservations
             'payments' => $payments->map(fn ($p) => $this->paymentView($p, (int) $r->customer_id === $viewer))->all(),
             'cancel_policy' => $this->cancelTableFrom($rules, Carbon::parse($r->starts_at), $r->receipt_sent_at ? Carbon::parse($r->receipt_sent_at) : null),
             'notices' => $this->notices(),
+            // 박스페이 해지 규칙(확정 화면 고지, 계약 때 값)
+            'box_terms' => $r->pay_type === 'box' && $r->project_id ? $this->boxTerms($rules, (int) $r->total,
+                (int) $this->db()->table('starttoo_rsv_projects')->where('id', $r->project_id)->value('planned_sessions')) : null,
+            // 완료 때 받은 적립금(완료 화면 「적립금 N원 적립」, 약관 제33조). 회수분을 뺀 값
+            'points_earned' => $r->status === 'completed' && (int) $r->customer_id === $viewer ? $this->pointsEarned((int) $r->id) : null,
             // 수수료율은 작가에게만
             'fee_pct' => (int) $r->artist_id === $viewer && $r->fee_rate !== null ? round((float) $r->fee_rate * 100, 2) : null,
         ] + $this->phase2View($r, $viewer, $rules);
@@ -1028,6 +1056,8 @@ class Reservations
                 'artist_absent' => $confirmed && $now->gte($start) && !$pendingAppeal('artist_absent'),
                 'time_dispute' => $r->pay_type === 'hourly' && $r->status === 'performed' && !$r->balance_paused_at,
                 'answer_session' => $r->session_status === 'awaiting_confirm',
+                // 시술 불만 신고(잔금 화면): 시술 완료 처리 뒤, 판정 전 신고가 없을 때
+                'service_complaint' => in_array($r->status, ['performed', 'completed'], true) && !$pendingAppeal('service_complaint'),
             ],
         ];
     }

@@ -45,7 +45,8 @@ class ReservationProjects
         $this->db()->table('starttoo_rsv_reservations')->where('id', $r->id)
             ->update(['session_status' => 'confirmed', 'session_amount' => $amount, 'session_confirm_due' => null, 'updated_at' => now()]);
         if ($amount > 0) {
-            app(SettlementLedger::class)->add($r, 'box_session', $amount, 0, app(SettlementLedger::class)->paymentIds((int) $r->id),
+            // 결제(예약금 · 잔금)는 1회차 예약에 붙어 있다: 2회차 이후 줄도 그 결제와 이어야 결제 수수료가 잡힌다(작가 약관 제11조 제1항)
+            app(SettlementLedger::class)->add($r, 'box_session', $amount, 0, $this->projectPaymentIds($p),
                 ['project' => (int) $p->id, 'session' => (int) $r->session_no, 'planned' => (int) $p->planned_sessions]);
             $this->db()->table('starttoo_rsv_projects')->where('id', $p->id)->update(['settled' => (int) $p->settled + $amount, 'updated_at' => now()]);
         }
@@ -241,13 +242,15 @@ class ReservationProjects
         $last = $this->db()->table('starttoo_rsv_reservations')->where('project_id', $p->id)->where('status', 'completed')->orderByDesc('session_no')->first();
         $rest = max(0, (int) $p->total - (int) $p->settled);
         if ($rest > 0 && $last) {
-            app(SettlementLedger::class)->add($last, 'box_session', $rest, 0, [], ['project' => (int) $p->id, 'final' => true]);
+            app(SettlementLedger::class)->add($last, 'box_session', $rest, 0, $this->projectPaymentIds($p), ['project' => (int) $p->id, 'final' => true]);
             $this->db()->table('starttoo_rsv_reservations')->where('id', $last->id)->update(['session_amount' => (int) ($last->session_amount ?? 0) + $rest]);
         }
         $this->db()->table('starttoo_rsv_projects')->where('id', $p->id)->update(['settled' => (int) $p->total, 'status' => 'finished', 'finished_at' => now(), 'updated_at' => now()]);
         app(Timers::class)->cancel('box_finish_confirm', 'project', (int) $p->id);
         app(Timers::class)->cancel('box_idle', 'project', (int) $p->id);
         if ($last) $this->chat($last, (int) $p->artist_id, '작품 완성이 확정됐어요. 이제 리뷰를 쓸 수 있어요.', 'box_finished');
+        // 작품이 끝나면 상담 건 · 방도 「완료」(1회차 예약이 견적과 이어져 있다)
+        if ($first = $this->firstSession((int) $p->id)) app(ReservationStates::class)->completeCase($first);
     }
 
     // ================================================================ 중단 · 해지(약관 제22조 제5항)
@@ -278,10 +281,11 @@ class ReservationProjects
             }
             $p = $this->db()->table('starttoo_rsv_projects')->where('id', $p->id)->first();
             $unsettled = max(0, (int) $p->total - (int) $p->settled);
-            // 청약철회 판정은 일반 취소와 같은 규칙(CancelPolicy: 확인서 + 7일, 시술 시각을 넘지 않음, 확인서 전이면 기간 안)
-            [$tier] = CancelPolicy::tierAt(CancelPolicy::rules(json_decode((string) $first->rules_snapshot, true) ?: []),
-                Carbon::parse($first->starts_at), $first->receipt_sent_at ? Carbon::parse($first->receipt_sent_at) : null, now());
-            $withdrawal = $tier === 'withdrawal';
+            // 청약철회(서비스 약관 제26조 제1항): 박스페이는 시작된 회차만 철회가 제한된다. 시작하지 않은 회차(= 정산하지 않은 금액)는
+            // 확인서를 받은 뒤 7일까지 위약금 없이 철회할 수 있다. 1회차 시술 시각으로 자르지 않는다(CancelPolicy::boxWithdrawalEnd)
+            $withdrawalEnd = CancelPolicy::boxWithdrawalEnd(CancelPolicy::rules(json_decode((string) $first->rules_snapshot, true) ?: []),
+                $first->receipt_sent_at ? Carbon::parse($first->receipt_sent_at) : null);
+            $withdrawal = $by !== 'idle' && ($withdrawalEnd === null || now()->lt($withdrawalEnd));
             $penalty = 0;
             if ($by !== 'artist' && !$withdrawal) {
                 // 위약금 비율은 계약 때 저장한 값(rules_snapshot)
@@ -290,7 +294,8 @@ class ReservationProjects
             $refund = $unsettled - $penalty;
             $last = $this->db()->table('starttoo_rsv_reservations')->where('project_id', $p->id)->where('status', 'completed')->orderByDesc('session_no')->first() ?? $first;
             if ($penalty > 0) {
-                app(SettlementLedger::class)->add($last, 'box_terminate', $penalty, 0, [], ['project' => (int) $p->id, 'by' => $by, 'unsettled' => $unsettled]);
+                // 위약금도 결제와 이어 결제 수수료를 차감한다(작가 약관 제11조 제1항)
+                app(SettlementLedger::class)->add($last, 'box_terminate', $penalty, 0, $this->projectPaymentIds($p), ['project' => (int) $p->id, 'by' => $by, 'unsettled' => $unsettled]);
             }
             // 환불: 잔금 결제부터, 모자라면 예약금 결제에서
             $left = $refund;
@@ -315,6 +320,8 @@ class ReservationProjects
                 'idle' => '오랫동안 다음 회차 예약이 없어 작품 계약이 끝났어요. 위약금 ' . number_format($penalty) . '원을 뺀 ' . number_format($refund) . '원을 돌려드려요.',
                 default => '고객이 작품을 중단했어요. ' . ($penalty > 0 ? '위약금 ' . number_format($penalty) . '원을 뺀 ' : '') . number_format($refund) . '원을 돌려드려요.',
             }, 'box_terminated');
+            // 작품이 해지되면 상담 건 · 방도 「완료」
+            app(ReservationStates::class)->completeCase($first);
             return ['refund' => $refund, 'penalty' => $penalty, 'withdrawal' => $withdrawal];
         }, 3);
         return $result;
@@ -330,6 +337,13 @@ class ReservationProjects
     private function firstSession(int $projectId): ?object
     {
         return $this->db()->table('starttoo_rsv_reservations')->where('project_id', $projectId)->where('session_no', 1)->first();
+    }
+
+    /** 작품 결제 ID(1회차 예약의 예약금 · 잔금). 정산 줄에 이어 결제 수수료를 잡는다 */
+    private function projectPaymentIds(object $p): array
+    {
+        $first = $this->firstSession((int) $p->id);
+        return $first ? app(SettlementLedger::class)->paymentIds((int) $first->id) : [];
     }
 
     /** 미예약 타이머: 마지막 회차 + 80일(미리 알림) · 90일(알림) · 104일(해지). 일수는 계약 때 값 */
@@ -447,6 +461,17 @@ class ReservationProjects
             'terminate_pct' => $this->snapRule($firstRow, 'box.terminate_pct'),
             'session_confirm_hours' => $this->snapRule($firstRow, 'box.session_confirm_hours'),
             'idle_notified_at' => $iso($p->idle_notified_at),
+            // 시작하지 않은 회차의 청약철회 끝(확인서 + 7일, 약관 제26조 제1항). 확인서 전이면 null
+            'withdrawal_until' => $iso($firstRow && $firstRow->receipt_sent_at
+                ? CancelPolicy::boxWithdrawalEnd(CancelPolicy::rules(json_decode((string) $firstRow->rules_snapshot, true) ?: []), Carbon::parse($firstRow->receipt_sent_at))
+                : null),
+            // 해지 뒤 금액(작품 화면 「위약금 · 환불」): 위약금 = box_terminate 정산 줄, 환불 = 1회차 예약(작품 결제)의 환불 합계
+            'terminate_penalty' => $p->status === 'terminated' ? (int) $this->db()->table('starttoo_stl_entries as e')
+                ->join('starttoo_rsv_reservations as r', 'r.id', '=', 'e.reservation_id')->where('r.project_id', $p->id)->where('e.type', 'box_terminate')->sum('e.gross') : null,
+            'terminate_refund' => $p->status === 'terminated' ? (int) $this->db()->table('starttoo_pay_refunds')
+                ->where('reservation_id', $firstRow->id ?? 0)->sum('amount') : null,
+            'terminate_refund_done' => $p->status === 'terminated' && !$this->db()->table('starttoo_pay_refunds')
+                ->where('reservation_id', $firstRow->id ?? 0)->where('status', '!=', 'done')->exists(),
             'customer_name' => $asArtist ? $this->db()->table('starttoo_users')->where('id', $p->customer_id)->value('nickname') : null,
             'artist' => app(Reservations::class)->seller((int) $p->artist_id, true),
             'sessions' => $sessions,

@@ -42,7 +42,10 @@ final class ReservationAdjust
             $end ??= $r->ends_at ? Carbon::parse($r->ends_at)->addSeconds($delta) : null;
             if ($end && $end->lte($start)) throw new \InvalidArgumentException('종료 시각은 시작 시각보다 늦어야 해요.');
             $update = ['starts_at' => $start, 'ends_at' => $end, 'updated_at' => now()];
-            if ($r->balance_due_at) $update['balance_due_at'] = Carbon::parse($r->balance_due_at)->addSeconds($delta);
+            // 화면에 보이는 기한 칸도 타이머와 같이 옮긴다: 잔금 기한 · 일정 변경 응답 기한 · 회차 확정 기한
+            foreach (['balance_due_at', 'change_due_at', 'session_confirm_due'] as $col) {
+                if ($r->{$col} ?? null) $update[$col] = Carbon::parse($r->{$col})->addSeconds($delta);
+            }
             $this->db()->table('starttoo_rsv_reservations')->where('id', $id)->update($update);
 
             $shifted = 0;
@@ -54,9 +57,11 @@ final class ReservationAdjust
             }
             return [
                 'before' => ['starts_at' => $oldStart->toIso8601String(), 'ends_at' => $r->ends_at ? Carbon::parse($r->ends_at)->toIso8601String() : null,
-                    'balance_due_at' => $r->balance_due_at ? Carbon::parse($r->balance_due_at)->toIso8601String() : null],
+                    'balance_due_at' => $r->balance_due_at ? Carbon::parse($r->balance_due_at)->toIso8601String() : null,
+                    'change_due_at' => $r->change_due_at ? Carbon::parse($r->change_due_at)->toIso8601String() : null],
                 'after' => ['starts_at' => $start->toIso8601String(), 'ends_at' => $end?->toIso8601String(),
-                    'balance_due_at' => isset($update['balance_due_at']) ? $update['balance_due_at']->toIso8601String() : null],
+                    'balance_due_at' => isset($update['balance_due_at']) ? $update['balance_due_at']->toIso8601String() : null,
+                    'change_due_at' => isset($update['change_due_at']) ? $update['change_due_at']->toIso8601String() : null],
                 'shift_seconds' => $delta, 'timers_shifted' => $shifted,
             ];
         }, 3);

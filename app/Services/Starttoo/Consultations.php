@@ -974,6 +974,33 @@ class Consultations
             'image_url' => app(MediaUrls::class)->url($image, 500), 'unavailable' => false];
     }
 
+    /** 결제 예약 안내 → 카드 종류 */
+    private const RESERVATION_CARDS = [
+        'reservation_confirmed' => 'confirmed', 'rsv_performed' => 'balance_requested',
+        'rsv_completed' => 'completed', 'rsv_reservation_cancelled' => 'cancelled',
+    ];
+
+    /**
+     * 예약 카드 정보: event · when(「12.13 (일) 14:00」) · summary(작업 요약, 잔금 요청 · 취소는 안내 문구) · pay_type.
+     * 카드가 없는 안내(일정 변경 · 이의 · 박스페이 회차 등)는 null(기존 안내 줄)
+     */
+    private function reservationCard(string $event, int $reservationId, ?string $body): ?array
+    {
+        $type = self::RESERVATION_CARDS[$event] ?? null;
+        if (!$type) return null;
+        $r = $this->db()->table('starttoo_rsv_reservations')->where('id', $reservationId)->first(['starts_at', 'quote_id', 'pay_type', 'session_no']);
+        if (!$r) return null;
+        $at = \Illuminate\Support\Carbon::parse($r->starts_at)->timezone('Asia/Seoul');
+        $when = $at->format('n.j') . ' (' . ['일', '월', '화', '수', '목', '금', '토'][$at->dayOfWeek] . ') ' . $at->format('H:i');
+        $subject = $r->quote_id ? $this->db()->table('starttoo_quotes')->where('id', $r->quote_id)->value('subject') : null;
+        $work = implode(' · ', array_filter([
+            is_string($subject) ? trim($subject) : null,
+            $r->session_no ? "{$r->session_no}회차" : null,
+        ], fn ($v) => $v !== null && $v !== ''));
+        return ['event' => $type, 'when' => $when, 'pay_type' => $r->pay_type,
+            'summary' => in_array($type, ['balance_requested', 'cancelled'], true) ? $body : ($work !== '' ? $work : null)];
+    }
+
     private function formatMany($rows, int $viewer): array
     {
         return $rows->map(fn ($m) => $this->format($m, $viewer))->values()->all();
@@ -989,7 +1016,13 @@ class Consultations
         if (!empty($m->moderation_hidden)) return ['kind' => 'hidden', 'body' => null] + $item;
         // 시스템 안내 종류: contact_warning(연락처 · 계좌 감지 안내) · reservation_confirmed(결제 예약 확정) 등
         if ($m->kind === 'system' && !empty($payload['event'])) $item['event'] = (string) $payload['event'];
-        if ($m->kind === 'system' && !empty($payload['reservation_id'])) $item['reservation_id'] = (int) $payload['reservation_id'];
+        if ($m->kind === 'system' && !empty($payload['reservation_id'])) {
+            $item['reservation_id'] = (int) $payload['reservation_id'];
+            // 3-03B 예약 상태 카드(예전 예약과 같은 디자인): 확정 · 잔금 요청 · 결제 완료 · 취소
+            if ($card = $this->reservationCard((string) ($payload['event'] ?? ''), (int) $payload['reservation_id'], $m->body)) {
+                $item['reservation_event'] = $card;
+            }
+        }
         if (!empty($payload['images'])) $item['images'] = array_map(fn ($p) => app(MediaUrls::class)->url($p, 1080), $payload['images']);
         if (!empty($payload['artwork_id'])) $item['artwork'] = $this->artworkCard($payload['artwork_id'], $viewer);
         // 예약 안내 메시지: 누르면 예약 상세로
