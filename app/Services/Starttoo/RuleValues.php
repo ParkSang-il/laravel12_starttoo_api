@@ -20,6 +20,8 @@ class RuleValues
      */
     public const CATALOG = [
         'quote.valid_hours' => ['견적 · 취소', '견적 유효 시간', 24, '시간', 'SVC.QUOTE.VALID'],
+        // 견적 유효기간 = min(발송 + 유효 시간, 시술 − 마감 시간). 시술까지 마감 시간이 안 남았으면 보낼 수 없다(2026-12-11)
+        'quote.close_hours' => ['견적 · 취소', '견적 마감(시술 전)', 12, '시간', 'SVC.QUOTE.VALID'],
         'quote.deposit_min_pct' => ['견적 · 취소', '예약금 최소 비율', 5, '%', 'SVC.QUOTE.DEPOSIT'],
         'quote.deposit_max_pct' => ['견적 · 취소', '예약금 최대 비율', 15, '%', 'SVC.QUOTE.DEPOSIT'],
         'payment.va_hours' => ['견적 · 취소', '가상계좌 입금 기한', 3, '시간', 'SVC.PAY.VA'],

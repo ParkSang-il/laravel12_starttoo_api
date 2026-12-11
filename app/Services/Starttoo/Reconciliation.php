@@ -39,7 +39,9 @@ class Reconciliation
             }
             $paid = (int) ($r['amount']['paid'] ?? 0);
             $cancelled = (int) ($r['amount']['cancelled'] ?? 0);
-            $oursNet = (int) $p->amount - (int) $this->db()->table('starttoo_pay_refunds')->where('payment_id', $p->id)->where('status', 'done')->sum('amount');
+            // 결제대행사로 같이 보낸 지연배상금(delay_via_pg)도 취소 금액에 들어간다
+            $oursNet = (int) $p->amount - (int) $this->db()->table('starttoo_pay_refunds')->where('payment_id', $p->id)->where('status', 'done')
+                ->selectRaw('COALESCE(SUM(amount + delay_via_pg), 0) AS n')->value('n');
             $pgNet = $paid - $cancelled;
             if (($r['status'] ?? '') === 'VIRTUAL_ACCOUNT_ISSUED') continue;
             if ($oursNet !== $pgNet) $n += $this->flag($day, 'payment', 'amount_diff', (int) $p->id, $p->order_id, $oursNet, $pgNet);

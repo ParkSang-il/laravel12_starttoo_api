@@ -13,7 +13,10 @@ use App\Services\ProjectDatabase;
  */
 class ChatContactGuard
 {
-    public const KINDS = ['phone' => '휴대전화번호', 'account' => '계좌번호', 'messenger' => '외부 메신저 · SNS'];
+    public const KINDS = ['phone' => '휴대전화번호', 'account' => '계좌번호', 'messenger' => '외부 메신저 · SNS', 'email' => '이메일',
+        'handle' => '아이디로 보이는 글(기록만)'];
+    /** 기록만 남기는 유형: 안내 · 운영 큐 횟수에 넣지 않는다(영문+숫자 아이디만 단독으로 온 경우, 오탐이 많다) */
+    public const RECORD_ONLY = ['handle'];
     public const CASE_THRESHOLD = 3;
     public const NOTICE = '서비스 밖 거래는 보호받지 못해요. 연락처나 계좌로 따로 거래하면 결제 보호 · 환불 · 분쟁 조정을 받을 수 없어요.';
     /** 같은 방에 안내가 연달아 쌓이지 않게: 이 시간 안에 이미 안내했으면 다시 띄우지 않는다(감지 기록은 매번 남김) */
@@ -61,6 +64,22 @@ class ChatContactGuard
             $hit = $w === 'dm' ? (bool) preg_match('/(^|[^a-z])dm([^a-z]|$)/', $lower) : (str_contains($lower, $w) || str_contains($compact, str_replace(' ', '', $w)));
             if ($hit) { $kinds[] = 'messenger'; break; }
         }
+        // 메신저 이름 변형: 깨톡 · 까톡 · 카콕 · 케톡 · ㅋㅌ · 콕(톡)으로 · 톡 아이디 · katalk 등
+        if (!in_array('messenger', $kinds, true) && (
+            preg_match('/(카|까|깨|캐|케|꺄|캬)(카|까|오)?(톡|콕|똑|톸)/u', $compact)
+            || preg_match('/(톡|콕)(으로|아이디|아디|id|주세요|줘|ㄱ|하자|해요|할게|드릴게|추가)/u', $compact)
+            || preg_match('/ㅋ\s*ㅌ|ka\s*(talk|톡)|katalk|kakao/u', $lower)
+        )) $kinds[] = 'messenger';
+        // 이메일: 주소 형식 + 「골뱅이 · (at) · 닷 · dot」 변형, 「네이버 메일」 같은 말
+        if (preg_match('/[a-z0-9._%+\-]{2,}\s*(@|＠|골뱅이|\(at\)|\[at\])\s*[a-z0-9\-]+(\s*(\.|닷|dot|\(dot\))\s*[a-z]{2,})+/iu', $text)
+            || preg_match('/(네이버|naver|지메일|gmail|다음|daum|한메일|hanmail)\s*(메일|mail)/iu', $text)) {
+            $kinds[] = 'email';
+        }
+        // 영문+숫자 아이디만 단독으로 온 경우(예: tattoo_kim92): 기록만 남긴다
+        if (!$kinds) {
+            $alone = trim($text);
+            if (preg_match('/^@?[a-z][a-z0-9._]{3,29}$/i', $alone) && preg_match('/\d/', $alone)) $kinds[] = 'handle';
+        }
         return array_values(array_unique($kinds));
     }
 
@@ -78,6 +97,8 @@ class ChatContactGuard
             'sender_role' => (int) $room->artist_id === $senderId ? 'artist' : 'customer',
             'kinds' => json_encode($kinds), 'created_at' => $now,
         ]);
+        // 기록만 남기는 유형(단독 아이디)이면 안내 · 운영 큐 없이 끝
+        if (!array_diff($kinds, self::RECORD_ONLY)) return $kinds;
 
         // 양쪽 채팅창 안내(최근에 이미 안내했으면 생략)
         $recent = $this->db()->table('starttoo_messages')->where('consultation_id', $room->id)->where('kind', 'system')
@@ -86,7 +107,9 @@ class ChatContactGuard
         if (!$recent) app(Consultations::class)->contactNotice($room, $kinds);
 
         // 같은 방 3회 이상 → 운영 큐 자동 건(이미 있으면 횟수만 올리고, 처리된 건이면 다시 대기로)
-        $count = $this->db()->table('starttoo_chat_detections')->where('consultation_id', $room->id)->count();
+        $count = $this->db()->table('starttoo_chat_detections')->where('consultation_id', $room->id)
+            // 단독 아이디만 감지된 기록은 횟수에서 뺀다(JSON 열: 길이 1이고 handle 인 줄)
+            ->whereRaw("NOT (JSON_LENGTH(kinds) = 1 AND JSON_CONTAINS(kinds, '\"handle\"'))")->count();
         if ($count >= self::CASE_THRESHOLD) {
             $case = $this->db()->table('starttoo_chat_detection_cases')->where('consultation_id', $room->id)->first();
             if ($case) {

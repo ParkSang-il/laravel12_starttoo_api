@@ -72,6 +72,7 @@ Route::prefix('admin')->name('admin.')->group(function () {
         // 예약 상세(사이드바 「예약 · 결제」가 켜지도록 payments.* 이름)
         Route::get('payments/{id}', [AdminReservationController::class, 'show'])->whereNumber('id')->name('payments.show');
         Route::post('refunds/{id}/retry', [AdminReservationController::class, 'retryRefund'])->whereNumber('id')->name('refunds.retry');
+        Route::post('refunds/{id}/delay-transfer', [AdminReservationController::class, 'transferDelay'])->whereNumber('id')->name('refunds.delay-transfer');
         Route::get('cases', [AdminReservationController::class, 'cases'])->name('cases');
         Route::post('cases/{id}/decide', [AdminReservationController::class, 'decideCase'])->whereNumber('id')->name('cases.decide');
         Route::post('cases/{id}/extend', [AdminReservationController::class, 'extendCase'])->whereNumber('id')->name('cases.extend');

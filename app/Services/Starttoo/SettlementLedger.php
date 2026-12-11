@@ -23,9 +23,11 @@ class SettlementLedger
     public function add(object $r, string $type, int $gross, int $pointsCovered = 0, array $paymentIds = [], array $basis = [], ?int $actionId = null): int
     {
         $rate = (float) ($r->fee_rate ?? 0);
+        // 수수료는 정수로 계산한다: 수수료율(소수 4자리)을 만분율 정수로 바꿔 intdiv(부동소수점 오차로 1원이 틀어지지 않게)
+        $rateBp = (int) round($rate * 10000);
         // 작가가 내는 차감 줄(작가 취소 결제 수수료 등)은 수수료를 붙이지 않는다
-        $fee = $gross > 0 && $type !== 'deduct' ? (int) floor($gross * $rate) : 0;
-        $vat = (int) floor($fee * 0.1);
+        $fee = $gross > 0 && $type !== 'deduct' ? intdiv($gross * $rateBp, 10000) : 0;
+        $vat = intdiv($fee, 10);
         // PG 수수료(Q23 「차감」): 결제와 연결된 작가 몫 줄에만, 적립금 충당분은 빼고. 대사에서 실제 값으로 고친다
         $pg = $gross > 0 && $paymentIds && in_array($type, ['service', 'cancel_fee', 'noshow', 'unpaid', 'box_session', 'box_terminate'], true)
             ? intdiv(max(0, $gross - $pointsCovered) * app(RuleValues::class)->int('settle.pg_fee_bp'), 10000) : 0;

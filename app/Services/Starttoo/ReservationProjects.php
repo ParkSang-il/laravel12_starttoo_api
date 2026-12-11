@@ -278,11 +278,14 @@ class ReservationProjects
             }
             $p = $this->db()->table('starttoo_rsv_projects')->where('id', $p->id)->first();
             $unsettled = max(0, (int) $p->total - (int) $p->settled);
-            $snap = json_decode((string) $first->rules_snapshot, true) ?: [];
-            $withdrawal = $first->receipt_sent_at && Carbon::parse($first->receipt_sent_at)->addDays((int) ($snap['cancel.withdrawal_days'] ?? 7))->isFuture();
+            // 청약철회 판정은 일반 취소와 같은 규칙(CancelPolicy: 확인서 + 7일, 시술 시각을 넘지 않음, 확인서 전이면 기간 안)
+            [$tier] = CancelPolicy::tierAt(CancelPolicy::rules(json_decode((string) $first->rules_snapshot, true) ?: []),
+                Carbon::parse($first->starts_at), $first->receipt_sent_at ? Carbon::parse($first->receipt_sent_at) : null, now());
+            $withdrawal = $tier === 'withdrawal';
             $penalty = 0;
             if ($by !== 'artist' && !$withdrawal) {
-                $penalty = min($this->nextSessionAmount($p) ?: $unsettled, intdiv($unsettled * $this->rules()->int('box.terminate_pct'), 100));
+                // 위약금 비율은 계약 때 저장한 값(rules_snapshot)
+                $penalty = min($this->nextSessionAmount($p) ?: $unsettled, intdiv($unsettled * $this->snapRule($first, 'box.terminate_pct'), 100));
             }
             $refund = $unsettled - $penalty;
             $last = $this->db()->table('starttoo_rsv_reservations')->where('project_id', $p->id)->where('status', 'completed')->orderByDesc('session_no')->first() ?? $first;
@@ -295,6 +298,11 @@ class ReservationProjects
                 if ($left <= 0) break;
                 $part = min($left, (int) $pay->amount);
                 app(Refunds::class)->create($pay, $part, 0, 'box_' . $by);
+                // 작가 사유 중단(작가 취소 · 자격 박탈): 환불 결제 수수료는 작가 차감 줄(금액은 대사 후 확정)
+                if ($by === 'artist' && $part > 0) {
+                    app(SettlementLedger::class)->add($last, 'deduct', 0, 0, [(int) $pay->id],
+                        ['why' => $reason === 'revoked' ? '자격 박탈 환불 결제 수수료' : '작가 중단 결제 수수료', 'reason' => $reason === 'revoked' ? 'artist_revoked' : 'artist_cancel', 'pg_fee' => '대사 후 확정']);
+                }
                 $left -= $part;
             }
             $this->db()->table('starttoo_rsv_projects')->where('id', $p->id)->update([
@@ -312,13 +320,26 @@ class ReservationProjects
         return $result;
     }
 
-    /** 미예약 타이머: 마지막 회차 + 80일(미리 알림) · 90일(알림) · 104일(해지) */
+    /** 계약 때 저장한 규칙값(1회차 rules_snapshot), 없으면 지금 값 */
+    private function snapRule(?object $first, string $key): int
+    {
+        $snap = $first ? (json_decode((string) $first->rules_snapshot, true) ?: []) : [];
+        return array_key_exists($key, $snap) ? (int) $snap[$key] : $this->rules()->int($key);
+    }
+
+    private function firstSession(int $projectId): ?object
+    {
+        return $this->db()->table('starttoo_rsv_reservations')->where('project_id', $projectId)->where('session_no', 1)->first();
+    }
+
+    /** 미예약 타이머: 마지막 회차 + 80일(미리 알림) · 90일(알림) · 104일(해지). 일수는 계약 때 값 */
     private function scheduleIdle(int $projectId): void
     {
         $timers = app(Timers::class);
         $timers->cancel('box_idle', 'project', $projectId);
-        $idle = $this->rules()->int('box.idle_days');
-        $grace = $this->rules()->int('box.idle_grace_days');
+        $first = $this->firstSession($projectId);
+        $idle = $this->snapRule($first, 'box.idle_days');
+        $grace = $this->snapRule($first, 'box.idle_grace_days');
         $now = now();
         foreach ([['pre', $idle - 10], ['notice', $idle], ['terminate', $idle + $grace]] as [$stage, $days]) {
             $timers->schedule('box_idle', 'project', $projectId, $now->copy()->addDays(max(1, $days)), ['stage' => $stage, 'from' => $now->timestamp], $stage . $now->timestamp);
@@ -331,15 +352,28 @@ class ReservationProjects
         if (!$p || $p->status !== 'active' || $p->finish_requested_at) return;
         $booked = $this->db()->table('starttoo_rsv_reservations')->where('project_id', $p->id)->whereIn('status', ['confirmed', 'no_show_pending', 'performed'])->exists();
         if ($booked) return;
-        $first = $this->db()->table('starttoo_rsv_reservations')->where('project_id', $p->id)->where('session_no', 1)->first();
+        $first = $this->firstSession((int) $p->id);
+        $grace = $this->snapRule($first, 'box.idle_grace_days');
         if ($stage === 'terminate') {
-            $this->stop($projectId, 'idle');
-            return;
+            // 해지는 「알림을 보낸 뒤 14일」을 확인한 다음에만. 알림이 안 나갔으면(타이머 실패 등) 지금 알리고 해지를 미룬다
+            if (!$p->idle_notified_at) {
+                $stage = 'notice';
+            } elseif (Carbon::parse($p->idle_notified_at)->addDays($grace)->isFuture()) {
+                app(Timers::class)->schedule('box_idle', 'project', (int) $p->id, Carbon::parse($p->idle_notified_at)->addDays($grace),
+                    ['stage' => 'terminate'], 'terminate-late' . Carbon::parse($p->idle_notified_at)->timestamp);
+                return;
+            } else {
+                $this->stop($projectId, 'idle');
+                return;
+            }
         }
-        if ($stage === 'notice') $this->db()->table('starttoo_rsv_projects')->where('id', $p->id)->update(['idle_notified_at' => now()]);
+        if ($stage === 'notice') {
+            $this->db()->table('starttoo_rsv_projects')->where('id', $p->id)->update(['idle_notified_at' => now()]);
+            app(Timers::class)->schedule('box_idle', 'project', (int) $p->id, now()->addDays($grace), ['stage' => 'terminate'], 'terminate-after-notice' . now()->timestamp);
+        }
         $this->db()->transaction(fn () => $this->chat($first, (int) $p->artist_id, $stage === 'pre'
             ? '마지막 회차 뒤 다음 회차 예약이 없어요. 곧 예약하지 않으면 작품 계약이 끝날 수 있어요.'
-            : $this->rules()->int('box.idle_grace_days') . '일 안에 다음 회차를 예약하지 않으면 작품 계약이 끝나고, 위약금을 뺀 나머지를 돌려드려요.', 'box_idle'));
+            : $grace . '일 안에 다음 회차를 예약하지 않으면 작품 계약이 끝나고, 위약금을 뺀 나머지를 돌려드려요.', 'box_idle'));
     }
 
     // ================================================================ 타임제 시간 이의(약관 제7조 제2항)
@@ -407,7 +441,11 @@ class ReservationProjects
             'session_minutes' => (int) ($p->session_minutes ?? 0), 'next_session_amount' => $this->nextSessionAmount($p),
             'finish_requested_at' => $iso($p->finish_requested_at), 'finish_due' => $iso($finishDue),
             'finished_at' => $iso($p->finished_at), 'terminated_at' => $iso($p->terminated_at),
-            'idle_days' => $this->rules()->int('box.idle_days'), 'idle_grace_days' => $this->rules()->int('box.idle_grace_days'),
+            'idle_days' => $this->snapRule($firstRow = $this->firstSession((int) $p->id), 'box.idle_days'),
+            'idle_grace_days' => $this->snapRule($firstRow, 'box.idle_grace_days'),
+            'terminate_pct' => $this->snapRule($firstRow, 'box.terminate_pct'),
+            'session_confirm_hours' => $this->snapRule($firstRow, 'box.session_confirm_hours'),
+            'idle_notified_at' => $iso($p->idle_notified_at),
             'customer_name' => $asArtist ? $this->db()->table('starttoo_users')->where('id', $p->customer_id)->value('nickname') : null,
             'artist' => app(Reservations::class)->seller((int) $p->artist_id, true),
             'sessions' => $sessions,

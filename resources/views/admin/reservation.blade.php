@@ -55,6 +55,13 @@
                       @if (!empty($p['retry']))
                         <form method="POST" action="{{ $p['retry'] }}" style="display: inline">@csrf<button type="submit" style="margin-left: 6px; height: 28px; padding: 0 10px; border-radius: 8px; border: 1px solid #D9D4CB; background: #FFFFFF; font-size: 12px">재시도</button></form>
                       @endif
+                      {{-- 원결제 한도를 넘는 지연배상금: 고객 계좌로 송금한 뒤 기록 --}}
+                      @if (!empty($p['transfer']))
+                        <form method="POST" action="{{ $p['transfer'] }}" style="display: inline-flex; gap: 6px; margin-left: 6px">@csrf
+                          <input name="memo" required maxlength="300" placeholder="은행 · 거래번호" style="height: 28px; padding: 0 8px; border-radius: 8px; border: 1px solid #D9D4CB; font-size: 12px; width: 140px">
+                          <button type="submit" style="height: 28px; padding: 0 10px; border-radius: 8px; border: 1px solid #D9D4CB; background: #FFFFFF; font-size: 12px">송금 완료</button>
+                        </form>
+                      @endif
                     </td>
                   </tr>
                 @empty

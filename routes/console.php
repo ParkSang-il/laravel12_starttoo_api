@@ -103,6 +103,14 @@ Artisan::command('starttoo:chat-detections-prune', function () {
 });
 \Illuminate\Support\Facades\Schedule::command('starttoo:chat-detections-prune')->dailyAt('04:50')->withoutOverlapping(30);
 
+// 적립금 소멸 30일 전 알림(서비스 약관 제33조, 규칙값 points.expire_notice_days). 낮 시간에 보낸다
+Artisan::command('starttoo:points-expire-notice', function () {
+    $n = app(ProjectDatabase::class)->run('starttoo', fn () => app(\App\Services\Starttoo\Points::class)->notifyExpiring());
+    $this->info("notified {$n}");
+    return 0;
+});
+\Illuminate\Support\Facades\Schedule::command('starttoo:points-expire-notice')->dailyAt('11:00')->withoutOverlapping(30);
+
 // 베타 직전 초기화(회원 · 회원 데이터 · 저장소 파일). 기본은 미리보기.
 // 실행: --execute --backup=<백업 파일 경로> --confirm=BETA-WIPE 세 가지를 모두 줘야 지운다.
 Artisan::command('starttoo:beta-wipe {--execute} {--backup=} {--confirm=}', function () {

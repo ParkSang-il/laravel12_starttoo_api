@@ -60,21 +60,17 @@ class ReservationActions
         $paid = $p && $p->status !== 'va_issued' ? (int) $p->amount : 0;
         $points = $p && $p->status !== 'va_issued' ? (int) $p->points_used : 0;
         $deposit = $paid + $points;
-        // 확인서를 보내지 않았으면 청약철회 기간이 아직 시작되지 않은 것 → 기간 안으로 본다(전자상거래법 제17조 제2항 단서, 고객에게 유리하게)
-        $receiptMissing = $r->receipt_sent_at === null;
-        $withdrawalEnd = $receiptMissing ? null : Carbon::parse($r->receipt_sent_at)->addDays($this->rule($r, 'cancel.withdrawal_days'));
-        $w1 = $this->rule($r, 'cancel.window1_hours');
-        $w2 = $this->rule($r, 'cancel.window2_hours');
-        $hours = $at->diffInMinutes($start, false) / 60;
+        // 구간은 취소 규정 표와 같은 함수(CancelPolicy)로 정한다. 확인서를 보내지 않았으면 청약철회 기간이 아직 시작되지 않은 것
+        // → 기간 안으로 본다(전자상거래법 제17조 제2항 단서, 고객에게 유리하게)
+        $rules = CancelPolicy::rules(json_decode((string) $r->rules_snapshot, true) ?: []);
+        $receipt = $r->receipt_sent_at ? Carbon::parse($r->receipt_sent_at) : null;
         [$tier, $pct, $changesAt] = match (true) {
             $r->status === 'awaiting_deposit' => ['unpaid', 0, null],
             $r->proposal_rejected_at !== null => ['full', 0, null],
-            $receiptMissing => ['withdrawal', 0, null],
-            $at->lt($withdrawalEnd) => ['withdrawal', 0, $withdrawalEnd],
-            !$forceLate && $hours >= $w1 => ['free', 0, $start->copy()->subHours($w1)],
-            !$forceLate && $hours >= $w2 => ['mid', $this->rule($r, 'cancel.penalty_mid_pct'), $start->copy()->subHours($w2)],
-            default => ['late', $this->rule($r, 'cancel.penalty_late_pct'), null],
+            default => CancelPolicy::tierAt($rules, $start, $receipt, $at),
         };
+        // 노쇼 판정 등: 청약철회 기간이 아니면 늦은 구간으로
+        if ($forceLate && in_array($tier, ['free', 'mid'], true)) [$tier, $pct, $changesAt] = ['late', $rules['cancel.penalty_late_pct'], null];
         $penalty = intdiv($deposit * $pct, 100);
         $pointsBurn = min($points, $penalty);
         $cashPenalty = $penalty - $pointsBurn;
@@ -206,8 +202,10 @@ class ReservationActions
             $orderToCancel = $p->order_id;
         } elseif ($p) {
             app(Refunds::class)->create($p, (int) $p->amount, (int) $p->points_used, $reason, null, $actionId);
-            if ($reason === 'artist_cancel') {
-                app(SettlementLedger::class)->add($r, 'deduct', 0, 0, [(int) $p->id], ['why' => '작가 취소 결제 수수료', 'pg_fee' => '대사 후 확정'], $actionId);
+            // 작가 사유 전액 환불(작가 취소 · 자격 박탈): 결제 수수료는 작가 차감 줄(금액은 대사 후 확정)
+            if (in_array($reason, ['artist_cancel', 'artist_revoked'], true)) {
+                $why = $reason === 'artist_revoked' ? '자격 박탈 환불 결제 수수료' : '작가 취소 결제 수수료';
+                app(SettlementLedger::class)->add($r, 'deduct', 0, 0, [(int) $p->id], ['why' => $why, 'reason' => $reason, 'pg_fee' => '대사 후 확정'], $actionId);
             }
         }
         foreach (['va_expire', 'reschedule_due', 'balance_due', 'balance_remind', 'noshow_appeal'] as $kind) app(Timers::class)->cancel($kind, 'reservation', (int) $r->id);

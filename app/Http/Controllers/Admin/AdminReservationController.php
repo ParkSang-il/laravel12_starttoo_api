@@ -179,7 +179,8 @@ class AdminReservationController extends AdminBaseController
                 'sub' => '최근 7일 · 입금 기한 지남 제외'],
             ['label' => '분쟁 · 확인 필요', 'value' => number_format($db->table('starttoo_rsv_appeals')->where('status', 'pending')->count()
                 + $db->table('starttoo_pay_payments')->where('status', 'cancel_pending')->count()
-                + $db->table('starttoo_pay_refunds')->where('status', 'failed')->count()), 'sub' => '판정 대기 + 자동 취소 실패 + 환불 실패(3회)'],
+                + $db->table('starttoo_pay_refunds')->where('status', 'failed')->count()
+                + $db->table('starttoo_pay_refunds')->where('delay_transfer_status', 'pending')->count()), 'sub' => '판정 대기 + 자동 취소 실패 + 환불 실패(3회) + 지연배상금 송금 대기'],
         ];
     }
 
@@ -233,12 +234,15 @@ class AdminReservationController extends AdminBaseController
         $timers = [];
         $va = $db->table('starttoo_pay_payments')->where('reservation_id', $id)->where('status', 'va_issued')->value('va_due_at');
         if ($r->status === 'awaiting_deposit' && $va) $timers[] = ['입금 기한', Ui::date($va, 'm.d H:i') . ' · ' . $this->left(Carbon::parse($va)), 'color: #A3301A'];
-        if ($r->receipt_sent_at && isset($rules['cancel.withdrawal_days'])) {
-            $end = Carbon::parse($r->receipt_sent_at)->addDays((int) $rules['cancel.withdrawal_days']);
+        // 취소 구간은 앱 · 실제 취소 금액과 같은 계산(CancelPolicy): 청약철회 끝은 시술을 넘지 않고, 지난 구간은 빠진다
+        $policy = app(\App\Services\Starttoo\Reservations::class)->cancelTableFrom($rules, $start, $r->receipt_sent_at ? Carbon::parse($r->receipt_sent_at) : null);
+        if ($r->receipt_sent_at) {
+            $end = Carbon::parse($policy['withdrawal_until']);
             $timers[] = ['청약철회 끝', Ui::date($end, 'm.d H:i') . ' · ' . $this->left($end), ''];
         }
-        if (isset($rules['cancel.window1_hours'])) {
-            $timers[] = ['위약금 ' . ($rules['cancel.penalty_mid_pct'] ?? 50) . '% 구간', Ui::date($start->copy()->subHours((int) $rules['cancel.window1_hours']), 'm.d H:i') . '부터', ''];
+        foreach ($policy['rows'] as $row) {
+            $timers[] = [($row['penalty_pct'] ? '위약금 ' . $row['penalty_pct'] . '% 구간' : '전액 환불') . ($row['current'] ? ' · 지금' : ''),
+                ($row['from'] ? Ui::date($row['from'], 'm.d H:i') . '부터 ' : '') . Ui::date($row['until'], 'm.d H:i') . '까지', $row['current'] ? 'font-weight: 700' : ''];
         }
         if (isset($rules['noshow.open_minutes'])) {
             $timers[] = ['노쇼 버튼', Ui::date($start->copy()->addMinutes((int) $rules['noshow.open_minutes']), 'm.d H:i') . '부터', ''];
@@ -266,6 +270,15 @@ class AdminReservationController extends AdminBaseController
                 'state' => ['done' => '환불 완료', 'failed' => '실패 · 재시도 필요', 'requested' => '처리 중'][$f->status] ?? $f->status,
                 'pill' => Ui::pill(['done' => 'green', 'failed' => 'red'][$f->status] ?? 'amber'),
                 'retry' => $f->status === 'failed' && $this->can($request, 'settle.approve') ? route('admin.refunds.retry', $f->id) : null];
+            // 지연배상금: 결제대행사로 같이 보낸 몫 · 원결제 한도를 넘어 계좌로 송금할 몫
+            if ((int) $f->delay_interest > 0) {
+                $pending = $f->delay_transfer_status === 'pending';
+                $pays[] = ['at' => Ui::date($f->delay_transferred_at ?? $f->completed_at, 'm.d H:i'), 'kind' => '지연배상금', 'method' => '결제 취소 ' . Ui::won((int) $f->delay_via_pg)
+                    . ((int) $f->delay_transfer > 0 ? ' · 계좌 송금 ' . Ui::won((int) $f->delay_transfer) : ''),
+                    'amt' => '−' . Ui::won((int) $f->delay_interest), 'key' => $f->delay_transfer_memo ?: '—',
+                    'state' => $pending ? '송금 대기' : '지급 완료', 'pill' => Ui::pill($pending ? 'red' : 'green'),
+                    'transfer' => $pending && $this->can($request, 'settle.approve') ? route('admin.refunds.delay-transfer', $f->id) : null];
+            }
         }
 
         // 정산 줄(Phase 4 부터 쌓인다)
@@ -417,6 +430,20 @@ class AdminReservationController extends AdminBaseController
         $ok = app(\App\Services\Starttoo\Refunds::class)->process($id);
         $this->audit($request, '결제', '환불 재시도', "환불 #{$id} · " . ($ok ? '성공' : '실패'));
         return $ok ? back()->with('status', '환불을 다시 보냈어요.') : back()->withErrors(['refund' => '환불을 보내지 못했어요. 오류 내용을 확인해주세요.']);
+    }
+
+    /** 원결제 한도를 넘는 지연배상금을 고객 계좌로 송금했다고 기록 */
+    public function transferDelay(Request $request, int $id): RedirectResponse
+    {
+        $this->need($request, 'settle.approve');
+        $data = $request->validate(['memo' => ['required', 'string', 'max:300']], ['memo.required' => '송금 기록(은행 · 거래번호)을 입력해주세요.']);
+        try {
+            app(\App\Services\Starttoo\Refunds::class)->markDelayTransferred($id, $data['memo']);
+        } catch (\InvalidArgumentException $e) {
+            return back()->withErrors(['refund' => $e->getMessage()]);
+        }
+        $this->audit($request, '결제', '지연배상금 계좌 송금', "환불 #{$id}", ['memo' => trim($data['memo'])]);
+        return back()->with('status', '지연배상금 송금을 기록했어요.');
     }
 
     public function extendCase(Request $request, int $id): RedirectResponse

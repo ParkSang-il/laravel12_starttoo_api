@@ -35,6 +35,8 @@ class Reservations
         'balance.due_hours', 'refund.due_service_days', 'refund.delay_rate_pct', 'points.earn_pct',
         // Phase 3
         'hourly.cap_pct', 'hourly.unit_minutes', 'box.session_confirm_hours', 'box.terminate_pct',
+        // 박스페이 미예약 해지도 계약 때 값으로(2026-12-11)
+        'box.idle_days', 'box.idle_grace_days',
     ];
 
     private function db() { return app(ProjectDatabase::class)->database(); }
@@ -101,9 +103,12 @@ class Reservations
         } catch (\Throwable) {
             $this->fail(422, 'INVALID_START', '시술 일시를 확인해 주세요.');
         }
+        // 견적 유효기간 = min(발송 + 24시간, 시술 − 12시간). 시술까지 12시간이 안 남았으면 보낼 수 없다
+        $closeHours = $this->rules()->int('quote.close_hours');
+        $close = $start->copy()->subHours($closeHours);
+        if (now()->gte($close)) $this->fail(422, 'START_TOO_SOON', "시술 {$closeHours}시간 전까지만 견적을 보낼 수 있어요. 시술 일시를 더 뒤로 정해 주세요.");
         $validUntil = now()->addHours($this->rules()->int('quote.valid_hours'))->seconds(0);
-        // 견적이 유효한 동안 결제하고 나서도 시술 전이어야 한다
-        if ($start->lte($validUntil)) $this->fail(422, 'START_TOO_SOON', '시술 일시는 견적 유효기간(24시간) 이후로 정해 주세요.');
+        if ($validUntil->gt($close)) $validUntil = $close->copy();
         if ($start->gt(now()->addDays(365))) $this->fail(422, 'START_TOO_LATE', '시술 일시는 1년 안으로 정해 주세요.');
         return [
             'total' => $total, 'deposit' => intdiv($total * $pct, 100), 'deposit_pct' => $pct,
@@ -207,7 +212,9 @@ class Reservations
         $this->assertSellerReady($viewer);
         [$feePct, $feeReason] = $this->feeFor(now());
         $validHours = $this->rules()->int('quote.valid_hours');
-        $earliest = now()->addHours($validHours);
+        $closeHours = $this->rules()->int('quote.close_hours');
+        // 시술 12시간 전까지 견적을 보낼 수 있다(유효기간은 그 시각에서 끊긴다)
+        $earliest = now()->addHours($closeHours);
         $slots = $this->suggestSlots($viewer, $earliest, 9);
         $customer = $this->db()->table('starttoo_users')->where('id', $room->customer_id)->value('nickname');
         return [
@@ -215,7 +222,7 @@ class Reservations
             'shop' => $this->seller($viewer),
             'rules' => [
                 'deposit_min_pct' => $this->rules()->int('quote.deposit_min_pct'), 'deposit_max_pct' => $this->rules()->int('quote.deposit_max_pct'),
-                'valid_hours' => $validHours, 'fee_pct' => $feePct, 'fee_reason' => $feeReason,
+                'valid_hours' => $validHours, 'close_hours' => $closeHours, 'fee_pct' => $feePct, 'fee_reason' => $feeReason,
                 'earliest_start' => $earliest->toIso8601String(),
                 'hourly_unit_minutes' => $this->rules()->int('hourly.unit_minutes'),
                 'hourly_cap_pct' => $this->rules()->int('hourly.cap_pct'),
@@ -871,24 +878,10 @@ class Reservations
         return $out ?: ['terms_effective' => (string) config('starttoo.privacy.effective')];
     }
 
-    /** 취소 기준 표(지금 결제하면 날짜별 환불액). 청약철회 7일은 확인서 발송부터 */
+    /** 취소 기준 표(지금 결제하면: 확인서가 지금 나간다고 보고 계산). 계산은 CancelPolicy 한 곳에서 */
     private function cancelTable(Carbon $start, Carbon $from): array
     {
-        $w1 = $this->rules()->int('cancel.window1_hours');
-        $w2 = $this->rules()->int('cancel.window2_hours');
-        $mid = $this->rules()->int('cancel.penalty_mid_pct');
-        $late = $this->rules()->int('cancel.penalty_late_pct');
-        $withdrawal = $this->rules()->int('cancel.withdrawal_days');
-        return [
-            'withdrawal_days' => $withdrawal,
-            'withdrawal_until' => $from->copy()->addDays($withdrawal)->toIso8601String(),
-            'rows' => [
-                ['until' => $start->copy()->subHours($w1)->toIso8601String(), 'label' => "시술 ".intdiv($w1, 24)."일 전까지", 'penalty_pct' => 0],
-                ['until' => $start->copy()->subHours($w2)->toIso8601String(), 'label' => "시술 ".intdiv($w2, 24)."일 전까지", 'penalty_pct' => $mid],
-                ['until' => $start->toIso8601String(), 'label' => '그 이후 · 노쇼', 'penalty_pct' => $late],
-            ],
-            'note' => "예약 확인서를 받은 날부터 {$withdrawal}일 안에는 시술 전이라면 위약금 없이 취소할 수 있어요(시술일이 가까우면 위 기준이 적용돼요).",
-        ];
+        return CancelPolicy::table(CancelPolicy::rules(), $start, $from, $from);
     }
 
     /**
@@ -961,7 +954,7 @@ class Reservations
             'confirmed_at' => $r->confirmed_at ? Carbon::parse($r->confirmed_at)->toIso8601String() : null,
             'receipt_sent_at' => $r->receipt_sent_at ? Carbon::parse($r->receipt_sent_at)->toIso8601String() : null,
             'payments' => $payments->map(fn ($p) => $this->paymentView($p, (int) $r->customer_id === $viewer))->all(),
-            'cancel_policy' => $this->cancelTableFrom($rules, Carbon::parse($r->starts_at), Carbon::parse($r->receipt_sent_at ?? $r->created_at)),
+            'cancel_policy' => $this->cancelTableFrom($rules, Carbon::parse($r->starts_at), $r->receipt_sent_at ? Carbon::parse($r->receipt_sent_at) : null),
             'notices' => $this->notices(),
             // 수수료율은 작가에게만
             'fee_pct' => (int) $r->artist_id === $viewer && $r->fee_rate !== null ? round((float) $r->fee_rate * 100, 2) : null,
@@ -990,6 +983,10 @@ class Reservations
                 'mine' => ($r->change_by === 'artist') === $asArtist] : null,
             'customer_changes_left' => max(0, (int) ($rules['reschedule.max'] ?? 1) - (int) $r->customer_changes),
             'change_deadline' => $start->copy()->subHours($beforeHours)->toIso8601String(),
+            // 화면 고정 문구 대신 쓰는 규칙값(예약 때 저장한 값)
+            'balance_due_hours' => (int) ($rules['balance.due_hours'] ?? 72),
+            'noshow_open_minutes' => (int) ($rules['noshow.open_minutes'] ?? 30),
+            'session_confirm_hours' => (int) ($rules['box.session_confirm_hours'] ?? 72),
             'proposal_rejected' => $r->proposal_rejected_at !== null,
             'id_check' => $r->id_check, 'balance_due_at' => $iso($r->balance_due_at),
             'balance_original' => $r->balance_original !== null ? (int) $r->balance_original : null,
@@ -1008,7 +1005,8 @@ class Reservations
             'cancel_reason' => $r->cancel_reason, 'cancel_tier' => $r->cancel_tier,
             'appeals' => $appeals,
             'refunds' => $this->db()->table('starttoo_pay_refunds')->where('reservation_id', $r->id)->orderBy('id')->get()
-                ->map(fn ($f) => ['amount' => (int) $f->amount, 'status' => $f->status, 'due_at' => $iso($f->due_at), 'completed_at' => $iso($f->completed_at)])->all(),
+                ->map(fn ($f) => ['amount' => (int) $f->amount, 'status' => $f->status, 'due_at' => $iso($f->due_at), 'completed_at' => $iso($f->completed_at),
+                    'delay_interest' => (int) $f->delay_interest, 'delay_transfer' => (int) $f->delay_transfer])->all(),
             // 지금 누를 수 있는 버튼(서버가 다시 확인한다)
             'can' => $asArtist ? [
                 'cancel' => $confirmed,
@@ -1031,20 +1029,10 @@ class Reservations
         ];
     }
 
-    /** 예약에 저장된 규칙(rules_snapshot)으로 만든 취소 기준 표 */
-    private function cancelTableFrom(array $rules, Carbon $start, Carbon $receipt): array
+    /** 예약에 저장된 규칙(rules_snapshot)으로 만든 취소 기준 표. 확인서 전이면 청약철회는 시술까지(cancelQuote 와 같은 판단) */
+    public function cancelTableFrom(array $rules, Carbon $start, ?Carbon $receipt): array
     {
-        $w1 = (int) ($rules['cancel.window1_hours'] ?? 168);
-        $w2 = (int) ($rules['cancel.window2_hours'] ?? 72);
-        $withdrawal = (int) ($rules['cancel.withdrawal_days'] ?? 7);
-        return [
-            'withdrawal_days' => $withdrawal, 'withdrawal_until' => $receipt->copy()->addDays($withdrawal)->toIso8601String(),
-            'rows' => [
-                ['until' => $start->copy()->subHours($w1)->toIso8601String(), 'label' => '시술 '.intdiv($w1, 24).'일 전까지', 'penalty_pct' => 0],
-                ['until' => $start->copy()->subHours($w2)->toIso8601String(), 'label' => '시술 '.intdiv($w2, 24).'일 전까지', 'penalty_pct' => (int) ($rules['cancel.penalty_mid_pct'] ?? 50)],
-                ['until' => $start->toIso8601String(), 'label' => '그 이후 · 노쇼', 'penalty_pct' => (int) ($rules['cancel.penalty_late_pct'] ?? 100)],
-            ],
-        ];
+        return CancelPolicy::table(CancelPolicy::rules($rules), $start, $receipt);
     }
 
     private function paymentView(object $p, bool $withAccount = true): array

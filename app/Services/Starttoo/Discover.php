@@ -94,9 +94,10 @@ class Discover
             $f[$key] = $values;
         }
         if (in_array('all', $f['regions'], true)) $f['regions'] = [];
-        // 약 10m 단위로 맞춰 커서 서명이 흔들리지 않게 한다.
-        $f['near'] = isset($input['near_lat'], $input['near_lng'])
-            ? [round((float) $input['near_lat'], 4), round((float) $input['near_lng'], 4)] : null;
+        // 위치기반서비스 신고 전까지 기기 위치는 받지 않는다(2026-12-11, 처리방침 제12조). 이전 버전 앱이 보내도 버리고,
+        // 가까운 순은 기본 정렬로 바꾼다. 신고 뒤 다시 켤 때: near_lat · near_lng 를 약 10m 단위로 반올림해 쓰던 코드를 되살린다
+        $f['near'] = null;
+        if ($f['sort'] === 'distance') $f['sort'] = 'popular';
         return $f;
     }
 
