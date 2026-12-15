@@ -14,6 +14,10 @@ return new class extends Migration {
         Schema::table('starttoo_bookings', function (Blueprint $t) {
             $t->json('consent')->nullable()->comment('예약 요청 때 동의 기록(작가에게 고객 정보 제공)');
         });
+        // 000088 초안에 있던 생년월일 칸: 이미 만들어졌으면 지운다(생년월일은 저장하지 않는다, 처리방침 제3조)
+        if (Schema::hasColumn('starttoo_bookings', 'age_birth_enc')) {
+            Schema::table('starttoo_bookings', fn (Blueprint $t) => $t->dropColumn('age_birth_enc'));
+        }
     }
 
     public function down(): void

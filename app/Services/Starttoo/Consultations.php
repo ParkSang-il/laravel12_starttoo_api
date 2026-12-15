@@ -519,9 +519,11 @@ class Consultations
         $versions = $this->db()->table('starttoo_quotes')->where('consultation_id', $room->id)->orderByDesc('version')
             ->get(['id', 'version', 'total', 'created_at', 'superseded_at', 'valid_until']);
         return ['quote' => $this->quoteView($quote), 'consultation' => $this->summary($viewer, (int) $room->id),
-            // 기존 방식 견적: 판매자(작가) 법정 표시와, 고객이 본인인증으로 만 19세가 확인됐는지(예약 요청 화면)
+            // 기존 방식 견적: 판매자(작가) 법정 표시와, 고객의 예약 요청 가능 여부
+            // age_state: null 통과 · identity_required(앱이 본인인증을 연다) · underage. identity_provider 는 본인인증 창 종류
             'seller' => app(Reservations::class)->seller((int) $room->artist_id),
-            'age_verified' => (int) $room->customer_id === $viewer ? app(Bookings::class)->ageVerified($viewer) : null,
+            'age_state' => (int) $room->customer_id === $viewer ? app(Bookings::class)->ageState($viewer) : null,
+            'identity_provider' => app(IdentityVerifications::class)->provider(),
             // 예약 요청 때 받는 제3자 제공 동의 문구(처리방침 제4조 제2항)
             'privacy_provide' => app(Bookings::class)->privacyProvide(),
             'versions' => $versions->map(fn ($q) => ['id' => (int) $q->id, 'version' => (int) $q->version, 'total' => (int) $q->total,

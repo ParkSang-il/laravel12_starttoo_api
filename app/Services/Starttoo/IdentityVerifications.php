@@ -65,12 +65,6 @@ class IdentityVerifications
         return $this->db()->table('starttoo_identity_verifications')->where('user_id', $userId)->exists();
     }
 
-    /** 본인인증 결과에 생년월일이 있는지(있는데 isAdult 가 false 면 미성년) */
-    public function hasBirth(int $userId): bool
-    {
-        return $this->db()->table('starttoo_identity_verifications')->where('user_id', $userId)->whereNotNull('birth_enc')->exists();
-    }
-
     /** 만 19세 이상인지(인증 결과의 생년월일 기준). 생년월일이 없으면 확인하지 못한 것으로 본다 */
     public function isAdult(int $userId): bool
     {

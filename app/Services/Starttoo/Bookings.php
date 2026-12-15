@@ -198,7 +198,7 @@ class Bookings
             throw new HttpResponseException(response()->json(['code' => 'CONSENT_REQUIRED', 'missing' => 'agree_privacy_provide',
                 'message' => '작가에게 내 정보를 제공하는 데 동의해야 예약할 수 있어요. 앱을 최신 버전으로 업데이트해 주세요.'], 422));
         }
-        $age = $this->ageCheck($viewer, $input);
+        $age = $this->ageCheck($viewer);
         $age['consent'] = json_encode($this->consentRecord((int) $room->artist_id), JSON_UNESCAPED_UNICODE);
         $id = $this->db()->transaction(function () use ($viewer, $room, $quote, $at, $input, $age) {
             // 같은 건에 진행 중인 예약은 하나만
@@ -225,26 +225,27 @@ class Bookings
     }
 
     /**
-     * 예약 요청 전 만 19세 확인(서비스 약관 제7조 · 제4장의2). 본인인증을 했으면 그 생년월일로,
-     * 아니면 고객이 적은 생년월일 + 「만 19세 이상」 확인 체크로 확인하고 방법 · 시각을 예약에 남긴다.
+     * 예약 요청 전 본인인증 · 만 19세 확인(서비스 약관 제7조 · 제4장의2). 결제 예약(Reservations::payState)과 같은 기준:
+     * 본인인증을 안 했으면 IDENTITY_REQUIRED(앱이 본인인증을 연다), 인증 결과가 만 19세 미만이면 BOOKING_UNDERAGE.
+     * 예약에는 확인 방법(identity) · 시각만 남긴다. 생년월일은 본인인증 기록에만 있다(처리방침 제3조).
      */
-    private function ageCheck(int $viewer, array $input): array
+    private function ageCheck(int $viewer): array
+    {
+        match ($this->ageState($viewer)) {
+            'identity_required' => $this->fail(403, 'IDENTITY_REQUIRED', '예약하려면 본인인증이 필요해요.'),
+            'underage' => $this->fail(403, 'BOOKING_UNDERAGE', '만 19세 이상만 예약할 수 있어요.'),
+            default => null,
+        };
+        return ['age_check' => 'identity', 'age_checked_at' => now()];
+    }
+
+    /** 예약 요청 가능 여부: null 통과 · identity_required 본인인증 필요 · underage 만 19세 미만 */
+    public function ageState(int $viewer): ?string
     {
         $identity = app(IdentityVerifications::class);
-        if ($identity->isAdult($viewer)) {
-            return ['age_check' => 'identity', 'age_birth_enc' => null, 'age_checked_at' => now()];
-        }
-        if ($identity->hasBirth($viewer)) $this->fail(403, 'BOOKING_UNDERAGE', '만 19세 이상만 예약할 수 있어요.');
-        $v = Validator::make($input, [
-            'birth' => ['required', 'date_format:Y-m-d', 'before:today', 'after:1900-01-01'],
-            'adult_confirm' => ['required', 'accepted'],
-        ]);
-        if ($v->fails()) $this->fail(422, 'BOOKING_AGE_REQUIRED', '생년월일을 적고 만 19세 이상임을 확인해주세요. 앱을 최신 버전으로 업데이트해 주세요.');
-        $birth = Carbon::createFromFormat('!Y-m-d', $input['birth'], 'Asia/Seoul');
-        if ($birth->copy()->addYears(19)->gt(now('Asia/Seoul')->startOfDay())) {
-            $this->fail(403, 'BOOKING_UNDERAGE', '만 19세 이상만 예약할 수 있어요.');
-        }
-        return ['age_check' => 'self', 'age_birth_enc' => \Illuminate\Support\Facades\Crypt::encryptString($birth->format('Y-m-d')), 'age_checked_at' => now()];
+        if (!$identity->isVerified($viewer)) return 'identity_required';
+        if (!$identity->isAdult($viewer)) return 'underage';
+        return null;
     }
 
     /** 예약 요청 화면에 보여 주는 제3자 제공 내용(처리방침 제4조 제2항 표와 같은 문구) */
@@ -263,12 +264,6 @@ class Bookings
             'privacy_provide' => ['to_artist_id' => $artist] + $this->privacyProvide(),
             'policy_versions' => app(Reservations::class)->policyVersions(),
         ];
-    }
-
-    /** 예약 요청 화면: 본인인증으로 만 19세가 확인됐는지(아니면 생년월일 입력 · 확인 체크를 보여 준다) */
-    public function ageVerified(int $viewer): bool
-    {
-        return app(IdentityVerifications::class)->isAdult($viewer);
     }
 
     /** 4-04 일정 변경 요청(확정된 예약, 작가 규정의 횟수 · 무료 변경 기간 안에서). 작가가 수락하면 바뀐다. */
