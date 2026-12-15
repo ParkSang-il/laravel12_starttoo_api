@@ -33,6 +33,7 @@
       <dl style="margin: 0; display: grid; grid-template-columns: auto auto; gap: 4px 14px; font-size: 13px">
         <dt style="color: #66625B">로그인 기기</dt><dd style="margin: 0; font-weight: 700">{{ $m['sessions'] }}개 세션</dd>
         <dt style="color: #66625B">푸시 기기</dt><dd style="margin: 0; font-weight: 700">{{ $m['devices'] }}</dd>
+        <dt style="color: #66625B">본인인증</dt><dd style="margin: 0; font-weight: 700; color: {{ $m['identity'] === '개발용 인증' ? '#8A5A00' : '#141413' }}">{{ $m['identity'] }}</dd>
         @if ($m['profileHref'])<dt style="color: #66625B">공개 페이지</dt><dd style="margin: 0"><a href="{{ $m['profileHref'] }}" target="_blank" rel="noopener" style="{{ $link }}">열기</a></dd>@endif
       </dl>
     </section>

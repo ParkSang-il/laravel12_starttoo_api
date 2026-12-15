@@ -312,6 +312,10 @@ class AdminController extends AdminBaseController
                 'profileHref' => $u->status === 'active' ? Ui::publicUrl($artist ? 'shop' : 'user', $id) : null,
                 'sessions' => $sessions,
                 'devices' => $devices !== '' ? $devices : '-',
+                // 본인인증: 미인증 · 정식 인증 · 개발용 인증(업체 연동 전 임시, 입력값을 그대로 기록)
+                'identity' => match (app(\App\Services\Starttoo\IdentityVerifications::class)->providerOf($id)) {
+                    null => '미인증', 'dev' => '개발용 인증', default => '인증됨',
+                },
             ],
             'app' => $app ? ['state' => $appLabel[0], 'pill' => Ui::pill($appLabel[1]), 'name' => (string) ($app->activity_name ?? ''),
                 'submitted' => Ui::date($app->submitted_at ?? null, 'Y.m.d H:i'),

@@ -55,6 +55,9 @@ return [
     'artist_license_required' => (bool) env('STARTTOO_ARTIST_LICENSE_REQUIRED', false),
     // 휴대폰 본인인증 제공자. dev는 개발 서버 전용(입력한 이름·번호를 그대로 인증 처리), 운영은 실명인증 업체 연동 후 지정.
     'identity_provider' => env('STARTTOO_IDENTITY_PROVIDER'),
+    // 실명인증 업체 연동 전 임시: true 면 운영(production)에서도 dev 본인인증을 허용한다. 연동 후 반드시 false.
+    // dev 로 인증한 기록은 provider='dev' 로 남고, 관리자 회원 · 작가 심사 화면에 「개발용 인증」으로 보인다.
+    'identity_dev_allowed' => (bool) env('STARTTOO_IDENTITY_DEV_ALLOWED', false),
     // 테스트용: true면 작가가 시술 시각 전에도 「시술 완료」를 누를 수 있다. 운영에서는 false.
     'booking_complete_anytime' => (bool) env('STARTTOO_BOOKING_COMPLETE_ANYTIME', false),
     // 가상 타투 피팅(나노바나나 = Gemini 이미지 모델). 키는 서버 .env에만 둔다(앱에 넣지 않음).

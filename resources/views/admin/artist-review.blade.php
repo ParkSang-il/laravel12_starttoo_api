@@ -45,7 +45,7 @@
           @endif
           <div style="flex: 1; display: flex; flex-direction: column; gap: 4px">
             <h2 style="margin: 0; font-size: 22px; font-weight: 900">{{ $sel['name'] }}</h2>
-            <span style="font-size: 14px; color: #66625B">실명 {{ $sel['real'] }} · {{ $sel['region'] }} · 회원 <a href="{{ $sel['memberHref'] }}" style="color: #141413; text-decoration: underline; text-underline-offset: 3px">{{ $sel['uid'] }}</a>@if ($sel['shopHref']) · <a href="{{ $sel['shopHref'] }}" target="_blank" rel="noopener" style="color: #1F4F99; font-weight: 700">상점 공개 페이지</a>@endif</span>
+            <span style="font-size: 14px; color: #66625B">실명 {{ $sel['real'] }}@if ($sel['devIdentity']) <span style="font-size: 12px; font-weight: 700; color: #8A5A00; background: #FFF1D6; border-radius: 6px; padding: 2px 6px">개발용 인증</span>@endif · {{ $sel['region'] }} · 회원 <a href="{{ $sel['memberHref'] }}" style="color: #141413; text-decoration: underline; text-underline-offset: 3px">{{ $sel['uid'] }}</a>@if ($sel['shopHref']) · <a href="{{ $sel['shopHref'] }}" target="_blank" rel="noopener" style="color: #1F4F99; font-weight: 700">상점 공개 페이지</a>@endif</span>
           </div>
           <span style="{{ $sel['pill'] }}">{{ $sel['code'] }}</span>
         </div>
@@ -92,6 +92,11 @@
         @if ($sel['open'] && $canDecide)
           <form method="POST" action="{{ $sel['decideAction'] }}" style="display: contents">
           @csrf
+          @if ($sel['devIdentity'])
+            <div role="alert" style="padding: 12px 14px; border-radius: 10px; background: #FFF1D6; color: #8A5A00; font-size: 13px; line-height: 1.6">
+              <strong>개발용 인증 회원이에요.</strong> 실명인증 업체 연동 전 임시 인증이라 신청자가 입력한 실명 · 생년월일을 그대로 기록한 것이라 실제로 확인되지 않았어요.
+            </div>
+          @endif
           <label style="display: flex; flex-direction: column; gap: 8px; font-size: 14px; font-weight: 700">결정 사유 <span style="font-weight: 400; font-size: 12px; color: #66625B">필수 · 반려 · 보완 사유는 신청자에게 요약해 전달돼요</span>
             <textarea name="reason" required maxlength="1000" rows="2" placeholder="예: 포트폴리오 2점의 본인 작업 여부 확인 필요" style="border-radius: 10px; border: 1px solid #D9D4CB; padding: 12px; font-size: 14px; font-weight: 400; line-height: 1.5; resize: vertical; color: #141413">{{ old('reason') }}</textarea>
           </label>

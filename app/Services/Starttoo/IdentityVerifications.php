@@ -17,11 +17,22 @@ class IdentityVerifications
 {
     private function db() { return app(ProjectDatabase::class)->database(); }
 
+    /**
+     * 지금 쓰는 본인인증 제공자. dev(입력한 이름 · 번호 · 생년월일을 그대로 인증)는 production 이 아니거나,
+     * 업체 연동 전 임시로 STARTTOO_IDENTITY_DEV_ALLOWED=true 일 때만 허용한다.
+     */
     public function provider(): ?string
     {
         $provider = config('starttoo.identity_provider');
-        if ($provider === 'dev' && app()->environment('production')) return null;
+        if ($provider === 'dev' && app()->environment('production') && !config('starttoo.identity_dev_allowed')) return null;
         return is_string($provider) && $provider !== '' ? $provider : null;
+    }
+
+    /** 이 회원의 인증에 쓴 제공자(인증 전이면 null). 'dev' 면 관리자 화면에 「개발용 인증」 */
+    public function providerOf(int $userId): ?string
+    {
+        $p = $this->db()->table('starttoo_identity_verifications')->where('user_id', $userId)->value('provider');
+        return $p ? (string) $p : null;
     }
 
     /** 회원의 인증 상태(가린 이름). */

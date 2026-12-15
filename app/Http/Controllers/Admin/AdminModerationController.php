@@ -98,6 +98,8 @@ class AdminModerationController extends AdminBaseController
                 'name' => $user->nickname ?? '-',
                 'avatar' => $urls->url($user->avatar_path ?? null, 300),
                 'real' => Ui::maskName(app(IdentityVerifications::class)->realName((int) $row->user_id)),
+                // 업체 연동 전 임시 인증(STARTTOO_IDENTITY_DEV_ALLOWED): 입력값을 그대로 인증한 것이라 실명 · 나이가 확인되지 않았다
+                'devIdentity' => app(IdentityVerifications::class)->providerOf((int) $row->user_id) === 'dev',
                 'region' => $regions[$row->region] ?? $row->region,
                 'uid' => 'U-' . $row->user_id,
                 'memberHref' => Ui::memberUrl($row->user_id),
