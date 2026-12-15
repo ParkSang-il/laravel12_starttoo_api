@@ -89,6 +89,9 @@ class ChatContactGuard
      */
     public function inspect(object $room, int $messageId, int $senderId, ?string $text): array
     {
+        // 2026-12-15 결정: 앱 결제를 끈 동안(직접 거래)에는 연락처 · 계좌 · 메신저 교환을 제한하지 않는다.
+        // 감지 · 안내 · 운영 큐 모두 하지 않고, 결제를 다시 켜면 그대로 돌아온다
+        if (!Reservations::paymentsEnabled()) return [];
         $kinds = $this->detect($text);
         if (!$kinds) return [];
         $now = now();

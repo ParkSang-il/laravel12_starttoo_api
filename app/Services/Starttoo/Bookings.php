@@ -487,27 +487,80 @@ class Bookings
         return ['date' => $date, 'closed' => $closed, 'bookings' => $rows->map(fn ($b) => $this->format($b, $viewer))->values()->all(), 'open_times' => $open];
     }
 
-    /** 스튜디오 대시보드: 처리 필요 수 · 이번 달 예약 수 · 처리 필요 3건 */
+    /** 새 결제 예약 중 이번 달 예약 수에 넣는 상태 */
+    private const RSV_MONTH = ['confirmed', 'no_show_pending', 'performed', 'completed'];
+
+    /** 새 결제 예약 중 MY 「다가오는 예약」에 넣는 상태 */
+    private const RSV_UPCOMING = ['awaiting_deposit', 'confirmed', 'no_show_pending', 'performed'];
+
+    /**
+     * 스튜디오 대시보드: 처리 필요 수 · 이번 달 예약 수 · 처리 필요 3건.
+     * 예전 예약(starttoo_bookings)과 새 결제 예약(starttoo_rsv_reservations)을 합친다. 항목의 kind 로 앱이 상세 화면을 고른다
+     */
     public function dashboard(int $artist): array
     {
         $month = [today()->startOfMonth(), today()->endOfMonth()];
+        $old = $this->scoped($artist, 'artist', 'action');
+        $new = $this->rsvAction($artist);
+        $pending = collect($this->scoped($artist, 'artist', 'action')->orderBy('starts_at')->limit(3)->get()->map(fn ($b) => $this->format($b, $artist) + ['kind' => 'booking']))
+            ->merge($this->rsvAction($artist)->orderBy('starts_at')->limit(3)->get()->map(fn ($r) => $this->rsvItem($r, $artist)))
+            ->sortBy('starts_at')->take(3)->values()->all();
         return [
-            'action' => $this->scoped($artist, 'artist', 'action')->count(),
+            'action' => $old->count() + $new->count(),
             'month_bookings' => $this->db()->table('starttoo_bookings')->where('artist_id', $artist)->whereIn('status', ['confirmed', 'change_requested', 'completed'])
-                ->whereBetween('starts_at', $month)->count(),
+                ->whereBetween('starts_at', $month)->count()
+                + $this->db()->table('starttoo_rsv_reservations')->where('artist_id', $artist)->whereIn('status', self::RSV_MONTH)
+                    ->whereBetween('starts_at', $month)->count(),
             'month' => (int) today()->month,
-            'pending' => $this->scoped($artist, 'artist', 'action')->orderBy('starts_at')->limit(3)->get()->map(fn ($b) => $this->format($b, $artist))->all(),
+            'pending' => $pending,
         ];
     }
 
-    /** MY 「다가오는 예약」: 오늘 이후 진행 중 예약을 가까운 순으로 최대 3건 */
+    /** MY 「다가오는 예약」: 오늘 이후 진행 중 예약을 가까운 순으로 최대 3건(예전 예약 + 새 결제 예약) */
     public function upcoming(int $viewer, int $limit = 3): array
     {
         // 고객으로 예약한 것 + 작가로 받은 시술 예약을 함께, 시술일 가까운 순
-        return $this->db()->table('starttoo_bookings')
-            ->where(fn ($q) => $q->where('customer_id', $viewer)->orWhere('artist_id', $viewer))->whereIn('status', self::ACTIVE)
+        $mine = fn ($q) => $q->where('customer_id', $viewer)->orWhere('artist_id', $viewer);
+        $old = $this->db()->table('starttoo_bookings')->where($mine)->whereIn('status', self::ACTIVE)
             ->where('starts_at', '>=', today())->orderBy('starts_at')->limit($limit)->get()
-            ->map(fn ($b) => $this->format($b, $viewer))->all();
+            ->map(fn ($b) => $this->format($b, $viewer) + ['kind' => 'booking']);
+        $new = $this->db()->table('starttoo_rsv_reservations')->where($mine)->whereIn('status', self::RSV_UPCOMING)
+            ->where('starts_at', '>=', today())->orderBy('starts_at')->limit($limit)->get()
+            ->map(fn ($r) => $this->rsvItem($r, $viewer));
+        return collect($old)->merge($new)->sortBy('starts_at')->take($limit)->values()->all();
+    }
+
+    /** 작가 「처리 필요」 새 결제 예약: Reservations list tab=action 과 같은 기준(확정 & (고객 일정 변경 요청 | 시술일 ≤ 오늘)) */
+    private function rsvAction(int $artist)
+    {
+        return $this->db()->table('starttoo_rsv_reservations')->where('artist_id', $artist)->where('status', 'confirmed')
+            ->where(fn ($y) => $y->where('change_by', 'customer')->orWhere('starts_at', '<=', now()->endOfDay()));
+    }
+
+    /** 새 결제 예약을 대시보드 · MY 목록 항목 모양(예전 예약과 같은 키)으로. kind=reservation 이면 앱은 예약 상세(rsvDetail)로 간다 */
+    private function rsvItem(object $r, int $viewer): array
+    {
+        $asArtist = (int) $r->artist_id === $viewer;
+        $otherId = $asArtist ? (int) $r->customer_id : (int) $r->artist_id;
+        $other = $this->db()->table('starttoo_users')->where('id', $otherId)->first(['nickname', 'avatar_path', 'status']);
+        $withdrawn = ($other->status ?? null) === 'withdrawn';
+        $quote = $r->quote_id ? $this->db()->table('starttoo_quotes')->where('id', $r->quote_id)->first(['subject', 'consultation_id']) : null;
+        $shop = $this->db()->table('starttoo_shops')->where('user_id', $r->artist_id)->first(['studio_name', 'region']);
+        $regions = collect(app(Profiles::class)->options()['regions'])->pluck('label', 'id');
+        return [
+            'kind' => 'reservation', 'id' => (int) $r->id, 'role' => $asArtist ? 'artist' : 'customer', 'status' => $r->status,
+            'status_label' => app(ReservationStates::class)->label($r->status),
+            'starts_at' => Carbon::parse($r->starts_at)->toIso8601String(),
+            'change_starts_at' => $r->change_starts_at ? Carbon::parse($r->change_starts_at)->toIso8601String() : null,
+            'change_by' => $r->change_starts_at ? $r->change_by : null,
+            'subject' => trim((string) ($quote->subject ?? '')) . ($r->session_no && $r->pay_type === 'box' ? " · {$r->session_no}회차" : ''),
+            'total' => (int) $r->total, 'deposit' => (int) $r->deposit,
+            'artist_id' => (int) $r->artist_id, 'consultation_id' => (int) ($quote->consultation_id ?? 0), 'quote_id' => (int) ($r->quote_id ?? 0),
+            'other' => ['id' => $otherId, 'nickname' => $withdrawn ? '탈퇴한 회원' : ($other->nickname ?? ''),
+                'avatar_url' => $withdrawn ? null : app(MediaUrls::class)->url($other->avatar_path ?? null, 300)],
+            'shop' => ['studio_name' => $shop->studio_name ?? null, 'region_label' => $shop && $shop->region ? ($regions[$shop->region] ?? null) : null],
+            'created_at' => Carbon::parse($r->created_at)->toIso8601String(),
+        ];
     }
 
     // ── 내부 ─────────────────────────────────────

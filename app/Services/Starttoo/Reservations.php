@@ -157,6 +157,22 @@ class Reservations
      * 결제 예약 견적은 판매자(셀러 · 서브몰) 등록이 승인되고 정산 계좌가 확인된 작가만 보낼 수 있다(기획안 F06 4단계).
      * 그전에 결제를 받으면 작가에게 지급할 수 없는 돈이 생긴다.
      */
+    /**
+     * 앱 결제(결제 예약 견적 · 예약금 결제) 사용 여부(STARTTOO_PAYMENTS_ENABLED, 2026-12-15 결정: 출시는 끔).
+     * 끄면 견적은 기존 방식(견적 → 예약 요청 → 작가 확정)만 쓰고, 돈은 작가가 직접 받는다. 코드는 남겨 두고 나중에 다시 켠다.
+     */
+    public static function paymentsEnabled(): bool
+    {
+        return (bool) config('starttoo.payments_enabled', false);
+    }
+
+    public function assertPaymentsEnabled(): void
+    {
+        if (!self::paymentsEnabled()) {
+            $this->fail(409, 'PAYMENTS_OFF', '지금은 앱 결제를 쓰지 않아요. 견적과 예약 요청으로 진행해 주세요.');
+        }
+    }
+
     public function sellerReady(int $artist): bool
     {
         $a = $this->db()->table('starttoo_seller_accounts')->where('artist_id', $artist)->first(['status', 'bank_account', 'kyc_status']);
@@ -209,6 +225,8 @@ class Reservations
     {
         $room = app(Consultations::class)->room($viewer, $consultationId);
         if ((int) $room->artist_id !== $viewer) $this->fail(403, 'QUOTE_ARTIST_ONLY', '상담 받은 작가만 견적을 보낼 수 있어요.');
+        // 앱 결제를 끈 동안: 앱은 이 값을 보고 기존 방식 견적 화면을 연다
+        if (!self::paymentsEnabled()) return ['payments_enabled' => false];
         $this->assertSellerReady($viewer);
         [$feePct, $feeReason] = $this->feeFor(now());
         $validHours = $this->rules()->int('quote.valid_hours');
@@ -218,6 +236,7 @@ class Reservations
         $slots = $this->suggestSlots($viewer, $earliest, 9);
         $customer = $this->db()->table('starttoo_users')->where('id', $room->customer_id)->value('nickname');
         return [
+            'payments_enabled' => true,
             'customer' => ['id' => (int) $room->customer_id, 'name' => $customer ?? ''],
             'shop' => $this->seller($viewer),
             'rules' => [
@@ -318,6 +337,7 @@ class Reservations
     /** C-RSV-01 견적 확인: 금액 · 남은 시간 · 취소 기준 · 판매자 · 고지 · 결제 가능 여부 */
     public function checkout(int $viewer, int $quoteId): array
     {
+        $this->assertPaymentsEnabled();
         $q = $this->quoteFor($viewer, $quoteId);
         $reason = $this->unpayableReason($q, $viewer);
         $start = Carbon::parse($q->starts_at);
@@ -371,6 +391,7 @@ class Reservations
      */
     public function prepare(int $viewer, int $quoteId, array $input): array
     {
+        $this->assertPaymentsEnabled();
         $this->assertConsents($input);
         $method = (string) ($input['method'] ?? '');
         if (!isset(self::METHODS[$method])) $this->fail(422, 'INVALID_METHOD', '결제 수단을 골라 주세요.');
@@ -805,6 +826,7 @@ class Reservations
      */
     public function approveFree(int $viewer, int $quoteId, array $input): array
     {
+        $this->assertPaymentsEnabled();
         $this->assertConsents($input);
         return $this->db()->transaction(function () use ($viewer, $quoteId) {
             $q = $this->db()->table('starttoo_quotes')->where('id', $quoteId)->lockForUpdate()->first();

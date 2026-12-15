@@ -124,6 +124,10 @@ return [
     'pii_key' => env('STARTTOO_PII_KEY', ''),
     'hmac_key' => env('STARTTOO_HMAC_KEY', ''),
 
+    // 앱 결제 사용 여부(2026-12-15: 출시는 끔 — 수수료 없이 견적 · 예약 요청만, 돈은 작가가 직접 받음).
+    // true 로 켜면 결제 예약 견적 · 예약금 결제 · 정산이 다시 열린다(Reservations::paymentsEnabled).
+    'payments_enabled' => (bool) env('STARTTOO_PAYMENTS_ENABLED', false),
+
     // 결제대행(포트원 V2 경유). 비밀값은 서버 .env 에만 둔다(저장소 · 앱에 넣지 않는다).
     'portone' => [
         'base_url' => env('STARTTOO_PORTONE_BASE_URL', 'https://api.portone.io'),
