@@ -701,9 +701,9 @@ class Bookings
     {
         // 고객으로 예약한 것 + 작가로 받은 시술 예약을 함께, 시술일 가까운 순
         $mine = fn ($q) => $q->where('customer_id', $viewer)->orWhere('artist_id', $viewer);
-        $old = $this->db()->table('starttoo_bookings')->where($mine)->whereIn('status', self::ACTIVE)
-            ->where('starts_at', '>=', today())->orderBy('starts_at')->limit($limit)->get()
-            ->map(fn ($b) => $this->format($b, $viewer) + ['kind' => 'booking']);
+        $old = collect($this->formatMany($this->db()->table('starttoo_bookings')->where($mine)->whereIn('status', self::ACTIVE)
+            ->where('starts_at', '>=', today())->orderBy('starts_at')->limit($limit)->get(), $viewer))
+            ->map(fn ($b) => $b + ['kind' => 'booking']);
         $new = $this->db()->table('starttoo_rsv_reservations')->where($mine)->whereIn('status', self::RSV_UPCOMING)
             ->where('starts_at', '>=', today())->orderBy('starts_at')->limit($limit)->get()
             ->map(fn ($r) => $this->rsvItem($r, $viewer));
@@ -862,34 +862,63 @@ class Bookings
         }
     }
 
-    /** 목록용: 확인 건을 한 번에 읽어 예약마다 조회하지 않는다 */
+    /** 목록용: 확인 건 · 상대 · 상점 · 상담 요청 · 사진 · 리뷰 · 견적 조건을 한 번에 읽어 예약마다 조회하지 않는다 */
     private function formatMany($rows, int $viewer): array
     {
-        $cases = app(BookingCases::class)->casesFor(collect($rows)->pluck('id')->all());
-        return collect($rows)->map(fn ($b) => $this->format($b, $viewer, $cases->get($b->id, collect())))->values()->all();
+        $rows = collect($rows);
+        $cases = app(BookingCases::class)->casesFor($rows->pluck('id')->all());
+        $ctx = $this->formatContext($rows);
+        return $rows->map(fn ($b) => $this->format($b, $viewer, $cases->get($b->id, collect()), $ctx))->values()->all();
     }
 
-    public function format(object $b, int $viewer, ?\Illuminate\Support\Collection $cases = null): array
+    /** format 에 필요한 관련 행을 예약 묶음 단위로 모은다(한 건이면 한 건짜리 묶음) */
+    private function formatContext(\Illuminate\Support\Collection $rows): array
     {
+        $users = $rows->flatMap(fn ($b) => [(int) $b->customer_id, (int) $b->artist_id])->unique()->values()->all();
+        $artists = $rows->pluck('artist_id')->map(fn ($v) => (int) $v)->unique()->values()->all();
+        $caseIds = $rows->pluck('case_id')->filter()->map(fn ($v) => (int) $v)->unique()->values()->all();
+        // 상담 건마다 첫 상담 요청
+        $requests = $caseIds ? $this->db()->table('starttoo_consultation_requests')
+            ->whereIn('id', fn ($q) => $q->from('starttoo_consultation_requests')->selectRaw('min(id)')->whereIn('case_id', $caseIds)->groupBy('case_id'))
+            ->get()->keyBy('case_id') : collect();
+        $artworks = $requests->pluck('artwork_id')->filter()->unique()->values()->all();
+        // 작품마다 첫 사진(position 순)
+        $images = $artworks ? $this->db()->table('starttoo_artwork_images')->whereIn('artwork_id', $artworks)->orderBy('position')->orderBy('id')
+            ->get(['artwork_id', 'path'])->groupBy('artwork_id')->map(fn ($g) => $g->first()->path) : collect();
+        $completed = $rows->where('status', 'completed')->pluck('id')->map(fn ($v) => (int) $v)->values()->all();
+        $quoteIds = $rows->pluck('quote_id')->filter()->map(fn ($v) => (int) $v)->unique()->values()->all();
+        return [
+            'users' => $this->db()->table('starttoo_users')->whereIn('id', $users)->get(['id', 'nickname', 'avatar_path', 'status'])->keyBy('id'),
+            'shops' => $this->db()->table('starttoo_shops')->whereIn('user_id', $artists)->get(['user_id', 'studio_name', 'region', 'address'])->keyBy('user_id'),
+            'requests' => $requests, 'images' => $images,
+            // Phase 5 인증 리뷰: 예약당 한 건
+            'reviews' => $completed ? $this->db()->table('starttoo_reviews')->whereIn('booking_id', $completed)->pluck('id', 'booking_id') : collect(),
+            'quotes' => $quoteIds ? $this->db()->table('starttoo_quotes')->whereIn('id', $quoteIds)
+                ->get(['id', 'cancel_terms', 'deposit_method', 'deposit_method_note'])->keyBy('id') : collect(),
+            'regions' => collect(app(Profiles::class)->options()['regions'])->pluck('label', 'id'),
+            'parts' => collect(app(Artworks::class)->options()['body_parts'])->pluck('label', 'id'),
+        ];
+    }
+
+    public function format(object $b, int $viewer, ?\Illuminate\Support\Collection $cases = null, ?array $ctx = null): array
+    {
+        $ctx ??= $this->formatContext(collect([$b]));
         $asArtist = (int) $b->artist_id === $viewer;
         $otherId = $asArtist ? (int) $b->customer_id : (int) $b->artist_id;
-        $other = $this->db()->table('starttoo_users')->where('id', $otherId)->first(['nickname', 'avatar_path', 'status']);
-        $shop = $this->db()->table('starttoo_shops')->where('user_id', $b->artist_id)->first(['studio_name', 'region', 'address']);
-        $regions = collect(app(Profiles::class)->options()['regions'])->pluck('label', 'id');
-        $request = $this->db()->table('starttoo_consultation_requests')->where('case_id', $b->case_id)->orderBy('id')->first();
-        $image = null;
-        if ($request && $request->artwork_id) {
-            $image = $this->db()->table('starttoo_artwork_images')->where('artwork_id', $request->artwork_id)->orderBy('position')->value('path');
-        }
+        $other = $ctx['users'][$otherId] ?? null;
+        $shop = $ctx['shops'][(int) $b->artist_id] ?? null;
+        $regions = $ctx['regions'];
+        $request = $ctx['requests'][(int) $b->case_id] ?? null;
+        $image = $request && $request->artwork_id ? ($ctx['images'][$request->artwork_id] ?? null) : null;
         $at = Carbon::parse($b->starts_at);
         $withdrawn = ($other->status ?? null) === 'withdrawn';
         $active = in_array($b->status, self::ACTIVE, true);
         $daysLeft = $this->daysLeft($b);
         $freeDays = (int) ($b->free_days ?? self::FREE_DAYS);
         $maxChanges = (int) ($b->max_changes ?? self::MAX_CHANGES);
-        $parts = collect(app(Artworks::class)->options()['body_parts'])->pluck('label', 'id');
+        $parts = $ctx['parts'];
         // Phase 5 인증 리뷰: 시술 완료 예약의 고객만 쓸 수 있고 예약당 한 건
-        $reviewId = $b->status === 'completed' ? app(Reviews::class)->idForBooking((int) $b->id) : null;
+        $reviewId = $b->status === 'completed' && isset($ctx['reviews'][(int) $b->id]) ? (int) $ctx['reviews'][(int) $b->id] : null;
         return [
             'review_id' => $reviewId,
             'can_review' => !$asArtist && $b->status === 'completed' && $reviewId === null,
@@ -916,7 +945,7 @@ class Bookings
             ...app(BookingCases::class)->forBooking($b, $asArtist, $cases),
             'subject' => $b->subject, 'total' => (int) $b->total, 'deposit' => (int) $b->deposit, 'duration' => $b->duration,
             // 예약한 견적의 취소 · 환불 기준(기존 견적에는 없을 수 있다)
-            ...$this->quoteTerms((int) $b->quote_id),
+            ...$this->quoteTerms($ctx['quotes'][(int) $b->quote_id] ?? null),
             'body_part_label' => $request && $request->body_part ? ($parts[$request->body_part] ?? null) : null, 'size' => $request->size ?? null,
             'image_url' => app(MediaUrls::class)->url($image, 300),
             'artist_id' => (int) $b->artist_id, 'consultation_id' => (int) $b->consultation_id, 'case_id' => (int) $b->case_id, 'quote_id' => (int) $b->quote_id,
@@ -935,9 +964,8 @@ class Bookings
     }
 
     /** 예약 상세에 보여 주는 견적 조건: 취소 · 환불 기준 · 예약금 받는 방법(이번 변경 전 견적은 없을 수 있다) */
-    private function quoteTerms(int $quoteId): array
+    private function quoteTerms(?object $q): array
     {
-        $q = $this->db()->table('starttoo_quotes')->where('id', $quoteId)->first(['cancel_terms', 'deposit_method', 'deposit_method_note']);
         return [
             'cancel_terms' => $q->cancel_terms ?? null,
             'deposit_method_label' => Consultations::depositMethodLabel($q->deposit_method ?? null, $q->deposit_method_note ?? null),

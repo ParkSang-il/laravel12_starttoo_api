@@ -12,10 +12,16 @@ use Illuminate\Http\Exceptions\HttpResponseException;
  *   direct.done_claim_days(기본 7일) 무응답이어도 분쟁으로 운영 큐에 올라간다 → 운영 완료 처리 · 기각.
  * - noshow 고객 노쇼(작가 신고, 증빙 사진 필수): 시술 시각 30분 뒤 ~ 시술일 + 7일 안에 신고 → 고객 소명 direct.noshow_appeal_days(기본 3일).
  *   소명하면 운영 판정(인정 · 기각), 기한 안 소명이 없으면 인정. 인정만 서비스 제40조 제2항 집계(예약은 no_show), 운영이 인정을 되돌릴 수 있다.
- * - 노쇼 예약 제한 · 작가 취소 노출 제한: 자동 적용 없음. 운영 「적용 예정」 → 대상에게 사유 · 소명 기한(sanction.appeal_days, 기본 7일) 알림
- *   → 기한 뒤 운영이 소명(1:1 문의)을 보고 확정 · 철회해야 실제로 걸린다(starttoo_booking_restrictions.status planned → active).
+ * - 제한(표 starttoo_booking_restrictions, kind booking = 고객 노쇼 예약 제한 · exposure = 작가 취소 노출 제한): 자동 적용 없음.
+ *   status: planned(적용 예정, 대상에게 사유 · 소명 기한 sanction.appeal_days 알림) → 기한 뒤 운영이 소명(1:1 문의)을 보고
+ *   active(확정) 또는 withdrawn(철회). active 는 운영이 사유를 적어 lifted(해제). 새 예정이 들어오면 이전 예정은 replaced.
+ *   노쇼 인정이 운영 취소로 기준 미만이 되면 해제 후보(liftCandidates)로 표시만 한다.
+ * - 노출 제한 확정은 회원 운영 숨김(moderation_hidden)을 건다. 그 숨김을 이 제한이 걸었는지 set_hidden 에 남기고,
+ *   겹친 노출 제한은 숨김을 넘겨받아 마지막 건을 해제할 때만 숨김이 풀린다(이미 다른 이유로 숨겨져 있었으면 풀지 않는다).
+ *   확정 · 해제는 제한 행 → 회원 행 순서로 잠근다.
  * - deposit 예약금 미반환: 결제를 켰을 때만(STARTTOO_PAYMENTS_ENABLED). 운영 큐 → 작가에게 반환 요청 → 반환 확인 종결 · 미반환 제재.
  *   결제를 끈 지금은 일반 신고 「예약금을 돌려주지 않아요」(그 작가와 예약한 고객만)로 받고 회사는 금전 판정을 하지 않는다.
+ * - 결제 예약(Reservations) 경로에는 아직 노쇼 예약 제한 403이 없다: 결제 재개 전에 넣는다(Reservations::prepare TODO).
  */
 class BookingCases
 {

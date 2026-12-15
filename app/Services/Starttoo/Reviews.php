@@ -223,13 +223,6 @@ class Reviews
         return $this->format($this->visible($id, $viewer), $viewer, true);
     }
 
-    /** 예약 화면용: 예약 번호 → 리뷰 번호(없으면 null) */
-    public function idForBooking(int $bookingId): ?int
-    {
-        $id = $this->db()->table('starttoo_reviews')->where('booking_id', $bookingId)->value('id');
-        return $id === null ? null : (int) $id;
-    }
-
     // ── 내부 ─────────────────────────────────────
 
     private function shopQuery(int $artist, ?int $viewer)

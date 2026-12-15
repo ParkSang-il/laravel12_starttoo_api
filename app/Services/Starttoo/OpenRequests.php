@@ -343,13 +343,14 @@ class OpenRequests
         $quotes = $q->get(['oq.*']);
         $blocked = app(Blocks::class)->blockedAmong($viewer, $quotes->pluck('artist_id')->map(fn ($v) => (int) $v)->all());
         $quotes = $quotes->reject(fn ($o) => in_array((int) $o->artist_id, $blocked, true));
+        $ctx = $this->customerQuoteContext($quotes);
         return ['request' => $this->requestView($r) + $this->supplyNote($r->region) + [
                 'can_extend' => !$this->operatorHidden($r) && $r->close_reason !== 'admin' && $r->photos_deleted_at === null
                     && ($this->rules()->int('openq.extend_max') <= 0 || (int) $r->extend_count < $this->rules()->int('openq.extend_max')),
                 'can_close' => $r->status === 'open',
                 'can_reopen' => $r->status === 'closed' && !$this->operatorHidden($r) && $r->close_reason !== 'admin' && $r->photos_deleted_at === null,
                 'extend_days' => $this->rules()->int('openq.extend_days'), 'close_days' => $this->rules()->int('openq.close_days')],
-            'quotes' => $quotes->map(fn ($o) => $this->quoteForCustomer($o, $this->operatorHidden($r)))->values()->all(), 'sort' => $sort];
+            'quotes' => $quotes->map(fn ($o) => $this->quoteForCustomer($o, $ctx, $this->operatorHidden($r)))->values()->all(), 'sort' => $sort];
     }
 
     /**
@@ -361,18 +362,40 @@ class OpenRequests
         return $r->hidden_at !== null && !($r->hide_auto ?? false);
     }
 
-    /** $requestHidden: 운영이 요청을 숨겼으면 받은 견적으로 예약 · 문의할 수 없다 */
-    private function quoteForCustomer(object $o, bool $requestHidden = false): array
+    /**
+     * 받은 견적 목록에 필요한 작가 정보를 한 번에(견적마다 따로 조회하지 않는다):
+     * 작가 · 상점, 리뷰 수 · 평균, 최근 작품 20개의 대표 스타일, 견적에 붙인 작품 대표 사진.
+     */
+    private function customerQuoteContext($quotes): array
     {
-        $artist = $this->db()->table('starttoo_users as u')->leftJoin('starttoo_shops as s', 's.user_id', '=', 'u.id')->where('u.id', $o->artist_id)
-            ->first(['u.id', 'u.nickname', 'u.avatar_path', 's.studio_name', 's.region']);
-        $stats = $this->db()->table('starttoo_reviews')->where('artist_id', $o->artist_id)->where('moderation_hidden', false)
-            ->selectRaw('count(*) as n, avg(rating) as avg')->first();
-        $styles = $this->db()->table('starttoo_artworks')->where('user_id', $o->artist_id)->orderByDesc('created_at')->limit(20)->pluck('styles')
-            ->flatMap(fn ($s) => json_decode($s ?? '[]', true) ?: [])->countBy()->sortDesc()->keys()->take(2)
-            ->map(fn ($s) => $this->styleLabels()[$s] ?? $s)->all();
+        $ids = $quotes->pluck('artist_id')->map(fn ($v) => (int) $v)->unique()->values()->all();
+        if (!$ids) return ['artists' => collect(), 'stats' => collect(), 'styles' => [], 'images' => collect()];
+        $artists = $this->db()->table('starttoo_users as u')->leftJoin('starttoo_shops as s', 's.user_id', '=', 'u.id')->whereIn('u.id', $ids)
+            ->get(['u.id', 'u.nickname', 'u.avatar_path', 's.studio_name', 's.region'])->keyBy('id');
+        $stats = $this->db()->table('starttoo_reviews')->whereIn('artist_id', $ids)->where('moderation_hidden', false)
+            ->groupBy('artist_id')->selectRaw('artist_id, count(*) as n, avg(rating) as avg')->get()->keyBy('artist_id');
+        // 작가별 최근 작품 20개(창 함수)
+        $recent = $this->db()->query()->fromSub($this->db()->table('starttoo_artworks')->whereIn('user_id', $ids)
+            ->selectRaw('user_id, styles, ROW_NUMBER() OVER (PARTITION BY user_id ORDER BY created_at DESC) as rn'), 'w')
+            ->where('rn', '<=', 20)->orderBy('rn')->get(['user_id', 'styles'])->groupBy('user_id');
+        $styles = [];
+        foreach ($ids as $id) {
+            $styles[$id] = collect($recent[$id] ?? [])->pluck('styles')->flatMap(fn ($s) => json_decode($s ?? '[]', true) ?: [])
+                ->countBy()->sortDesc()->keys()->take(2)->map(fn ($s) => $this->styleLabels()[$s] ?? $s)->all();
+        }
+        $works = $quotes->flatMap(fn ($o) => json_decode($o->artwork_ids ?? '[]', true) ?: [])->unique()->values()->all();
+        $images = $works ? $this->db()->table('starttoo_artwork_images')->whereIn('artwork_id', $works)->where('position', 0)->pluck('path', 'artwork_id') : collect();
+        return ['artists' => $artists, 'stats' => $stats, 'styles' => $styles, 'images' => $images];
+    }
+
+    /** $ctx: customerQuoteContext. $requestHidden: 운영이 요청을 숨겼으면 받은 견적으로 예약 · 문의할 수 없다 */
+    private function quoteForCustomer(object $o, array $ctx, bool $requestHidden = false): array
+    {
+        $artist = $ctx['artists'][(int) $o->artist_id] ?? null;
+        $stats = $ctx['stats'][(int) $o->artist_id] ?? null;
+        $styles = $ctx['styles'][(int) $o->artist_id] ?? [];
         $expired = Carbon::parse($o->valid_until)->isPast();
-        return $this->quoteFields($o) + [
+        return $this->quoteFields($o, $ctx['images']) + [
             'artist' => ['id' => (int) $o->artist_id, 'nickname' => $artist->nickname ?? '', 'studio_name' => $artist->studio_name ?? null,
                 'avatar_url' => app(MediaUrls::class)->url($artist->avatar_path ?? null, 120),
                 'region_label' => $this->regionLabels()[$artist->region ?? ''] ?? null, 'styles' => $styles,
@@ -383,11 +406,11 @@ class OpenRequests
         ];
     }
 
-    /** 견적 필드(작가 · 고객 공통) */
-    private function quoteFields(object $o): array
+    /** 견적 필드(작가 · 고객 공통). $images: 목록에서 미리 모은 작품 대표 사진(없으면 이 견적 것만 조회) */
+    private function quoteFields(object $o, $images = null): array
     {
         $works = json_decode($o->artwork_ids ?? '[]', true) ?: [];
-        $images = $works ? $this->db()->table('starttoo_artwork_images')->whereIn('artwork_id', $works)->where('position', 0)->pluck('path', 'artwork_id') : collect();
+        $images ??= $works ? $this->db()->table('starttoo_artwork_images')->whereIn('artwork_id', $works)->where('position', 0)->pluck('path', 'artwork_id') : collect();
         return [
             'id' => (int) $o->id, 'request_id' => (int) $o->request_id, 'version' => (int) $o->version, 'status' => $o->status,
             'subject' => $o->subject, 'items' => json_decode($o->items, true) ?: [], 'total' => (int) $o->total, 'deposit' => (int) $o->deposit,
