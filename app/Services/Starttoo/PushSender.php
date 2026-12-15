@@ -429,6 +429,26 @@ class PushSender
     {
         // 운영 제재 안내(누가 신고했는지는 담지 않는다)
         if ($n->kind === 'sanction') {
+            // 노쇼 예약 제한(R1, variant booking_restrict:일:회) · 해제
+            if (str_starts_with((string) $n->variant, 'booking_restrict:')) {
+                [, $days, $count] = array_pad(explode(':', (string) $n->variant), 3, '');
+                return ['예약 요청이 제한됐어요', "노쇼가 최근 1년 {$count}회 확인돼 {$days}일 동안 새 예약을 요청할 수 없어요. 이의는 고객센터 1:1 문의로 알려주세요."];
+            }
+            if ($n->variant === 'booking_lift') return ['예약 제한이 풀렸어요', '이제 다시 예약을 요청할 수 있어요.'];
+            // S1 적용 예정(variant booking_plan:일:회:소명 기한 · exposure_plan:건:소명 기한) → 소명 기간 뒤 운영 확정 · 철회
+            $v = (string) $n->variant;
+            if (str_starts_with($v, 'booking_plan:')) {
+                [, $days, $count, $due] = array_pad(explode(':', $v, 4), 4, '');
+                return ['예약 제한 예정 안내', "노쇼가 최근 1년 {$count}회 확인돼 {$days}일 예약 제한이 예정돼 있어요. {$due}까지 고객센터 1:1 문의로 소명할 수 있어요."];
+            }
+            if (str_starts_with($v, 'exposure_plan:')) {
+                [, $count, $due] = array_pad(explode(':', $v, 3), 3, '');
+                return ['노출 제한 예정 안내', "최근 90일 확정 예약 작가 취소 {$count}건으로 노출 제한이 예정돼 있어요. {$due}까지 고객센터 1:1 문의로 소명할 수 있어요."];
+            }
+            if ($v === 'booking_withdraw') return ['예약 제한 예정이 철회됐어요', '소명을 확인해 예약 제한을 하지 않기로 했어요.'];
+            if ($v === 'exposure_apply') return ['노출 제한이 적용됐어요', '작가 취소 누적으로 검색 · 피드 · 오픈견적 노출이 제한됐어요. 이의는 고객센터 1:1 문의로 알려주세요.'];
+            if ($v === 'exposure_withdraw') return ['노출 제한 예정이 철회됐어요', '소명을 확인해 노출 제한을 하지 않기로 했어요.'];
+            if ($v === 'exposure_lift') return ['노출 제한이 풀렸어요', '이제 다시 검색 · 피드 · 오픈견적에 보여요.'];
             return match ($n->variant) {
                 'warning' => ['⚠️ 운영 정책 위반 경고', '신고된 게시물이 운영 정책에 맞지 않아 숨김 처리되고 경고가 기록됐어요.'],
                 'suspend' => ['이용이 일시 정지됐어요', '운영 정책 위반으로 일정 기간 이용이 정지됐어요.'],
@@ -437,6 +457,26 @@ class PushSender
                 'used_ban' => ['중고거래 이용이 제한됐어요', '운영 정책 위반으로 일정 기간 중고거래 글쓰기 · 거래 채팅이 제한됐어요.'],
                 'used_lift' => ['중고거래 제한이 풀렸어요', '이제 중고거래 글쓰기 · 거래 채팅을 다시 할 수 있어요.'],
                 default => ['이용이 정지됐어요', '운영 정책 위반으로 이용이 정지됐어요. 고객지원에 문의해주세요.'],
+            };
+        }
+        // F17 오픈견적(요청자는 익명이라 이름을 담지 않는다)
+        if ($n->kind === 'open_req_new') return ['📮 내 지역 새 오픈견적', '내 상점 지역에 새 오픈견적 요청이 올라왔어요. 견적을 보내보세요.'];
+        if ($n->kind === 'open_quote') {
+            return match ($n->variant) {
+                'new_quote' => ['💬 오픈견적에 견적이 왔어요', '작가가 견적을 보냈어요. 눌러서 확인해보세요.'],
+                'closing' => ['오픈견적이 곧 마감돼요', '더 받고 싶으면 '.app(RuleValues::class)->int('openq.extend_days').'일 연장할 수 있어요.'],
+                'quote_hidden' => ['받은 견적 하나가 내려갔어요', '운영 정책에 맞지 않는 견적이 숨김 처리됐어요. 다른 견적은 그대로 볼 수 있어요.'],
+                'closed' => ['오픈견적이 마감됐어요', '받은 견적의 유효기간 안에는 계속 예약할 수 있어요.'],
+                'admin_close' => ['오픈견적이 마감 처리됐어요', '운영 정책에 따라 오픈견적이 마감됐어요. 자세한 사유는 알림에서 확인해주세요.'],
+                'admin_photo' => ['오픈견적 사진이 삭제됐어요', '운영 정책에 맞지 않는 사진이 삭제됐어요.'],
+                default => ['오픈견적이 숨김 처리됐어요', '운영 정책에 맞지 않아 작가에게 보이지 않아요. 자세한 사유는 알림에서 확인해주세요.'],
+            };
+        }
+        if ($n->kind === 'open_artist') {
+            return match ($n->variant) {
+                'reacted' => ['고객이 내 견적에 반응했어요', '오픈견적 고객이 채팅을 열었어요. 눌러서 확인해보세요.'],
+                'request_hidden' => ['견적을 보낸 오픈견적이 내려갔어요', '운영 정책에 따라 요청이 숨김 처리돼 더 이상 진행할 수 없어요.'],
+                default => ['보낸 오픈견적 견적이 숨김 처리됐어요', '운영 정책에 맞지 않아 고객 화면에서 내려갔어요.'],
             };
         }
         // 중고거래: 오래된 판매 중 글 상태 확인

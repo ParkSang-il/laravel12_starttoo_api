@@ -48,7 +48,8 @@
           <span style="{{ $sel['pill'] }}">{{ $sel['state'] }}</span>
         </div>
         <dl style="margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 10px 16px; font-size: 14px">
-          <dt style="color: #66625B">사유</dt><dd style="margin: 0; font-weight: 700">{{ $sel['reason'] }}@if ($sel['badge'])<span style="display: inline-block; margin-left: 6px; padding: 2px 8px; border-radius: 999px; background: #FBEBEB; color: #A3301A; font-size: 12px; font-weight: 700">{{ $sel['badge'] }}</span>@endif</dd>
+          <dt style="color: #66625B">사유</dt><dd style="margin: 0; font-weight: 700">{{ $sel['reason'] }}@if ($sel['badge'])<span style="display: inline-block; margin-left: 6px; padding: 2px 8px; border-radius: 999px; background: #FBEBEB; color: #A3301A; font-size: 12px; font-weight: 700">{{ $sel['badge'] }}</span>@endif
+            @if ($sel['moneyNote'] ?? null)<span style="display: block; margin-top: 4px; font-size: 12px; font-weight: 400; color: #66625B">{{ $sel['moneyNote'] }}</span>@endif</dd>
           <dt style="color: #66625B">대상</dt><dd style="margin: 0">@if ($sel['targetHref'])<a href="{{ $sel['targetHref'] }}" style="color: #141413; text-decoration: underline; text-underline-offset: 3px">{{ $sel['target'] }}</a>@else{{ $sel['target'] }}@endif @if ($sel['publicHref'])· <a href="{{ $sel['publicHref'] }}" target="_blank" rel="noopener" style="color: #1F4F99; font-weight: 700">공개 페이지</a>@endif</dd>
           <dt style="color: #66625B">작성자</dt><dd style="margin: 0"><a href="{{ $sel['authorHref'] }}" style="color: #141413; text-decoration: underline; text-underline-offset: 3px">{{ $sel['author'] }}</a> · <a href="{{ $sel['authorReportsHref'] }}" style="color: #1F4F99; font-weight: 700">받은 신고 전체</a></dd>
           <dt style="color: #66625B">누적 신고</dt><dd style="margin: 0">{{ $sel['count'] }}회 · 신고자 {{ $sel['reporters'] }}명</dd>

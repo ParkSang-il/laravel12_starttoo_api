@@ -604,10 +604,13 @@ class AdminModerationController extends AdminBaseController
     private const REPORT_STATE = ['pending' => ['미처리', 'red'], 'resolved' => ['처리 완료', 'green'], 'dismissed' => ['반려', 'gray']];
     private const TYPE_LABEL = ['user' => '회원', 'artwork' => '작품', 'post' => '게시물', 'comment' => '작품 댓글', 'post_comment' => '게시물 댓글',
         'message' => '채팅', 'consultation' => '상담', 'review' => '리뷰', 'community' => '커뮤니티', 'community_comment' => '커뮤니티 댓글',
-        'used' => '중고거래', 'used_message' => '거래 채팅'];
+        'used' => '중고거래', 'used_message' => '거래 채팅', 'reservation' => '결제 예약', 'open_request' => '오픈견적 요청', 'open_quote' => '오픈견적 견적'];
     public const REASON_LABEL = ['child' => '아동 · 청소년 안전(우선 처리)', 'spam' => '스팸 · 광고', 'harassment' => '욕설 · 혐오 · 괴롭힘', 'sexual' => '음란 · 불쾌한 콘텐츠', 'violence' => '폭력적인 내용',
         'illegal' => '불법 정보', 'rights' => '저작권 침해', 'fraud' => '사기 · 외부 거래 유도', 'privacy' => '개인정보 노출', 'other' => '기타',
-        'banned_item' => '금지 품목(중고거래)'];
+        'banned_item' => '금지 품목(중고거래)', 'deposit_unreturned' => '예약금을 돌려주지 않아요(작가)'];
+
+    /** 금전 분쟁 신고 상세 안내(R2): 회사는 금전 판정을 하지 않고 작가 제재만 한다 */
+    public const MONEY_NOTE = '금전 분쟁(예약금 반환 등)은 회사가 판정하지 않아요. 확인되면 작가 제재만 하고, 고객에게는 한국소비자원(국번 없이 1372) 등 피해 구제 기관을 안내해요.';
 
     /** 중고거래 신고 배지: 「금지 품목」 · 「사기」(사기 · 미입금 · 미발송)는 따로 구분해 먼저 확인한다(기획안 「운영 콘솔」) */
     private function usedBadge(string $type, string $reason): ?string
@@ -668,6 +671,12 @@ class AdminModerationController extends AdminBaseController
         if ($type === 'message') {
             $room = $this->db()->table('starttoo_messages')->where('id', (int) $id)->value('consultation_id');
             return $room ? route('admin.chats', ['tab' => '전체', 'sel' => (int) $room]) : null;
+        }
+        // 오픈견적 요청 · 견적 → 오픈견적 운영 화면의 그 요청
+        if ($type === 'open_request') return route('admin.open-quotes', ['tab' => '전체', 'sel' => (int) $id]);
+        if ($type === 'open_quote') {
+            $req = $this->db()->table('starttoo_open_quotes')->where('id', (int) $id)->value('request_id');
+            return $req ? route('admin.open-quotes', ['tab' => '전체', 'sel' => (int) $req]) : null;
         }
         // 중고거래 글 · 거래 채팅 메시지 → 게시물 · 작품 「중고거래」 탭의 그 글
         if ($type === 'used' || $type === 'used_message') {
@@ -739,6 +748,7 @@ class AdminModerationController extends AdminBaseController
             $sel = [
                 'id' => (int) $selRow->id,
                 'reason' => self::REASON_LABEL[$selRow->reason] ?? $selRow->reason,
+                'moneyNote' => $selRow->reason === 'deposit_unreturned' ? self::MONEY_NOTE : null,
                 'target' => $this->targetLabel($selRow->target_type, (string) $selRow->target_id),
                 'targetHref' => $this->targetHref($selRow->target_type, (string) $selRow->target_id),
                 'publicHref' => Ui::publicUrl($selRow->target_type, (string) $selRow->target_id),
@@ -809,6 +819,11 @@ class AdminModerationController extends AdminBaseController
         $report = $this->db()->table('starttoo_reports')->where('id', $id)->first();
         abort_unless($report, 404);
         if ($report->status !== 'pending') return back()->withErrors(['result' => '이미 처리된 신고예요.']);
+        // 오픈견적 요청 · 견적 신고는 M-OQ-01 에서만 처리한다(숨김 · 「신고 문제없음」 → 24시간 자동 숨김 해제가 거기서 맞춰진다)
+        if (in_array($report->target_type, ['open_request', 'open_quote'], true)) {
+            return redirect($this->targetHref($report->target_type, (string) $report->target_id) ?? route('admin.open-quotes'))
+                ->withErrors(['result' => '오픈견적 신고는 오픈견적 관리 화면에서 처리해 주세요.']);
+        }
         $dismiss = $data['result'] === '반려';
         $this->need($request, $dismiss ? 'report.dismiss' : 'report.hide');
         if (!$dismiss) $this->need($request, $data['penalty'] === '경고' ? 'report.warn' : 'report.suspend');

@@ -145,6 +145,12 @@ final class AdminUi
             return [
                 'artistReview' => $db->table('starttoo_artist_applications')->whereIn('status', ['submitted', 'reviewing'])->count(),
                 'reports' => $db->table('starttoo_reports')->where('status', 'pending')->count(),
+                // 직접 거래 예약 오늘 처리할 일(노쇼 확인 · 시술 확인 무응답 · 예약금 미반환)
+                'directCases' => \Illuminate\Support\Facades\Schema::connection($db->getName())->hasTable('starttoo_booking_cases')
+                    ? array_sum(app(\App\Services\Starttoo\BookingCases::class)->queueCounts()) : 0,
+                // F17 오픈견적 미처리 신고(요청 · 견적)
+                'openQuotes' => \Illuminate\Support\Facades\Schema::connection($db->getName())->hasTable('starttoo_open_requests')
+                    ? $db->table('starttoo_reports')->where('status', 'pending')->whereIn('target_type', ['open_request', 'open_quote'])->count() : 0,
                 // 미처리 상담 · 메시지 신고 + 채팅 감지 자동 건(같은 방 3회 이상)
                 'chats' => $db->table('starttoo_reports')->where('status', 'pending')->whereIn('target_type', ['consultation', 'message'])->count()
                     + (\Illuminate\Support\Facades\Schema::connection($db->getName())->hasTable('starttoo_chat_detection_cases')

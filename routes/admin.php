@@ -66,7 +66,23 @@ Route::prefix('admin')->name('admin.')->group(function () {
         Route::get('reports', [AdminModerationController::class, 'reports'])->name('reports');
         Route::post('reports/{id}/resolve', [AdminModerationController::class, 'resolveReport'])->whereNumber('id')->name('reports.resolve');
 
+        // 직접 거래 예약(결제 꺼짐): 오늘 처리할 일 · 예약 상세 · 노쇼 / 시술 확인 / 예약금 미반환 판정
+        Route::get('direct-bookings', [\App\Http\Controllers\Admin\AdminDirectBookingsController::class, 'index'])->name('direct-bookings');
+        Route::post('direct-bookings/cases/{id}/decide', [\App\Http\Controllers\Admin\AdminDirectBookingsController::class, 'decide'])->whereNumber('id')->name('direct-bookings.decide');
+        Route::post('direct-bookings/{id}/tool', [\App\Http\Controllers\Admin\AdminDirectBookingsController::class, 'tool'])->whereNumber('id')->name('direct-bookings.tool');
+        Route::post('direct-bookings/artists/{id}/cancel-sanction', [\App\Http\Controllers\Admin\AdminDirectBookingsController::class, 'artistCancel'])->whereNumber('id')->name('direct-bookings.artist-cancel');
+        Route::post('direct-bookings/customers/{id}/restrict', [\App\Http\Controllers\Admin\AdminDirectBookingsController::class, 'restrict'])->whereNumber('id')->name('direct-bookings.restrict');
+        Route::post('direct-bookings/restrictions/{id}/decide', [\App\Http\Controllers\Admin\AdminDirectBookingsController::class, 'restrictDecide'])->whereNumber('id')->name('direct-bookings.restrict-decide');
+        Route::post('direct-bookings/restrictions/{id}/lift', [\App\Http\Controllers\Admin\AdminDirectBookingsController::class, 'restrictLift'])->whereNumber('id')->name('direct-bookings.restrict-lift');
+
+        // F17 오픈견적(M-OQ-01): 목록 · 상세 · 원문 열람(사유 · 30분) · 조치
+        Route::get('open-quotes', [\App\Http\Controllers\Admin\AdminOpenQuotesController::class, 'index'])->name('open-quotes');
+        Route::post('open-quotes/{id}/open', [\App\Http\Controllers\Admin\AdminOpenQuotesController::class, 'open'])->whereNumber('id')->name('open-quotes.open');
+        Route::post('open-quotes/{id}/act', [\App\Http\Controllers\Admin\AdminOpenQuotesController::class, 'act'])->whereNumber('id')->name('open-quotes.act');
+
         // 예약 · 정산: 예약 · 결제 목록 · 예약 상세 · 규칙값 · 휴일(디자인 AdminPayments · AdminRsvDetail · AdminRules)
+        // 결제를 끈 동안(STARTTOO_PAYMENTS_ENABLED=false) 결제 · 정산 · 돈이 움직이는 도구(F13)는 막고 직접 거래 예약으로 보낸다
+        Route::middleware(\App\Http\Middleware\StarttooPaymentsOnly::class)->group(function () {
         Route::get('payments', [AdminReservationController::class, 'index'])->name('payments');
         Route::get('payments/export', [AdminReservationController::class, 'export'])->name('payments.export');
         // 예약 상세(사이드바 「예약 · 결제」가 켜지도록 payments.* 이름)
@@ -80,6 +96,7 @@ Route::prefix('admin')->name('admin.')->group(function () {
         Route::get('cases', [AdminReservationController::class, 'cases'])->name('cases');
         Route::post('cases/{id}/decide', [AdminReservationController::class, 'decideCase'])->whereNumber('id')->name('cases.decide');
         Route::post('cases/{id}/extend', [AdminReservationController::class, 'extendCase'])->whereNumber('id')->name('cases.extend');
+        });
         Route::get('rules', [AdminReservationController::class, 'rules'])->name('rules');
         Route::post('rules', [AdminReservationController::class, 'saveRules'])->name('rules.save');
         Route::post('rules/holidays', [AdminReservationController::class, 'addHoliday'])->name('rules.holidays.add');

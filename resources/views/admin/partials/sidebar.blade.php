@@ -8,6 +8,8 @@
       ['route' => 'admin.members', 'label' => '회원 관리', 'badge' => $new['members'] ?: null, 'icon' => '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2 21c1-4 4-6 7-6s6 2 7 6M17 11a3 3 0 1 0 0-6M22 20c-.6-2.6-2.2-4.2-4-4.8"/></svg>'],
       ['route' => 'admin.artist-review', 'label' => '아티스트 심사', 'badge' => $new['artistReview'] ?: null, 'icon' => '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 3v6c0 4.5-3.4 8.2-8 9-4.6-.8-8-4.5-8-9V6zM8.5 12l2.5 2.5 4.5-5"/></svg>'],
       ['route' => 'admin.contents', 'label' => '게시물 · 작품', 'badge' => $new['contents'] ?: null, 'icon' => '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4h18v16H3zM21 17l-5-5-9 8M9 10a2 2 0 1 0 0-.01"/></svg>'],
+      // F17 오픈견적(M-OQ-01): 배지 = 미처리 신고(요청 · 견적)
+      ['route' => 'admin.open-quotes', 'label' => '오픈견적', 'badge' => ($badges['openQuotes'] ?? 0) ?: null, 'icon' => '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11l18-8-8 18-2-8z"/></svg>'],
       ['route' => 'admin.reports', 'label' => '신고 · 차단', 'badge' => $new['reports'] ?: null, 'icon' => '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 21V4h11l-1 4 4 1H5"/></svg>'],
       // 중고거래 관리: 다른 대메뉴처럼 오늘 새로 올라온 판매 글 수(처리 대기는 대시보드 · 「검토 필요」 탭에서)
       ['route' => 'admin.used', 'label' => '중고거래 관리', 'badge' => ($new['used'] ?? 0) ?: null, 'icon' => '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h18l-2 13H5zM8 7V5a4 4 0 0 1 8 0v2"/></svg>'],
@@ -28,6 +30,8 @@
     // 예약 · 정산(디자인): 예약 · 결제, 규칙값 · 휴일. 오늘 처리할 일 · 정산 · 대사 · 판정 · 약관은 각 Phase 에서 추가
     ['label' => '예약 · 정산', 'items' => [
       ['route' => 'admin.payments', 'label' => '예약 · 결제', 'badge' => $new['payments'] ?: null, 'icon' => '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5h18v16H3zM3 10h18M8 3v4M16 3v4"/></svg>'],
+      // 결제를 끈 동안의 직접 거래 예약(오늘 처리할 일 = 노쇼 확인 · 시술 확인 무응답 · 예약금 미반환)
+      ['route' => 'admin.direct-bookings', 'label' => '직접 거래 예약', 'badge' => ($badges['directCases'] ?? 0) ?: null, 'icon' => '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 11l3 3 8-8M20 12v7H4V5h11"/></svg>'],
       ['route' => 'admin.cases', 'label' => '노쇼 · 분쟁 판정', 'badge' => ($badges['cases'] ?? 0) ?: null, 'icon' => '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v18M5 7h14M7 7l-3 7a3 3 0 0 0 6 0zM17 7l-3 7a3 3 0 0 0 6 0zM8 21h8"/></svg>'],
       ['route' => 'admin.rules', 'label' => '규칙값 · 휴일', 'badge' => null, 'icon' => '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M14 4v4M8 10v4M16 16v4"/></svg>'],
     ]],
@@ -41,9 +45,13 @@
       ['route' => 'admin.settings', 'label' => '설정 · 감사 로그', 'badge' => null, 'icon' => '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM4 12h2M18 12h2M12 4v2M12 18v2M6.3 6.3l1.4 1.4M16.3 16.3l1.4 1.4M6.3 17.7l1.4-1.4M16.3 7.7l1.4-1.4"/></svg>'],
     ]],
   ];
+  // 결제를 끈 동안(STARTTOO_PAYMENTS_ENABLED=false) 결제 · 정산 메뉴와 돈이 움직이는 도구는 숨긴다(F13). 켜면 다시 보인다
+  $paymentsOn = (bool) config('starttoo.payments_enabled', false);
+  $paymentOnly = ['admin.payments', 'admin.cases'];
   // 아직 만들지 않은 화면(라우트 없음)은 메뉴에서 뺀다
   foreach ($groups as $i => $g) {
-    $groups[$i]['items'] = array_values(array_filter($g['items'], fn ($m) => \Illuminate\Support\Facades\Route::has($m['route'])));
+    $groups[$i]['items'] = array_values(array_filter($g['items'], fn ($m) => \Illuminate\Support\Facades\Route::has($m['route'])
+      && ($paymentsOn || !in_array($m['route'], $paymentOnly, true))));
   }
   $groups = array_values(array_filter($groups, fn ($g) => $g['items']));
 @endphp

@@ -35,7 +35,9 @@ class Features
         'related' => ['관련 특집', 0, 0, null],
     ];
 
-    public const PLACEMENTS = ['discover' => '발견 캐러셀', 'feed' => '홈 피드 카드'];
+    /** 관리자가 고르는 배치. 발견 캐러셀(discover)은 앱 1.1.0 부터 없어 고르지 않는다(이전 앱 요청은 받아 준다: ALL_PLACEMENTS) */
+    public const PLACEMENTS = ['feed' => '홈 피드 카드'];
+    public const ALL_PLACEMENTS = ['discover', 'feed'];
 
     public const INVITE_LABELS = ['pending' => '대기', 'accepted' => '수락', 'declined' => '거절', 'expired' => '빠짐', 'withdrawn' => '빠짐', 'dropped' => '빠짐'];
 
@@ -60,7 +62,7 @@ class Features
      */
     public function listing(?int $viewer, array $in): array
     {
-        if (Validator::make($in, ['placement' => ['nullable', Rule::in(array_keys(self::PLACEMENTS))]])->fails()) {
+        if (Validator::make($in, ['placement' => ['nullable', Rule::in(self::ALL_PLACEMENTS)]])->fails()) {
             $this->fail(422, 'INVALID_FEATURE_FILTER', '특집 조회 조건을 확인해주세요.');
         }
         $placement = $in['placement'] ?? null;
@@ -471,7 +473,7 @@ class Features
         $v = $this->validMeta($in, null);
         return $this->db()->transaction(function () use ($v, $adminId) {
             $id = $this->db()->table('starttoo_features')->insertGetId([...$v, 'status' => 'draft', 'created_by' => $adminId,
-                'placements' => json_encode(['discover', 'feed']), 'created_at' => now(), 'updated_at' => now()]);
+                'placements' => json_encode(['feed']), 'created_at' => now(), 'updated_at' => now()]);
             $defaults = ['hero' => [], 'text' => ['body' => ''], 'artists' => ['title' => '이번 특집의 작가'], 'works' => ['title' => '작품', 'columns' => 2],
                 'button' => ['title' => '마음에 드는 작가가 있나요?', 'body' => '작품을 고르고 바로 상담을 남겨보세요.', 'label' => '상담 요청하기', 'action' => 'consult'],
                 'related' => ['title' => '다른 특집']];
@@ -497,7 +499,7 @@ class Features
             'subtitle' => ['nullable', 'string', 'max:120'], 'badge' => ['nullable', 'string', 'max:20'],
             'tags' => ['nullable', 'string', 'max:200'],
             'starts_at' => ['nullable', 'date'], 'ends_at' => ['nullable', 'date', 'after:starts_at'],
-            'placements' => ['nullable', 'array'], 'placements.*' => [Rule::in(array_keys(self::PLACEMENTS))],
+            'placements' => ['nullable', 'array'], 'placements.*' => [Rule::in(array_keys(self::PLACEMENTS))], // 관리자 저장은 지금 쓰는 자리만(조회는 ALL_PLACEMENTS)
         ];
         $validator = Validator::make($in, $rules, [
             'slug.regex' => '주소는 영문 소문자 · 숫자 · 하이픈(-)으로 써주세요.', 'slug.unique' => '이미 쓰는 주소예요.',

@@ -392,6 +392,8 @@ class Reservations
     public function prepare(int $viewer, int $quoteId, array $input): array
     {
         $this->assertPaymentsEnabled();
+        // TODO(결제 재개 전): 노쇼 예약 제한(Bookings 의 403 BOOKING_NOSHOW_RESTRICTED)을 이 결제 예약 경로에도 넣어야 한다.
+        // 지금은 결제를 꺼 둬 이 경로를 쓰지 않으므로 고치지 않는다(2026-12-15 5차 검토 메모).
         $this->assertConsents($input);
         $method = (string) ($input['method'] ?? '');
         if (!isset(self::METHODS[$method])) $this->fail(422, 'INVALID_METHOD', '결제 수단을 골라 주세요.');

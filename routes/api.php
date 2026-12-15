@@ -26,6 +26,7 @@ require __DIR__.'/starttoo_inquiries.php';
 require __DIR__.'/starttoo_app.php';
 require __DIR__.'/starttoo_videos.php';
 require __DIR__.'/starttoo_features.php';
+require __DIR__.'/starttoo_open_requests.php';
 
 Route::prefix('v1/projects/{projectCode}')
     ->where(['projectCode' => '[a-z][a-z0-9-]{1,49}'])

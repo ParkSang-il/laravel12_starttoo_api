@@ -53,7 +53,17 @@ class Notifications
     /** feature: 특집(variant = invite 작가에게 특집 제안(대상 = feature_invite 번호) · published 내 작품이 실린 특집 게시(대상 = feature 주소)). 목록에는 notices=10 을 보낸 앱에만 준다. */
     /** used_stale: 90일 넘게 「판매 중」인 내 중고거래 글 상태 확인(대상 = 글 번호). 목록에는 notices=11 을 보낸 앱에만 준다. */
     /** points: 적립금(variant = expire_soon · restored_expired · revoked, 대상 = 금액). 목록에는 notices=12 를 보낸 앱에만 준다. */
-    public const NOTICE_KINDS = ['artist_review', 'fit_result', 'report_result', 'sanction', 'ad_review', 'inquiry_answer', 'video', 'feature', 'used_stale', 'points'];
+    /**
+     * F17 오픈견적(대상 = 오픈견적 번호, 목록에는 notices=13 을 보낸 앱에만 준다). 받는 회원 자신이 actor(요청자 익명).
+     * open_quote(고객, 「오픈견적」 설정): variant = new_quote 새 견적 · closing 마감 1일 전 · closed 자동 마감 · admin_hide · admin_close · admin_photo ·
+     *   quote_hidden 받은 견적 하나를 운영이 숨김
+     * open_req_new(작가, 「새 오픈견적 요청」 설정): 내 상점 지역 새 요청
+     * open_artist(작가, 「오픈견적」 설정): variant = quote_hidden 운영이 내 견적 숨김 · reacted 고객이 내 견적에 반응(채팅방 열림) ·
+     *   request_hidden 견적을 보낸 요청을 운영이 숨김
+     */
+    public const OPEN_KINDS = ['open_quote', 'open_req_new', 'open_artist'];
+    public const NOTICE_KINDS = ['artist_review', 'fit_result', 'report_result', 'sanction', 'ad_review', 'inquiry_answer', 'video', 'feature', 'used_stale', 'points',
+        'open_quote', 'open_req_new', 'open_artist'];
 
     /**
      * 예약 알림(알림함 「예약 · 상담」 탭, 예약 알림 설정을 따른다). 대상 = 예약 번호.
@@ -68,7 +78,7 @@ class Notifications
     /** 이전 버전 앱이 모르는 알림 종류(notices=1을 보낸 앱에만 목록에 준다). */
     public const NEW_KINDS = ['artist_review', 'shop_news', 'fit_result', 'review_new', 'review_reply', 'comm_comment', 'comm_like', 'comm_reply',
         'booking_event', 'booking_remind', 'report_result', 'sanction', 'ad_review', 'inquiry_answer', 'video', 'feature',
-        'used_keyword', 'used_price', 'used_back', 'used_stale', 'points'];
+        'used_keyword', 'used_price', 'used_back', 'used_stale', 'points', 'open_quote', 'open_req_new', 'open_artist'];
 
     /**
      * Phase 5 알림(소셜 알림 설정을 따른다). 목록에는 notices=3 을 보낸 앱에만 준다.
@@ -89,14 +99,14 @@ class Notifications
      * 안내 알림. 소셜 알림 설정과 관계없이 보낸다(계정·심사 안내).
      * 호출부 트랜잭션이 커밋된 뒤 푸시 큐에 넣는다.
      */
-    public function notice(int $recipient, string $kind, string $type, string $target, string $variant): void
+    public function notice(int $recipient, string $kind, string $type, string $target, string $variant, bool $push = true): void
     {
         $eventKey = hash('sha256', json_encode([$recipient, $kind, $type, $target, $variant, (string) microtime(true), random_int(0, PHP_INT_MAX)], JSON_THROW_ON_ERROR));
         $id = $this->db()->table('starttoo_notifications')->insertGetId([
             'user_id' => $recipient, 'actor_id' => $recipient, 'kind' => $kind, 'target_type' => $type, 'target_id' => $target,
             'variant' => $variant, 'event_key' => $eventKey, 'created_at' => now(),
         ]);
-        if (!config('starttoo.push_enabled')) return;
+        if (!$push || !config('starttoo.push_enabled')) return;
         $this->db()->table('starttoo_push_outbox')->insertOrIgnore(['notification_id' => $id, 'created_at' => now()]);
         $outboxId = (int) $this->db()->table('starttoo_push_outbox')->where('notification_id', $id)->value('id');
         $this->db()->afterCommit(function () use ($outboxId) {
@@ -259,7 +269,7 @@ class Notifications
     {
         if (Validator::make($input, ['filter' => ['nullable', 'in:all,reservation,social,notice'], 'cursor' => ['nullable', 'string', 'max:512'],
             // 5: 운영 제재 안내(sanction)까지 처리하는 앱
-            'notices' => ['nullable', 'in:0,1,2,3,4,5,6,7,8,9,10,11,12']])->fails()) $this->fail(422, 'INVALID_NOTIFICATIONS', '알림 조회 조건을 확인해주세요.');
+            'notices' => ['nullable', 'integer', 'min:0', 'max:30']])->fails()) $this->fail(422, 'INVALID_NOTIFICATIONS', '알림 조회 조건을 확인해주세요.');
         $filter = $input['filter'] ?? 'all';
         // 안내 알림을 모르는 이전 앱은 목록 전체를 버리므로 notices=1을 보낸 앱에만 준다.
         // AI 결과 알림(fit_result)은 notices=2 를 보낸 앱에만 준다.
@@ -289,6 +299,12 @@ class Notifications
         if ($level < 11) $q->whereRaw("not (n.kind = 'sanction' and coalesce(n.variant, '') in ('used_ban', 'used_lift'))");
         // 적립금 알림(points)은 notices=12 를 보낸 앱에만 준다.
         if ($level < 12) $q->where('n.kind', '<>', 'points');
+        // 오픈견적 알림은 notices=13 을 보낸 앱에만 준다.
+        if ($level < 13) $q->whereNotIn('n.kind', self::OPEN_KINDS);
+        // 노쇼 예약 제한 · 해제(sanction · booking_restrict:일:회 / booking_lift)는 notices=14 부터(이전 앱은 「정지」로 보여 준다)
+        if ($level < 14) $q->whereRaw("not (n.kind = 'sanction' and coalesce(n.variant, '') like 'booking\\_%')");
+        // S1 적용 예정 · 철회 · 작가 노출 제한(booking_plan · booking_withdraw · exposure_*)은 notices=15 부터
+        if ($level < 15) $q->whereRaw("not (n.kind = 'sanction' and (coalesce(n.variant, '') like 'booking\\_plan%' or coalesce(n.variant, '') = 'booking_withdraw' or coalesce(n.variant, '') like 'exposure\\_%'))");
         if ($filter === 'reservation') $q->whereIn('n.kind', self::BOOKING_KINDS);
         elseif ($filter === 'notice') $notices ? $q->whereIn('n.kind', self::NOTICE_KINDS) : $q->whereRaw('1 = 0');
         elseif ($filter === 'social') $q->whereNotIn('n.kind', $notices ? [...self::NOTICE_KINDS, ...self::BOOKING_KINDS] : self::NEW_KINDS);

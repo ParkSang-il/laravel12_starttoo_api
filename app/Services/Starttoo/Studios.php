@@ -40,6 +40,8 @@ class Studios
             'works' => (int) ($counts->works ?? 0), 'designs' => (int) ($counts->designs ?? 0),
             'open_designs' => (int) ($counts->open_designs ?? 0),
             'new_consults' => app(Consultations::class)->newRequestCount($userId),
+            // F17 오픈견적: 내 지역 열린 요청 중 아직 견적을 안 보낸 수(스튜디오 관리 첫 칸 배지)
+            'open_requests' => app(OpenRequests::class)->newCount($userId),
         ], 'social' => $social, 'bookings' => app(Bookings::class)->dashboard($userId),
             // 2-14 「광고」 칸 주홍 점: 지금 노출 중인 내 광고가 있음
             'ads_running' => $this->db()->table('starttoo_ads')->where('artist_id', $userId)->whereNotNull('product')

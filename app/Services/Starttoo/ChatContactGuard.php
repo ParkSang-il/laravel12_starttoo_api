@@ -37,12 +37,7 @@ class ChatContactGuard
         if (trim($text) === '') return [];
         $kinds = [];
 
-        // 한글 숫자(공일공 …)를 숫자로 바꾼 사본. 숫자 · 한글 숫자 · 구분자가 7글자 이상 이어진 덩어리만 바꿔 일반 단어 오탐을 줄인다
-        $normalized = preg_replace_callback('/[0-9공영일이삼사오육륙칠팔구][0-9공영일이삼사오육륙칠팔구\s\-\.\)\(]{6,}/u',
-            fn ($m) => strtr($m[0], self::KOREAN_DIGITS), $text);
-        $digitRuns = [];
-        preg_match_all('/\d[\d\s\-\.\)\(]{6,}\d/u', $normalized, $runs);
-        foreach ($runs[0] as $run) $digitRuns[] = preg_replace('/\D/', '', $run);
+        $digitRuns = $this->digitRuns($text);
 
         // 휴대전화번호: 01X 로 시작하는 10~11자리
         foreach ($digitRuns as $d) {
@@ -81,6 +76,52 @@ class ChatContactGuard
             if (preg_match('/^@?[a-z][a-z0-9._]{3,29}$/i', $alone) && preg_match('/\d/', $alone)) $kinds[] = 'handle';
         }
         return array_values(array_unique($kinds));
+    }
+
+    /**
+     * 숫자 덩어리(구분자 제거). 한글 숫자(공일공 …)는 숫자로 바꾼다.
+     * 숫자 · 한글 숫자 · 구분자가 7글자 이상 이어진 덩어리만 바꿔 일반 단어 오탐을 줄인다.
+     */
+    private function digitRuns(string $text): array
+    {
+        $normalized = preg_replace_callback('/[0-9공영일이삼사오육륙칠팔구][0-9공영일이삼사오육륙칠팔구\s\-\.\)\(]{6,}/u',
+            fn ($m) => strtr($m[0], self::KOREAN_DIGITS), $text);
+        preg_match_all('/\d[\d\s\-\.\)\(]{6,}\d/u', $normalized, $runs);
+        return array_map(fn ($run) => preg_replace('/\D/', '', $run), $runs[0]);
+    }
+
+    public const PUBLIC_BLOCK_KINDS = ['phone' => '전화번호', 'messenger' => '메신저 아이디', 'email' => '이메일'];
+
+    /**
+     * 모두에게 보이는 글(오픈견적 요청 메모)에 적은 실제 연락처. 결제 설정 · 채팅 감지와 관계없이 항상 검사한다(2026-12-15 결정).
+     * 막는 것: 전화번호(휴대전화 · 일반전화 · 한글 숫자 섞기) · 메신저 아이디 · 오픈채팅 등 메신저 링크 · 이메일 주소.
+     * 「카톡으로 연락 원해요」「인스타에서 본 도안」처럼 메신저 이름만 있고 아이디가 없으면 막지 않는다(상시 안내 문구로 대신).
+     * 앱 oq_contact_guard.dart 와 같은 기준. 반환: 걸린 유형(phone · messenger · email), 없으면 빈 배열
+     */
+    public function publicContactKinds(?string $text): array
+    {
+        $text = (string) $text;
+        if (trim($text) === '') return [];
+        $kinds = [];
+        // 전화번호: 0으로 시작하는 9~11자리(휴대전화 01X · 02 · 031 · 070 등)
+        foreach ($this->digitRuns($text) as $d) {
+            if (preg_match('/^0\d{8,10}$/', $d)) { $kinds[] = 'phone'; break; }
+        }
+        // 메신저: 링크 · @아이디(이메일 제외) · 「아이디: abc」「아이디 abc12」 · 메신저 이름 바로 뒤 아이디(「카톡 abc12」「톡: abc」)
+        $msgr = '(카카오톡|카톡|톡|카카오|라인|line|텔레그램|텔레|telegram|tg|인스타그램|인스타|instagram|insta|디엠|dm|위챗|wechat|왓츠앱|whatsapp)';
+        if (preg_match('~(open\.kakao\.com|pf\.kakao\.com|qr\.kakao\.com|t\.me/|line\.me/|instagram\.com/|wa\.me/)~i', $text)
+            || preg_match('/(^|[^a-z0-9._%+\-])@[a-z0-9][a-z0-9._]{2,}/iu', $text)
+            || preg_match('/(아이디|아디|(^|[^a-z])id)\s*(는|은)?\s*[:：=]?\s*[a-z0-9][a-z0-9._\-]{2,}/iu', $text)
+            || preg_match('/'.$msgr.'\s*[:：=]\s*\S{3,}/iu', $text)
+            // 이름 바로 뒤 영문으로 시작하고 숫자 · 밑줄 · 점이 섞인 말(「라인 12cm」 같은 크기는 막지 않는다)
+            || preg_match('/'.$msgr.'\s*[a-z][a-z0-9]*[0-9._][a-z0-9._\-]*/iu', $text)) {
+            $kinds[] = 'messenger';
+        }
+        // 이메일 주소: 형식 + 「골뱅이 · (at) · 닷 · dot」 변형(「네이버 메일」 같은 말만으로는 막지 않는다)
+        if (preg_match('/[a-z0-9._%+\-]{2,}\s*(@|＠|골뱅이|\(at\)|\[at\])\s*[a-z0-9\-]+(\s*(\.|닷|dot|\(dot\))\s*[a-z]{2,})+/iu', $text)) {
+            $kinds[] = 'email';
+        }
+        return $kinds;
     }
 
     /**

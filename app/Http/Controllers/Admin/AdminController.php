@@ -33,11 +33,29 @@ class AdminController extends AdminBaseController
         $data = Cache::remember('starttoo:admin:dashboard', 300, fn () => $this->dashboardData());
 
         $badges = Ui::navBadges();
+        // 결제를 끈 동안(직접 거래): 오늘 처리할 일 = 노쇼 확인 · 시술 확인 무응답 · 예약금 미반환 · 오픈견적 신고
+        $cases = app(\App\Services\Starttoo\BookingCases::class);
+        $direct = $cases->queueCounts();
+        $todo = fn (string $tab = '오늘 처리할 일') => route('admin.direct-bookings', ['tab' => $tab]);
+        $paymentsOn = (bool) config('starttoo.payments_enabled', false);
+        // 오픈견적 미성년자 · 사진 · 개인정보 신고(목표 24시간): 미처리 건수 · 24시간 넘은 건수
+        $urgentOq = app(\App\Services\Starttoo\OpenRequests::class)->urgentReportCounts();
         $queue = [
+            ...($urgentOq['open'] > 0 ? [['label' => '오픈견적 미성년자 · 사진 · 개인정보 신고' . ($urgentOq['late'] > 0 ? " · 기한 지남 {$urgentOq['late']}건" : ''),
+                'count' => $urgentOq['open'] . '건', 'pill' => Ui::pill($urgentOq['late'] > 0 ? 'ink' : 'red'), 'href' => route('admin.open-quotes')]] : []),
+            ['label' => '노쇼 확인', 'count' => $direct['noshow'] . '건', 'pill' => Ui::pill('red'), 'href' => $todo()],
+            ['label' => '시술 완료 분쟁', 'count' => $direct['done_claim'] . '건', 'pill' => Ui::pill('amber'), 'href' => $todo()],
+            ...($paymentsOn ? [['label' => '예약금 미반환', 'count' => $direct['deposit'] . '건', 'pill' => Ui::pill('red'), 'href' => $todo()]] : []),
+            ['label' => '예약 제한 후보', 'count' => count($cases->noShowRestrictionQueue()) . '명', 'pill' => Ui::pill('amber'), 'href' => $todo()],
+            // S1: 소명 기한이 지나 운영자가 확정 · 철회할 차례인 제한(예약 제한 · 노출 제한)
+            ['label' => '제한 확정 대기', 'count' => count(array_filter($cases->plannedRestrictions(), fn ($r) => !$r['appeal_open'])) . '건', 'pill' => Ui::pill('red'), 'href' => $todo()],
+            ['label' => '작가 취소 누적', 'count' => count($cases->artistCancelQueue()) . '명', 'pill' => Ui::pill('amber'), 'href' => $todo()],
+            ['label' => '오픈견적 신고', 'count' => ($badges['openQuotes'] ?? 0) . '건', 'pill' => Ui::pill('red'), 'href' => route('admin.open-quotes')],
             ['label' => '아티스트 신청 심사', 'count' => $badges['artistReview'] . '건', 'pill' => Ui::pill('amber'), 'href' => route('admin.artist-review')],
             ['label' => '미처리 신고', 'count' => $badges['reports'] . '건', 'pill' => Ui::pill('red'), 'href' => route('admin.reports')],
             ['label' => '작가 광고 심사', 'count' => ($badges['adReview'] ?? 0) . '건', 'pill' => Ui::pill('amber'), 'href' => route('admin.ads', ['section' => '작가 광고 심사'])],
-            ['label' => '예약 변경 요청', 'count' => $data['changeRequests'] . '건', 'pill' => Ui::pill('amber'), 'href' => route('admin.payments', ['tab' => '변경 요청'])],
+            ['label' => '예약 변경 요청', 'count' => $data['changeRequests'] . '건', 'pill' => Ui::pill('amber'),
+                'href' => $paymentsOn ? route('admin.payments', ['tab' => '변경 요청']) : $todo('확정')],
             ['label' => '숨김 처리 콘텐츠 재검토', 'count' => $data['hidden'] . '건', 'pill' => Ui::pill('gray'), 'href' => route('admin.contents', ['state' => '숨김'])],
             ['label' => '오늘 AI 생성 실패', 'count' => ($badges['aiJobs'] ?? 0) . '건', 'pill' => Ui::pill('red'), 'href' => route('admin.ai-jobs', ['tab' => '실패'])],
             // 무빙: 오늘 변환 실패 · 신고로 검토 중(숨김)인 영상

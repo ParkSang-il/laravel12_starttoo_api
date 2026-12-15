@@ -23,4 +23,12 @@ Route::prefix('v1/projects/starttoo/bookings')->middleware([StarttooDatabase::cl
     }
     Route::post('{booking}/change/accept', [C::class, 'acceptChange'])->whereNumber('booking')->middleware('throttle:30,1,booking-change-accept');
     Route::post('{booking}/change/reject', [C::class, 'rejectChange'])->whereNumber('booking')->middleware('throttle:30,1,booking-change-reject');
+    // 직접 거래(12-15): 작가 확정 후 취소 · 「시술 받았어요」 · 노쇼 신고 · 노쇼 소명 · 예약금 미반환 신고
+    Route::post('{booking}/artist-cancel', [C::class, 'artistCancel'])->whereNumber('booking')->middleware('throttle:10,1,booking-artist-cancel');
+    Route::post('{booking}/done-claim', [C::class, 'doneClaim'])->whereNumber('booking')->middleware('throttle:10,1,booking-done-claim');
+    // 「시술 받았어요」에 작가 「아니에요」(「완료 맞아요」는 기존 complete)
+    Route::post('{booking}/done-claim/dispute', [C::class, 'doneDispute'])->whereNumber('booking')->middleware('throttle:10,1,booking-done-dispute');
+    Route::post('{booking}/no-show',[C::class, 'noShow'])->whereNumber('booking')->middleware('throttle:10,1,booking-no-show');
+    Route::post('{booking}/no-show/appeal', [C::class, 'appeal'])->whereNumber('booking')->middleware('throttle:10,1,booking-appeal');
+    Route::post('{booking}/deposit-report', [C::class, 'depositReport'])->whereNumber('booking')->middleware('throttle:10,1,booking-deposit');
 });

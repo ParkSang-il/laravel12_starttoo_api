@@ -91,6 +91,19 @@ class RuleValues
         'ops.two_person_approval' => ['제재 · 운영', '2인 승인 사용', false, '켜기/끄기', null],
         'ops.approval_threshold' => ['제재 · 운영', '2인 승인 기준 금액', 500000, '원', null],
         'ops.report_decide_days' => ['제재 · 운영', '신고 · 이의 판정 기한', 7, '영업일', 'SVC.REPORT'],
+
+        // F17 오픈견적(서비스 제15조의2)
+        'openq.close_days' => ['오픈견적', '자동 마감(올린 날부터)', 14, '일', 'SVC.OPENQ'],
+        'openq.extend_days' => ['오픈견적', '연장 1회', 14, '일', 'SVC.OPENQ'],
+        'openq.extend_max' => ['오픈견적', '연장 횟수 상한(0 = 무제한)', 0, '회', 'SVC.OPENQ'],        'openq.min_artists' => ['오픈견적', '지역 작가 수 안내 기준(미만이면 노란 안내)', 5, '명', null],
+        'openq.home_every' => ['오픈견적', '작가 홈 피드 카드 간격', 8, '게시물', null],
+        'openq.photo_keep_days' => ['오픈견적', '마감 뒤 사진 보관', 30, '일', 'PRIV.RETENTION'],
+        'openq.cap_enabled' => ['오픈견적', '고객당 진행 중 오픈견적 상한 사용', false, '켜기/끄기', null],
+        'openq.cap' => ['오픈견적', '고객당 진행 중 오픈견적 상한', 2, '개', null],
+
+        // 직접 거래(결제 꺼짐) 확인 기한(F15)
+        'direct.done_claim_days' => ['직접 거래', '「시술 받았어요」 작가 무응답 → 분쟁(운영 큐)', 7, '일', null],
+        'direct.noshow_appeal_days' => ['직접 거래', '고객 노쇼 신고 소명 기간', 3, '일', 'SVC.SANCTION'],
     ];
 
     /** 요청 안에서 같은 키를 여러 번 읽을 때 다시 조회하지 않는다 */

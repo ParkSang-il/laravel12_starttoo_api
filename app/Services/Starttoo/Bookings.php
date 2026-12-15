@@ -15,7 +15,8 @@ use Illuminate\Validation\Rule;
  * - 고객: 일정 변경 요청 · 취소 / 작가: 확정 · 거절 · 변경 수락·거절 · 시술 완료
  * - 규정(작가 설정, 요청 시점 값을 예약에 저장): 시술 N일 전까지 무료 변경·취소, 일정 변경 M회.
  *   N일 이내에는 일정 변경 불가(채팅으로 상의), 취소는 가능하지만 작가 환불 규정 안내.
- * - 시술일이 지나면 다음날 자동 완료(스케줄러). 완료되면 상담 건도 완료로 닫힌다.
+ * - 완료는 작가가 「시술 완료」를 눌렀을 때만(12-15: 자동 완료 없음). 시술 시각이 지난 확정 예약은 「시술 완료 대기」.
+ *   완료되면 상담 건도 완료로 닫히고, 리뷰는 완료된 예약만 쓸 수 있다.
  * - 상태가 바뀔 때마다 대화방에 안내 메시지(상대에게 푸시)를 남긴다.
  */
 class Bookings
@@ -34,6 +35,8 @@ class Bookings
         'other_artist' => '다른 작가와 진행해요',
         'rethink' => '도안을 다시 고민할래요',
         'other' => '기타',
+        // 작가가 확정한 예약을 취소(사유는 cancel_note)
+        'artist' => '작가 사정',
     ];
     private const WEEKDAYS = [1 => '월', 2 => '화', 3 => '수', 4 => '목', 5 => '금', 6 => '토', 7 => '일'];
 
@@ -206,6 +209,10 @@ class Bookings
             throw new HttpResponseException(response()->json(['code' => 'CONSENT_REQUIRED', 'missing' => 'agree_privacy_provide',
                 'message' => '작가에게 내 정보를 제공하는 데 동의해야 예약할 수 있어요. 앱을 최신 버전으로 업데이트해 주세요.'], 422));
         }
+        // 서비스 제40조 제2항: 인정된 노쇼가 1년 2회면 30일, 3회 이상이면 90일 예약 요청 제한
+        if ($until = app(BookingCases::class)->noShowRestrictedUntil($viewer)) {
+            $this->fail(403, 'BOOKING_NOSHOW_RESTRICTED', '노쇼가 확인돼 '.$until->format('n월 j일').'까지 예약을 요청할 수 없어요(서비스 이용약관 제40조).');
+        }
         $age = $this->ageCheck($viewer);
         $age['consent'] = json_encode($this->consentRecord((int) $room->artist_id), JSON_UNESCAPED_UNICODE);
         $id = $this->db()->transaction(function () use ($viewer, $room, $quote, $at, $input, $age) {
@@ -304,6 +311,11 @@ class Bookings
         }
         return $this->mutate($viewer, $id, 'customer', function ($b) use ($viewer, $input) {
             if (!in_array($b->status, self::ACTIVE, true)) $this->fail(409, 'BOOKING_STATE', '취소할 수 없는 예약이에요.');
+            // 시술 시각이 지났거나 노쇼 확인이 진행 중이면 앱에서 취소하지 않는다(노쇼 신고 회피 방지): 고객센터로
+            if (Carbon::parse($b->starts_at)->isPast() || $this->db()->table('starttoo_booking_cases')->where('booking_id', $b->id)->where('kind', 'noshow')
+                ->whereNotIn('status', ['accepted', 'rejected'])->exists()) {
+                $this->fail(409, 'BOOKING_CANCEL_CLOSED', '시술 시간이 지난 예약은 취소할 수 없어요. 문제가 있으면 고객센터로 알려주세요.');
+            }
             $held = in_array($b->status, self::HOLDING, true);
             $this->update($b, ['status' => 'cancelled', 'cancel_reason' => $input['reason'], 'cancelled_by' => 'customer', 'cancelled_at' => now(), 'change_starts_at' => null, 'change_by' => null]);
             $this->message($b, $viewer, '예약을 취소했어요 · '.$this->label(Carbon::parse($b->starts_at)), 'cancelled', $held ? 'consulting' : null);
@@ -311,6 +323,96 @@ class Bookings
     }
 
     // ── 아티스트 ─────────────────────────────────
+
+    /**
+     * 작가가 확정한 직접 거래 예약을 취소(사유 필수, 2026-12-15). 작가 제22조 작가 취소 집계(90일)에 들어간다.
+     * 예약금은 작가가 직접 돌려준다(작가 약관 제2조의2 제6항): 고객 채팅에 안내하고, 못 돌려받았으면 고객이 신고한다.
+     */
+    public function artistCancel(int $viewer, int $id, array $input): array
+    {
+        $note = trim((string) ($input['note'] ?? ''));
+        if (mb_strlen($note) < 2 || mb_strlen($note) > 300) $this->fail(422, 'INVALID_BOOKING', '취소 사유를 2~300자로 적어주세요.');
+        // 사유 종류(디자인 4-09 칩): 부상 · 질병 · 개인 사정 · 상점 사정 · 기타 → 「[종류] 내용」으로 남긴다
+        $kind = trim((string) ($input['reason'] ?? ''));
+        if ($kind !== '') {
+            if (!in_array($kind, ['부상 · 질병', '개인 사정', '상점 사정', '기타'], true)) $this->fail(422, 'INVALID_BOOKING', '취소 사유 종류를 골라주세요.');
+            $note = "[{$kind}] {$note}";
+        }
+        return $this->mutate($viewer, $id, 'artist', function ($b) use ($viewer, $note) {
+            if (!in_array($b->status, self::HOLDING, true)) $this->fail(409, 'BOOKING_STATE', '확정된 예약만 취소할 수 있어요. 확정 전 요청은 거절해 주세요.');
+            $this->update($b, ['status' => 'cancelled', 'cancel_reason' => 'artist', 'cancel_note' => $note, 'cancelled_by' => 'artist',
+                'cancelled_at' => now(), 'change_starts_at' => null, 'change_by' => null]);
+            $deposit = (int) $b->deposit > 0
+                ? "\n예약금 ".number_format((int) $b->deposit).'원은 작가가 직접 돌려줘요(작가 약관 제2조의2 제6항). 돌려받지 못했다면 채팅 메뉴의 작가 신고(예약금을 돌려주지 않아요)로 알려주세요.'
+                : '';
+            $this->message($b, $viewer, '작가가 예약을 취소했어요 · '.$this->label(Carbon::parse($b->starts_at))."\n사유: {$note}{$deposit}",
+                'artist_cancelled', 'consulting');
+        });
+    }
+
+    /**
+     * 작가 제22조 작가 취소 집계: 최근 N일 동안 작가가 확정 뒤 취소한 직접 거래 예약 + 결제 예약 작가 취소.
+     * 운영 철회로 정리된 예약(cancel_reason 없음)은 넣지 않는다.
+     */
+    public function artistCancelCount(int $artist, int $days = 90): int
+    {
+        $since = now()->subDays($days);
+        $direct = $this->db()->table('starttoo_bookings')->where('artist_id', $artist)->where('cancelled_by', 'artist')
+            ->where('cancel_reason', 'artist')->whereNotNull('confirmed_at')->where('cancelled_at', '>=', $since)->count();
+        $paid = $this->db()->table('starttoo_rsv_reservations')->where('artist_id', $artist)->where('status', 'cancelled_artist')
+            ->where('updated_at', '>=', $since)->count();
+        return $direct + $paid;
+    }
+
+    /** 다른 서비스(BookingCases)에서 예약 대화방에 안내를 남길 때 */
+    public function note(object $b, int $actor, string $body, string $event, ?string $caseStatus = null): void
+    {
+        $this->message($b, $actor, $body, $event, $caseStatus);
+    }
+
+    /** 운영 완료 처리(「시술 받았어요」 무응답 → 운영 큐): 작가 대신 완료 */
+    public function completeByOperator(int $id): void
+    {
+        $this->db()->transaction(function () use ($id) {
+            $b = $this->db()->table('starttoo_bookings')->where('id', $id)->lockForUpdate()->first();
+            if (!$b || !in_array($b->status, self::HOLDING, true)) throw new \InvalidArgumentException('확정된 예약만 완료 처리할 수 있어요.');
+            $this->finish($b, (int) $b->customer_id);
+        }, 3);
+    }
+
+    /** 운영 확정 취소(기획 F13): 진행 중인 예약을 운영이 취소한다. 작가 취소 집계(제22조)에는 넣지 않는다 */
+    public function cancelByOperator(int $id, string $memo): void
+    {
+        $this->db()->transaction(function () use ($id, $memo) {
+            $b = $this->db()->table('starttoo_bookings')->where('id', $id)->lockForUpdate()->first();
+            if (!$b || !in_array($b->status, self::ACTIVE, true)) throw new \InvalidArgumentException('진행 중인 예약만 취소할 수 있어요.');
+            $this->update($b, ['status' => 'cancelled', 'cancelled_by' => 'operator', 'cancel_note' => mb_substr($memo, 0, 300), 'cancelled_at' => now(),
+                'change_starts_at' => null, 'change_by' => null]);
+            // 안내 메시지는 양쪽에 보이고, 알림은 고객에게 간다(작가 이름으로 남김)
+            $this->message($b, (int) $b->artist_id, '운영팀이 예약을 취소했어요 · '.$this->label(Carbon::parse($b->starts_at)).' · '.$memo, 'cancelled', 'closed');
+        }, 3);
+    }
+
+    /** 운영 노쇼 취소: 노쇼로 끝난 예약을 확정 상태로 되돌린다(이후 시술 완료 · 「시술 받았어요」 가능) */
+    public function revertNoShow(int $id, int $actor, string $memo): void
+    {
+        $b = $this->db()->table('starttoo_bookings')->where('id', $id)->lockForUpdate()->first();
+        if (!$b || $b->status !== 'no_show') throw new \InvalidArgumentException('노쇼로 처리된 예약이 아니에요.');
+        $this->update($b, ['status' => 'confirmed']);
+        $this->message($b, $actor, '운영팀이 노쇼 처리를 취소했어요 · '.$memo, 'case_rejected');
+    }
+
+    /** 운영 노쇼 인정: 예약을 노쇼로 끝낸다(서비스 제40조 제2항 집계) */
+    public function markNoShow(int $id, int $actor): void
+    {
+        $b = $this->db()->table('starttoo_bookings')->where('id', $id)->lockForUpdate()->first();
+        if (!$b || !in_array($b->status, self::HOLDING, true)) return;
+        $this->update($b, ['status' => 'no_show', 'change_starts_at' => null, 'change_by' => null]);
+        // 같은 예약의 「시술 받았어요」 확인 건은 노쇼 인정으로 닫는다
+        $this->db()->table('starttoo_booking_cases')->where('booking_id', $b->id)->where('kind', 'done_claim')->whereIn('status', ['waiting', 'escalated'])
+            ->update(['status' => 'rejected', 'decided_at' => now(), 'decision_memo' => '노쇼 인정으로 종료', 'updated_at' => now()]);
+        $this->message($b, $actor, '고객 노쇼로 처리됐어요 · '.$this->label(Carbon::parse($b->starts_at)), 'no_show', 'closed');
+    }
 
     /** 4-06 확정. 같은 시간의 다른 요청은 자동 거절된다. */
     public function confirm(int $viewer, int $id): array
@@ -420,6 +522,9 @@ class Bookings
     {
         $this->update($b, ['status' => 'completed', 'completed_at' => now(), 'change_starts_at' => null, 'change_by' => null]);
         $this->message($b, $actor, '시술이 완료됐어요. 이용해주셔서 감사해요!', 'completed', 'completed');
+        // 「시술 받았어요」 요청이 있었으면 끝난 것으로
+        $this->db()->table('starttoo_booking_cases')->where('booking_id', $b->id)->where('kind', 'done_claim')->whereIn('status', ['waiting', 'escalated'])
+            ->update(['status' => 'completed', 'decided_at' => now(), 'updated_at' => now()]);
     }
 
     /**
@@ -449,20 +554,12 @@ class Bookings
     }
 
     /**
-     * 스케줄러(매시): 시술일이 지난 확정 예약 → 다음날 자동 완료, 시간이 지난 확정 대기 요청 → 만료.
+     * 스케줄러(매시): 시간이 지난 확정 대기 요청 → 만료.
+     * 확정 예약은 자동 완료하지 않는다(12-15). 시술 시각이 지나면 작가가 「시술 완료」를 누를 때까지 「시술 완료 대기」.
      */
     public function sweep(): array
     {
-        $done = 0;
         $expired = 0;
-        foreach ($this->db()->table('starttoo_bookings')->whereIn('status', self::HOLDING)->where('starts_at', '<', today())->pluck('id') as $id) {
-            $this->db()->transaction(function () use ($id, &$done) {
-                $b = $this->db()->table('starttoo_bookings')->where('id', $id)->lockForUpdate()->first();
-                if (!$b || !in_array($b->status, self::HOLDING, true)) return;
-                $this->finish($b, (int) $b->artist_id);
-                $done++;
-            }, 3);
-        }
         foreach ($this->db()->table('starttoo_bookings')->where('status', 'pending')->where('starts_at', '<', now())
             ->where(fn ($q) => $q->whereNull('change_starts_at')->orWhere('change_starts_at', '<', now()))->pluck('id') as $id) {
             $this->db()->transaction(function () use ($id, &$expired) {
@@ -473,7 +570,7 @@ class Bookings
                 $expired++;
             }, 3);
         }
-        return compact('done', 'expired');
+        return compact('expired');
     }
 
     // ── 조회 ─────────────────────────────────────
@@ -485,20 +582,20 @@ class Bookings
     public function list(int $viewer, array $input): array
     {
         if (Validator::make($input, ['role' => ['required', Rule::in(['customer', 'artist'])],
-            'tab' => ['nullable', Rule::in(['upcoming', 'past', 'cancelled', 'action', 'confirmed', 'all'])],
+            'tab' => ['nullable', Rule::in(['upcoming', 'past', 'cancelled', 'action', 'check', 'confirmed', 'all'])],
             'page' => ['nullable', 'integer', 'min:1']])->fails()) $this->fail(422, 'INVALID_BOOKING', '목록 조건을 확인해주세요.');
         $role = $input['role'];
         $tab = $input['tab'] ?? ($role === 'artist' ? 'action' : 'upcoming');
         if ($role === 'artist') $this->assertArtist($viewer);
         $page = (int) ($input['page'] ?? 1);
         $q = $this->scoped($viewer, $role, $tab);
-        $asc = in_array($tab, ['upcoming', 'action', 'confirmed'], true);
+        $asc = in_array($tab, ['upcoming', 'action', 'check', 'confirmed'], true);
         $rows = $q->orderBy('starts_at', $asc ? 'asc' : 'desc')->orderByDesc('id')->offset(($page - 1) * 20)->limit(21)->get();
         $counts = [];
-        foreach ($role === 'artist' ? ['action', 'confirmed', 'cancelled', 'all'] : ['upcoming', 'past', 'cancelled'] as $t) {
+        foreach ($role === 'artist' ? ['action', 'check', 'confirmed', 'cancelled', 'all'] : ['upcoming', 'past', 'cancelled'] as $t) {
             $counts[$t] = $this->scoped($viewer, $role, $t)->count();
         }
-        return ['items' => $rows->take(20)->map(fn ($b) => $this->format($b, $viewer))->values()->all(),
+        return ['items' => $this->formatMany($rows->take(20), $viewer),
             'has_more' => $rows->count() > 20, 'page' => $page, 'counts' => $counts];
     }
 
@@ -508,10 +605,14 @@ class Bookings
         match ($tab) {
             'upcoming' => $q->whereIn('status', self::ACTIVE),
             'past' => $q->where('status', 'completed'),
-            'cancelled' => $q->whereIn('status', ['cancelled', 'rejected', 'expired']),
+            'cancelled' => $q->whereIn('status', ['cancelled', 'rejected', 'expired', 'no_show']),
             // 작가가 처리할 것: 확정 대기 · 고객 변경 요청(작가가 낸 제안은 고객 응답 대기라 뺀다)
             'action' => $q->whereIn('status', ['pending', 'change_requested'])
                 ->where(fn ($w) => $w->whereNull('change_by')->orWhere('change_by', '<>', 'artist')),
+            // 4-08 「확인 필요」: 처리할 요청 + 시술 시각이 지난 확정 예약(시술 완료 · 노쇼 신고 · 「시술 받았어요」 응답 · 노쇼 소명 대기)
+            'check' => $q->where(fn ($w) => $w->where(fn ($a) => $a->whereIn('status', ['pending', 'change_requested'])
+                    ->where(fn ($x) => $x->whereNull('change_by')->orWhere('change_by', '<>', 'artist')))
+                ->orWhere(fn ($p) => $p->whereIn('status', self::HOLDING)->where('starts_at', '<=', now()))),
             'confirmed' => $q->where('status', 'confirmed'),
             default => null,
         };
@@ -563,7 +664,7 @@ class Bookings
             ->whereBetween('starts_at', [$d, $d->copy()->endOfDay()])->orderBy('starts_at')->get();
         $held = $rows->filter(fn ($b) => in_array($b->status, [...self::HOLDING, 'completed'], true))->map(fn ($b) => Carbon::parse($b->starts_at)->format('H:i'))->all();
         $open = $closed || $d->lessThan(today()->addDay()) ? [] : array_values(array_diff($s['start_times'], $held));
-        return ['date' => $date, 'closed' => $closed, 'bookings' => $rows->map(fn ($b) => $this->format($b, $viewer))->values()->all(), 'open_times' => $open];
+        return ['date' => $date, 'closed' => $closed, 'bookings' => $this->formatMany($rows, $viewer), 'open_times' => $open];
     }
 
     /** 새 결제 예약 중 이번 달 예약 수에 넣는 상태 */
@@ -761,7 +862,14 @@ class Bookings
         }
     }
 
-    public function format(object $b, int $viewer): array
+    /** 목록용: 확인 건을 한 번에 읽어 예약마다 조회하지 않는다 */
+    private function formatMany($rows, int $viewer): array
+    {
+        $cases = app(BookingCases::class)->casesFor(collect($rows)->pluck('id')->all());
+        return collect($rows)->map(fn ($b) => $this->format($b, $viewer, $cases->get($b->id, collect())))->values()->all();
+    }
+
+    public function format(object $b, int $viewer, ?\Illuminate\Support\Collection $cases = null): array
     {
         $asArtist = (int) $b->artist_id === $viewer;
         $otherId = $asArtist ? (int) $b->customer_id : (int) $b->artist_id;
@@ -794,11 +902,18 @@ class Bookings
                 && (($b->change_by ?? 'customer') === 'artist' ? !$asArtist : $asArtist),
             'can_propose' => $asArtist && in_array($b->status, ['pending', 'confirmed'], true) && !$b->change_starts_at && $at->isFuture(),
             'can_change' => !$asArtist && $b->status === 'confirmed' && (int) $b->change_count < $maxChanges && $daysLeft >= $freeDays,
-            'can_cancel' => !$asArtist && $active,
+            'can_cancel' => !$asArtist && $active && $at->isFuture(),
             // 작가 규정: 시술 N일 전까지 무료 변경·취소(예약금 결제는 Phase 6)
             'free_cancel' => $daysLeft >= $freeDays,
             'can_complete' => $asArtist && in_array($b->status, self::HOLDING, true)
                 && ($at->isPast() || config('starttoo.booking_complete_anytime', false)),
+            // 시술 시각이 지난 확정 예약: 작가가 「시술 완료」를 누르기 전(자동 완료 없음)
+            'awaiting_complete' => in_array($b->status, self::HOLDING, true) && $at->isPast(),
+            // 작가의 확정 후 취소(사유 필수) · 취소 사유
+            'can_artist_cancel' => $asArtist && in_array($b->status, self::HOLDING, true),
+            'cancel_note' => $b->cancel_note ?? null,
+            // 직접 거래 확인 건(「시술 받았어요」 · 노쇼 신고 · 예약금 미반환 신고)과 지금 할 수 있는 것
+            ...app(BookingCases::class)->forBooking($b, $asArtist, $cases),
             'subject' => $b->subject, 'total' => (int) $b->total, 'deposit' => (int) $b->deposit, 'duration' => $b->duration,
             // 예약한 견적의 취소 · 환불 기준(기존 견적에는 없을 수 있다)
             ...$this->quoteTerms((int) $b->quote_id),

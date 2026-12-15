@@ -15,16 +15,17 @@ class Reports
         if (is_string($input['details'] ?? null)) $input['details'] = trim($input['details']);
         $validator = Validator::make($input, [
             // reservation: 결제 예약 신고(C-RPT-01 시술 불만 등). 판정 전까지 그 예약의 정산 지급이 보류된다(Payouts::gate)
-            'target_type' => ['required', Rule::in(['user', 'artwork', 'post', 'comment', 'post_comment', 'message', 'consultation', 'review', 'community', 'community_comment', 'used', 'used_message', 'reservation'])], 'target_id' => ['required', 'string', 'max:36'],
+            'target_type' => ['required', Rule::in(['user', 'artwork', 'post', 'comment', 'post_comment', 'message', 'consultation', 'review', 'community', 'community_comment', 'used', 'used_message', 'reservation', 'open_request', 'open_quote'])], 'target_id' => ['required', 'string', 'max:36'],
             // child: 아동 · 청소년 안전(미성년자 성적 콘텐츠 · 착취 · 미성년자 시술 등) — Google Play 아동 안전 표준(CSAE)
             // banned_item: 중고거래 금지 품목(중고거래 글에서만). 사기 · 미입금 · 미발송은 fraud 로 받는다.
-            'reason' => ['required', Rule::in(['spam', 'harassment', 'sexual', 'child', 'violence', 'illegal', 'rights', 'fraud', 'privacy', 'other', 'banned_item'])],
+            'reason' => ['required', Rule::in(['spam', 'harassment', 'sexual', 'child', 'violence', 'illegal', 'rights', 'fraud', 'privacy', 'other', 'banned_item', 'deposit_unreturned'])],
             'details' => ['required_if:reason,other', 'nullable', 'string', 'max:1000'], 'request_key' => ['required', 'uuid'],
         ]);
         if ($validator->fails()) $this->fail(422, 'INVALID_REPORT', '신고 대상·사유와 내용을 확인해주세요.');
         $input = $validator->validated();
         $type = $input['target_type'];
-        $numeric = ['user', 'comment', 'post_comment', 'message', 'consultation', 'review', 'community', 'community_comment', 'used', 'used_message', 'reservation'];
+        $numeric = ['user', 'comment', 'post_comment', 'message', 'consultation', 'review', 'community', 'community_comment', 'used', 'used_message', 'reservation',
+            'open_request', 'open_quote'];
         if ($input['reason'] === 'banned_item' && $type !== 'used') $this->fail(422, 'INVALID_REPORT', '신고 사유를 확인해주세요.');
         if ((in_array($type, $numeric, true) && (!ctype_digit($input['target_id']) || (int) $input['target_id'] < 1))
             || (in_array($type, ['artwork', 'post'], true) && Validator::make(['id' => $input['target_id']], ['id' => ['uuid']])->fails())) {
@@ -57,6 +58,8 @@ class Reports
             if (!$rsv || ((int) $rsv->customer_id !== $viewer && (int) $rsv->artist_id !== $viewer)) $this->fail(404, 'RESERVATION_NOT_FOUND', '예약을 찾을 수 없어요.');
         }
         $subject = match ($type) {
+            // F17 오픈견적: 요청은 볼 수 있는 작가가(대상 = 고객) · 견적은 그 요청의 고객이(대상 = 작가) 신고한다
+            'open_request', 'open_quote' => app(OpenRequests::class)->reportSubject($viewer, $type, (int) $input['target_id']),
             'reservation' => (int) $rsv->customer_id === $viewer ? (int) $rsv->artist_id : (int) $rsv->customer_id,
             'message', 'used_message' => $message->sender_id,
             'used' => $db->table('starttoo_used_items')->where('id', $input['target_id'])->where('moderation_hidden', false)->value('user_id'),
@@ -75,7 +78,11 @@ class Reports
         if ($subject === null) $this->fail(404, 'ARTWORK_NOT_FOUND', '작품을 찾을 수 없어요.');
         $subject = (int) $subject;
         if ($subject === $viewer) $this->fail(422, 'CANNOT_REPORT_SELF', '본인이나 본인의 작품은 신고할 수 없어요.');
-        $hash = hash('sha256', json_encode(['report', $type, $input['target_id'], $input['reason'], $input['details'] ?? ''], JSON_THROW_ON_ERROR));
+        // 「예약금을 돌려주지 않아요」: 대상이 작가이고, 신고자가 그 작가와 직접 거래 예약을 한 고객일 때만
+        if ($input['reason'] === 'deposit_unreturned' && !$db->table('starttoo_bookings')->where('customer_id', $viewer)->where('artist_id', $subject)->exists()) {
+            $this->fail(422, 'INVALID_REPORT', '예약금 미반환은 그 작가와 예약한 고객만 신고할 수 있어요.');
+        }
+        $hash =hash('sha256', json_encode(['report', $type, $input['target_id'], $input['reason'], $input['details'] ?? ''], JSON_THROW_ON_ERROR));
         return $db->transaction(function () use ($db, $token, $sessions, $artworks, $viewer, $subject, $input, $type, $hash, $room, $rsv) {
             $db->table('starttoo_users')->whereIn('id', [$viewer, $subject])->orderBy('id')->lockForUpdate()->get();
             $artworks->ready($token, $sessions);
@@ -96,6 +103,14 @@ class Reports
                 $snapshot = ['id' => (int) $rsv->id, 'status' => $rsv->status, 'pay_type' => $rsv->pay_type, 'total' => (int) $rsv->total,
                     'starts_at' => (string) $rsv->starts_at, 'customer_id' => (int) $rsv->customer_id, 'artist_id' => (int) $rsv->artist_id,
                     'by' => (int) $rsv->customer_id === $viewer ? 'customer' : 'artist', 'author_id' => $subject];
+            } elseif ($type === 'open_request') {
+                $req = $db->table('starttoo_open_requests')->where('id', $input['target_id'])->first();
+                $snapshot = ['id' => (int) $req->id, 'kind' => $req->kind, 'region' => $req->region, 'memo' => $req->memo,
+                    'ref_images' => $req->ref_images, 'body_images' => $req->body_images, 'author_id' => $subject];
+            } elseif ($type === 'open_quote') {
+                $oq = $db->table('starttoo_open_quotes')->where('id', $input['target_id'])->first();
+                $snapshot = ['id' => (int) $oq->id, 'request_id' => (int) $oq->request_id, 'version' => (int) $oq->version, 'total' => (int) $oq->total,
+                    'deposit' => (int) $oq->deposit, 'message' => $oq->message, 'cancel_terms' => $oq->cancel_terms, 'author_id' => $subject];
             } elseif ($type === 'review') {
                 $review = $db->table('starttoo_reviews')->where('id', $input['target_id'])->lockForUpdate()->first();
                 if (!$review || $review->moderation_hidden) $this->fail(404, 'REVIEW_NOT_FOUND', '리뷰를 찾을 수 없어요.');
@@ -262,7 +277,8 @@ class Reports
             'post_comment' => 'starttoo_post_comments', 'message' => 'starttoo_messages', 'consultation' => 'starttoo_consultations',
             'review' => 'starttoo_reviews', 'community' => 'starttoo_community_posts',
             'community_comment' => 'starttoo_community_comments', 'used' => 'starttoo_used_items',
-            'used_message' => 'starttoo_used_messages', 'reservation' => 'starttoo_rsv_reservations', default => 'starttoo_artworks' };
+            'used_message' => 'starttoo_used_messages', 'reservation' => 'starttoo_rsv_reservations',
+            'open_request' => 'starttoo_open_requests', 'open_quote' => 'starttoo_open_quotes', default => 'starttoo_artworks' };
     }
 
     /**
@@ -271,7 +287,9 @@ class Reports
      */
     private function autoHide(string $type, string $targetId): void
     {
-        if (in_array($type, ['user', 'consultation', 'reservation'], true)) return;
+        // 오픈견적 요청 · 견적: 신고로 바로 숨기지 않는다(결정 S2). M-OQ-01 「신고 있음」에서 운영이 판단해 숨긴다.
+        // 미성년자 · 사진 · 개인정보 신고만 24시간 안에 처리되지 않으면 OpenRequests::sweep 이 자동 숨김(작가 쪽만)
+        if (in_array($type, ['user', 'consultation', 'reservation', 'open_request', 'open_quote'], true)) return;
         // 무빙(동영상) 게시물은 콘솔 설정과 관계없이 기준(기본 3건)에 닿으면 검토 중(held)으로 숨긴다(기획서 「검수 · 정책」)
         $video = app(Videos::class)->isVideoTarget($type, $targetId);
         if (!$video && !app(Settings::class)->bool('report_auto_hide')) return;

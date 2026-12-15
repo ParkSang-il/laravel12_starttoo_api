@@ -154,6 +154,66 @@ class Consultations
             'message' => $this->format($this->db()->table('starttoo_messages')->where('id', $messageId)->first(), $viewer)];
     }
 
+    /**
+     * F17 오픈견적 반응(「이 견적으로 예약」 · 「문의하기」): 그 작가와의 대화방을 열고(있으면 그 방) 요청서와 견적을 붙인다.
+     * 견적은 방의 최신 견적이 되고, 방에 있던 이전 유효 견적은 대체(superseded) 처리한다(Q6).
+     * 진행 중인 건이 상담 단계(OPEN)면 그 건에 붙이고, 예약 중이면 막는다. 호출부 트랜잭션 안에서 부른다.
+     * $req: open_request_id · body_part · size · budget · preferred_time · memo · images
+     * $q: subject · items · total · deposit · duration · cancel_terms · deposit_method · deposit_method_note · valid_until · memo
+     * @return array{consultation_id:int, case_id:int, quote_id:int}
+     */
+    public function attachOpenQuote(int $customer, int $artist, array $req, array $q): array
+    {
+        // 작가가 먼저 견적을 보냈으므로 상담 접수 상태(consult_status)는 보지 않는다
+        $reason = $this->blockReason($customer, $artist);
+        if ($reason !== null && $reason !== 'CONSULT_CLOSED') $this->fail(403, $reason, $this->reasonMessage($reason));
+        $now = now();
+        $this->db()->table('starttoo_consultations')->insertOrIgnore([
+            'customer_id' => $customer, 'artist_id' => $artist, 'status' => 'requested', 'created_at' => $now, 'updated_at' => $now,
+        ]);
+        $room = $this->db()->table('starttoo_consultations')->where('customer_id', $customer)->where('artist_id', $artist)->lockForUpdate()->first();
+        $case = $this->activeCase($room, true);
+        if ($case && !in_array($case->status, self::OPEN, true)) {
+            throw new HttpResponseException(response()->json(['code' => 'OPEN_QUOTE_ROOM_BUSY',
+                'message' => '이 작가와 진행 중인 예약이 있어요. 채팅에서 이어가 주세요.', 'consultation_id' => (int) $room->id], 409));
+        }
+        if ($this->db()->table('starttoo_quotes as q')->join('starttoo_rsv_reservations as r', 'r.id', '=', 'q.reservation_id')
+            ->where('q.consultation_id', $room->id)->whereNull('q.superseded_at')
+            ->whereNotIn('r.status', ReservationStates::TERMINAL)->exists()) {
+            $this->fail(409, 'QUOTE_RESERVED', '이 작가와 결제가 진행 중인 견적이 있어요. 채팅에서 이어가 주세요.');
+        }
+        if (!$case) {
+            $caseId = $this->db()->table('starttoo_consultation_cases')->insertGetId([
+                'consultation_id' => $room->id, 'customer_id' => $customer, 'artist_id' => $artist,
+                'status' => 'requested', 'created_at' => $now, 'updated_at' => $now,
+            ]);
+            $this->db()->table('starttoo_consultations')->where('id', $room->id)->update(['current_case_id' => $caseId, 'status' => 'requested']);
+            $room->current_case_id = $caseId;
+            $room->status = 'requested';
+        } else {
+            $caseId = (int) $case->id;
+        }
+        $requestId = $this->db()->table('starttoo_consultation_requests')->insertGetId([
+            'consultation_id' => $room->id, 'case_id' => $caseId, 'open_request_id' => $req['open_request_id'],
+            'body_part' => $req['body_part'], 'size' => $req['size'], 'budget' => $req['budget'] ?: null,
+            'preferred_time' => $req['preferred_time'] ?: null, 'memo' => $req['memo'] ?: null, 'created_at' => $now,
+        ]);
+        $this->insertMessage($room, $customer, null, 'request', null,
+            ['request_id' => $requestId, 'case_id' => $caseId, 'images' => array_values($req['images']), 'open_request_id' => $req['open_request_id']]);
+        $version = (int) $this->db()->table('starttoo_quotes')->where('consultation_id', $room->id)->max('version') + 1;
+        $this->db()->table('starttoo_quotes')->where('consultation_id', $room->id)->whereNull('superseded_at')->update(['superseded_at' => $now]);
+        $quoteId = $this->db()->table('starttoo_quotes')->insertGetId([
+            'consultation_id' => $room->id, 'case_id' => $caseId, 'version' => $version, 'subject' => $q['subject'],
+            'items' => $q['items'], 'total' => $q['total'], 'deposit' => $q['deposit'], 'duration' => $q['duration'] ?: null,
+            'includes' => null, 'memo' => $q['memo'] ?: null, 'cancel_terms' => $q['cancel_terms'],
+            'deposit_method' => $q['deposit_method'], 'deposit_method_note' => $q['deposit_method_note'],
+            'valid_until' => $q['valid_until'], 'created_at' => $now,
+        ]);
+        $this->insertMessage($room, $artist, null, 'quote', null, ['quote_id' => $quoteId, 'case_id' => $caseId, 'open_request_id' => $req['open_request_id']]);
+        $this->setCaseStatus($room, 'quoted');
+        return ['consultation_id' => (int) $room->id, 'case_id' => $caseId, 'quote_id' => (int) $quoteId];
+    }
+
     // ── 메시지 ───────────────────────────────────
 
     /** 3-03 메시지 보내기. client_id가 같으면 한 건만 저장하고 같은 메시지를 돌려준다. */

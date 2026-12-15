@@ -293,17 +293,27 @@ Artisan::command('starttoo:cases-check {--fix} {--user=}', function () {
     });
 })->purpose('상담 건 점검(개인정보 없이 숫자만)');
 
-// Phase 4: 시술일 지난 확정 예약 → 자동 완료, 시간 지난 확정 대기 → 만료
+// Phase 4: 시간 지난 확정 대기 → 만료(확정 예약 자동 완료는 12-15에 없앰: 작가 「시술 완료」로만)
 Artisan::command('starttoo:bookings-sweep', function () {
     $r = app(ProjectDatabase::class)->run('starttoo', fn () => app(\App\Services\Starttoo\Bookings::class)->sweep());
     // 24시간 안으로 다가온 확정 예약 리마인더(고객 · 작가)
     $sent = app(ProjectDatabase::class)->run('starttoo', fn () => app(\App\Services\Starttoo\Bookings::class)->remind());
     // 운영 콘솔 기간 정지가 끝난 회원 풀기(로그인하지 않은 회원도 공개 목록에 다시 보이게)
     $lifted = app(ProjectDatabase::class)->run('starttoo', fn () => app(\App\Services\Starttoo\Sanctions::class)->liftExpired());
-    $this->info("자동 완료 {$r['done']}건 · 만료 {$r['expired']}건 · 리마인더 {$sent}건 · 정지 해제 {$lifted}명");
+    // 직접 거래 확인 건: 「시술 받았어요」 무응답 → 운영 큐, 노쇼 소명 기한 지남 → 인정
+    $c = app(ProjectDatabase::class)->run('starttoo', fn () => app(\App\Services\Starttoo\BookingCases::class)->sweep());
+    $this->info("만료 {$r['expired']}건 · 리마인더 {$sent}건 · 정지 해제 {$lifted}명 · 시술 확인 운영 큐 {$c['escalated']}건 · 노쇼 인정 {$c['accepted']}건");
     return 0;
-})->purpose('예약 자동 완료·만료 · 리마인더 · 정지 기간 끝난 회원 해제');
+})->purpose('예약 요청 만료 · 리마인더 · 정지 기간 끝난 회원 해제');
 \Illuminate\Support\Facades\Schedule::command('starttoo:bookings-sweep')->hourly()->withoutOverlapping();
+
+// F17 오픈견적: 마감 1일 전 알림 · 자동 마감 · 마감 N일 뒤 사진 삭제(채팅방에 붙은 요청서 사진은 보관) · 미성년자 · 얼굴 사진 신고 24시간 미처리 자동 숨김
+Artisan::command('starttoo:open-requests-sweep', function () {
+    $r = app(ProjectDatabase::class)->run('starttoo', fn () => app(\App\Services\Starttoo\OpenRequests::class)->sweep());
+    $this->info("마감 알림 {$r['reminded']}건 · 자동 마감 {$r['closed']}건 · 사진 삭제 {$r['purged']}건 · 긴급 신고 자동 숨김 {$r['autoHidden']}건");
+    return 0;
+})->purpose('오픈견적 마감 알림 · 자동 마감 · 사진 삭제');
+\Illuminate\Support\Facades\Schedule::command('starttoo:open-requests-sweep')->hourly()->withoutOverlapping(30);
 
 // MY 「공지사항」 관리
 // 목록) php artisan starttoo:announce
