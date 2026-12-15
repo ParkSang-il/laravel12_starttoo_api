@@ -52,27 +52,35 @@ class Bookings
             'max_changes' => $row ? (int) ($row->max_changes ?? self::MAX_CHANGES) : self::MAX_CHANGES,
             // 견적 취소 · 환불 기준 기본값: 마지막으로 보낸 견적의 기준, 없으면 무료 취소 기간으로 만든 초안(작가가 고쳐 쓴다)
             'cancel_terms' => ($row->cancel_terms ?? null) ?: $this->draftCancelTerms($row ? (int) ($row->free_days ?? self::FREE_DAYS) : self::FREE_DAYS),
+            // 예약금 받는 방법 기본값(마지막으로 보낸 견적). 없으면 null — 작가가 처음 한 번 고른다
+            'deposit_method' => $row->deposit_method ?? null, 'deposit_method_note' => $row->deposit_method_note ?? null,
         ];
     }
 
+    /**
+     * 취소 · 환불 기준 초안. 첫 문장(확정 후 7일 · 시술 전 전액 환불)은 변호사 확인 전까지 유지하는 기본 문구이고,
+     * 작가는 견적 작성 화면에서 고칠 수 있다.
+     */
     private function draftCancelTerms(int $freeDays): string
     {
         $until = $freeDays === 0 ? '시술 전날까지' : "시술 {$freeDays}일 전까지";
-        return "{$until} 취소하면 예약금을 모두 돌려드려요. 그 뒤에 취소하거나 연락 없이 오지 않으면 예약금은 돌려드리지 않아요.";
+        return '예약 확정 후 7일 안이고 시술 전이면 예약금 전액을 돌려드려요. '
+            ."{$until} 취소하면 예약금을 모두 돌려드려요. 그 뒤에 취소하거나 연락 없이 오지 않으면 예약금은 돌려드리지 않아요.";
     }
 
-    /** 기존 방식 견적을 보낼 때: 쓴 취소 · 환불 기준을 상점 기본값으로 남긴다 */
-    public function rememberCancelTerms(int $artist, string $terms): void
+    /** 기존 방식 견적을 보낼 때: 쓴 취소 · 환불 기준과 예약금 받는 방법을 상점 기본값으로 남긴다 */
+    public function rememberQuoteDefaults(int $artist, array $values): void
     {
+        $values = array_intersect_key($values, array_flip(['cancel_terms', 'deposit_method', 'deposit_method_note'])) + ['updated_at' => now()];
         $table = $this->db()->table('starttoo_booking_settings');
         if ($table->where('user_id', $artist)->exists()) {
-            $this->db()->table('starttoo_booking_settings')->where('user_id', $artist)->update(['cancel_terms' => $terms, 'updated_at' => now()]);
+            $this->db()->table('starttoo_booking_settings')->where('user_id', $artist)->update($values);
             return;
         }
         $this->db()->table('starttoo_booking_settings')->insert([
             'user_id' => $artist, 'closed_weekdays' => json_encode(self::DEFAULT_CLOSED), 'start_times' => json_encode(self::DEFAULT_TIMES),
-            'free_days' => self::FREE_DAYS, 'max_changes' => self::MAX_CHANGES, 'cancel_terms' => $terms, 'updated_at' => now(),
-        ]);
+            'free_days' => self::FREE_DAYS, 'max_changes' => self::MAX_CHANGES,
+        ] + $values);
     }
 
     /** 아티스트 가용 시간 설정 화면: 설정 + 앞으로의 특정 휴무일 */
@@ -793,7 +801,7 @@ class Bookings
                 && ($at->isPast() || config('starttoo.booking_complete_anytime', false)),
             'subject' => $b->subject, 'total' => (int) $b->total, 'deposit' => (int) $b->deposit, 'duration' => $b->duration,
             // 예약한 견적의 취소 · 환불 기준(기존 견적에는 없을 수 있다)
-            'cancel_terms' => $this->db()->table('starttoo_quotes')->where('id', $b->quote_id)->value('cancel_terms'),
+            ...$this->quoteTerms((int) $b->quote_id),
             'body_part_label' => $request && $request->body_part ? ($parts[$request->body_part] ?? null) : null, 'size' => $request->size ?? null,
             'image_url' => app(MediaUrls::class)->url($image, 300),
             'artist_id' => (int) $b->artist_id, 'consultation_id' => (int) $b->consultation_id, 'case_id' => (int) $b->case_id, 'quote_id' => (int) $b->quote_id,
@@ -808,6 +816,16 @@ class Bookings
             'confirmed_at' => $b->confirmed_at ? Carbon::parse($b->confirmed_at)->toIso8601String() : null,
             'completed_at' => $b->completed_at ? Carbon::parse($b->completed_at)->toIso8601String() : null,
             'cancelled_at' => $b->cancelled_at ? Carbon::parse($b->cancelled_at)->toIso8601String() : null,
+        ];
+    }
+
+    /** 예약 상세에 보여 주는 견적 조건: 취소 · 환불 기준 · 예약금 받는 방법(이번 변경 전 견적은 없을 수 있다) */
+    private function quoteTerms(int $quoteId): array
+    {
+        $q = $this->db()->table('starttoo_quotes')->where('id', $quoteId)->first(['cancel_terms', 'deposit_method', 'deposit_method_note']);
+        return [
+            'cancel_terms' => $q->cancel_terms ?? null,
+            'deposit_method_label' => Consultations::depositMethodLabel($q->deposit_method ?? null, $q->deposit_method_note ?? null),
         ];
     }
 

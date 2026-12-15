@@ -403,6 +403,15 @@ class Consultations
 
     public const QUOTE_DAYS = [3, 7, 14];
 
+    /** 기존 방식 견적의 예약금 받는 방법(other 는 작가가 적은 문구를 그대로 보여 준다) */
+    public const DEPOSIT_METHODS = ['transfer' => '계좌이체(작가 본인 명의)', 'onsite' => '현장 결제', 'other' => '기타'];
+
+    public static function depositMethodLabel(?string $method, ?string $note): ?string
+    {
+        if (!$method) return null;
+        return $method === 'other' ? ($note ?: self::DEPOSIT_METHODS['other']) : (self::DEPOSIT_METHODS[$method] ?? null);
+    }
+
     /**
      * 작가가 견적을 보낸다. 새 버전을 내면 이전 버전은 대체된다. 채팅에 견적 카드 메시지로 올라간다.
      * client_id가 같으면 다시 보내도 한 건만 만든다.
@@ -433,13 +442,21 @@ class Consultations
             'memo' => ['nullable', 'string', 'max:500'],
             // 기존 방식(직접 거래) 견적은 취소 · 환불 기준이 필수(서비스 약관 제19조의5). 결제 예약 견적은 규칙값 표를 쓴다
             'cancel_terms' => ['nullable', 'string', 'max:500'],
+            // 기존 방식 견적은 예약금 받는 방법도 필수(서비스 약관 제19조의3 제2항 · 작가 약관 제2조의2 제4항)
+            'deposit_method' => ['nullable', Rule::in(array_keys(self::DEPOSIT_METHODS))],
+            'deposit_method_note' => ['nullable', 'string', 'max:100'],
         ]);
         if ($v->fails()) $this->fail(422, 'INVALID_QUOTE', '견적 내용을 확인해주세요.');
         $in = $v->validated();
         $in['cancel_terms'] = trim((string) ($in['cancel_terms'] ?? '')) ?: null;
+        $in['deposit_method_note'] = trim((string) ($in['deposit_method_note'] ?? '')) ?: null;
         if (empty($in['pay_type']) && $in['cancel_terms'] === null) {
             $this->fail(422, 'QUOTE_CANCEL_TERMS_REQUIRED', '취소 · 환불 기준을 적어주세요. 앱을 최신 버전으로 업데이트해 주세요.');
         }
+        if (empty($in['pay_type']) && (empty($in['deposit_method']) || ($in['deposit_method'] === 'other' && $in['deposit_method_note'] === null))) {
+            $this->fail(422, 'QUOTE_DEPOSIT_METHOD_REQUIRED', '예약금 받는 방법을 골라주세요. 앱을 최신 버전으로 업데이트해 주세요.');
+        }
+        if (($in['deposit_method'] ?? null) !== 'other') $in['deposit_method_note'] = null;
         $room = $this->room($viewer, $id);
         if ((int) $room->artist_id !== $viewer) $this->fail(403, 'QUOTE_ARTIST_ONLY', '상담 받은 아티스트만 견적을 보낼 수 있어요.');
         $done = $this->db()->table('starttoo_messages')->where('consultation_id', $room->id)->where('sender_id', $viewer)
@@ -492,6 +509,7 @@ class Consultations
                 'deposit' => (int) $in['deposit'], 'duration' => ($in['duration'] ?? '') ?: null,
                 'includes' => ($in['includes'] ?? '') ?: null, 'memo' => ($in['memo'] ?? '') ?: null,
                 'cancel_terms' => $plan ? null : $in['cancel_terms'],
+                'deposit_method' => $plan ? null : $in['deposit_method'], 'deposit_method_note' => $plan ? null : $in['deposit_method_note'],
                 // 기존 견적: 마지막 날 자정까지 유효. 결제 예약 견적: 보낸 뒤 24시간(규칙값)
                 'valid_until' => $plan ? $plan['valid_until'] : $now->copy()->addDays((int) $in['valid_days'])->endOfDay(), 'created_at' => $now,
             ] + ($plan ? [
@@ -501,8 +519,10 @@ class Consultations
             ] + $plan['extra'] : []));
             if ($plan) app(Timers::class)->schedule('quote_expire', 'quote', $quoteId, $plan['valid_until']);
             if ($plan && $in['pay_type'] === 'box') app(Reservations::class)->flagBoxOverlap($viewer, (int) $locked->customer_id, (int) $quoteId);
-            // 마지막으로 보낸 취소 · 환불 기준을 상점 기본값으로(다음 견적 작성 때 불러온다)
-            if (!$plan) app(Bookings::class)->rememberCancelTerms($viewer, $in['cancel_terms']);
+            // 마지막으로 보낸 취소 · 환불 기준 · 예약금 받는 방법을 상점 기본값으로(다음 견적 작성 때 불러온다)
+            if (!$plan) app(Bookings::class)->rememberQuoteDefaults($viewer, [
+                'cancel_terms' => $in['cancel_terms'], 'deposit_method' => $in['deposit_method'], 'deposit_method_note' => $in['deposit_method_note'],
+            ]);
             $messageId = $this->insertMessage($locked, $viewer, $in['client_id'], 'quote', null, ['quote_id' => $quoteId, 'case_id' => (int) $case->id]);
             $this->setCaseStatus($locked, 'quoted');
             return $messageId;
@@ -564,6 +584,8 @@ class Consultations
             'deposit' => (int) $q->deposit, 'balance' => (int) $q->total - (int) $q->deposit,
             'duration' => $q->duration, 'includes' => $q->includes, 'memo' => $q->memo,
             'cancel_terms' => $q->cancel_terms ?? null,
+            'deposit_method' => $q->deposit_method ?? null, 'deposit_method_note' => $q->deposit_method_note ?? null,
+            'deposit_method_label' => self::depositMethodLabel($q->deposit_method ?? null, $q->deposit_method_note ?? null),
             'valid_until' => $this->time($q->valid_until), 'state' => $this->quoteState($q),
             'latest_id' => $latest, 'created_at' => $this->time($q->created_at),
             // 결제 예약 견적(없으면 null — 기존 견적)
