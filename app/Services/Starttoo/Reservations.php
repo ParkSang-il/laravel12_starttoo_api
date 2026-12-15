@@ -917,7 +917,7 @@ class Reservations
     }
 
     /** 지금 게시된 약관 버전(종류별 최신). 아직 등록 전이면 시행일만 */
-    private function policyVersions(): array
+    public function policyVersions(): array
     {
         $rows = $this->db()->table('starttoo_policy_versions')->whereNotNull('published_at')->where('effective_at', '<=', now())
             ->orderByDesc('effective_at')->get(['id', 'kind', 'version']);

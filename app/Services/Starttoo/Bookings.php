@@ -50,7 +50,29 @@ class Bookings
             'start_times' => $row ? json_decode($row->start_times, true) : self::DEFAULT_TIMES,
             'free_days' => $row ? (int) ($row->free_days ?? self::FREE_DAYS) : self::FREE_DAYS,
             'max_changes' => $row ? (int) ($row->max_changes ?? self::MAX_CHANGES) : self::MAX_CHANGES,
+            // 견적 취소 · 환불 기준 기본값: 마지막으로 보낸 견적의 기준, 없으면 무료 취소 기간으로 만든 초안(작가가 고쳐 쓴다)
+            'cancel_terms' => ($row->cancel_terms ?? null) ?: $this->draftCancelTerms($row ? (int) ($row->free_days ?? self::FREE_DAYS) : self::FREE_DAYS),
         ];
+    }
+
+    private function draftCancelTerms(int $freeDays): string
+    {
+        $until = $freeDays === 0 ? '시술 전날까지' : "시술 {$freeDays}일 전까지";
+        return "{$until} 취소하면 예약금을 모두 돌려드려요. 그 뒤에 취소하거나 연락 없이 오지 않으면 예약금은 돌려드리지 않아요.";
+    }
+
+    /** 기존 방식 견적을 보낼 때: 쓴 취소 · 환불 기준을 상점 기본값으로 남긴다 */
+    public function rememberCancelTerms(int $artist, string $terms): void
+    {
+        $table = $this->db()->table('starttoo_booking_settings');
+        if ($table->where('user_id', $artist)->exists()) {
+            $this->db()->table('starttoo_booking_settings')->where('user_id', $artist)->update(['cancel_terms' => $terms, 'updated_at' => now()]);
+            return;
+        }
+        $this->db()->table('starttoo_booking_settings')->insert([
+            'user_id' => $artist, 'closed_weekdays' => json_encode(self::DEFAULT_CLOSED), 'start_times' => json_encode(self::DEFAULT_TIMES),
+            'free_days' => self::FREE_DAYS, 'max_changes' => self::MAX_CHANGES, 'cancel_terms' => $terms, 'updated_at' => now(),
+        ]);
     }
 
     /** 아티스트 가용 시간 설정 화면: 설정 + 앞으로의 특정 휴무일 */
@@ -171,7 +193,14 @@ class Bookings
         }
         // 결제 예약 견적(일시가 정해진 견적)은 예약 요청이 아니라 예약금 결제로 확정한다
         if (!empty($quote->pay_type)) $this->fail(409, 'QUOTE_NEEDS_PAYMENT', '이 견적은 예약금을 결제하면 바로 확정돼요.');
-        $id = $this->db()->transaction(function () use ($viewer, $room, $quote, $at, $input) {
+        // 작가에게 고객 정보 제공 동의(처리방침 제4조 제2항 · 개인정보 보호법 제17조)
+        if (($input['agree_privacy_provide'] ?? false) !== true) {
+            throw new HttpResponseException(response()->json(['code' => 'CONSENT_REQUIRED', 'missing' => 'agree_privacy_provide',
+                'message' => '작가에게 내 정보를 제공하는 데 동의해야 예약할 수 있어요. 앱을 최신 버전으로 업데이트해 주세요.'], 422));
+        }
+        $age = $this->ageCheck($viewer, $input);
+        $age['consent'] = json_encode($this->consentRecord((int) $room->artist_id), JSON_UNESCAPED_UNICODE);
+        $id = $this->db()->transaction(function () use ($viewer, $room, $quote, $at, $input, $age) {
             // 같은 건에 진행 중인 예약은 하나만
             $this->db()->table('starttoo_consultation_cases')->where('id', $room->current_case_id)->lockForUpdate()->first();
             $active = $this->db()->table('starttoo_bookings')->where('case_id', $room->current_case_id)->whereIn('status', self::ACTIVE)->first();
@@ -187,12 +216,59 @@ class Bookings
                 'customer_id' => $viewer, 'artist_id' => $room->artist_id, 'client_id' => $input['client_id'], 'starts_at' => $at,
                 'status' => 'pending', 'subject' => $quote->subject, 'total' => $quote->total, 'deposit' => $quote->deposit,
                 'duration' => $quote->duration, 'created_at' => now(), 'updated_at' => now(),
-            ]);
+            ] + $age);
             $this->consult()->systemMessage((int) $room->id, $viewer, '예약을 요청했어요 · '.$this->label($at), ['booking_id' => $id, 'event' => 'requested',
                 'when' => $this->label($at), 'summary' => $this->summary($quote->subject, $quote->duration, (int) $room->current_case_id)]);
             return $id;
         }, 3);
         return $this->format($this->find($id), $viewer);
+    }
+
+    /**
+     * 예약 요청 전 만 19세 확인(서비스 약관 제7조 · 제4장의2). 본인인증을 했으면 그 생년월일로,
+     * 아니면 고객이 적은 생년월일 + 「만 19세 이상」 확인 체크로 확인하고 방법 · 시각을 예약에 남긴다.
+     */
+    private function ageCheck(int $viewer, array $input): array
+    {
+        $identity = app(IdentityVerifications::class);
+        if ($identity->isAdult($viewer)) {
+            return ['age_check' => 'identity', 'age_birth_enc' => null, 'age_checked_at' => now()];
+        }
+        if ($identity->hasBirth($viewer)) $this->fail(403, 'BOOKING_UNDERAGE', '만 19세 이상만 예약할 수 있어요.');
+        $v = Validator::make($input, [
+            'birth' => ['required', 'date_format:Y-m-d', 'before:today', 'after:1900-01-01'],
+            'adult_confirm' => ['required', 'accepted'],
+        ]);
+        if ($v->fails()) $this->fail(422, 'BOOKING_AGE_REQUIRED', '생년월일을 적고 만 19세 이상임을 확인해주세요. 앱을 최신 버전으로 업데이트해 주세요.');
+        $birth = Carbon::createFromFormat('!Y-m-d', $input['birth'], 'Asia/Seoul');
+        if ($birth->copy()->addYears(19)->gt(now('Asia/Seoul')->startOfDay())) {
+            $this->fail(403, 'BOOKING_UNDERAGE', '만 19세 이상만 예약할 수 있어요.');
+        }
+        return ['age_check' => 'self', 'age_birth_enc' => \Illuminate\Support\Facades\Crypt::encryptString($birth->format('Y-m-d')), 'age_checked_at' => now()];
+    }
+
+    /** 예약 요청 화면에 보여 주는 제3자 제공 내용(처리방침 제4조 제2항 표와 같은 문구) */
+    public const CONSENT_TEXT_VERSION = '2026-12-15';
+
+    public function privacyProvide(): array
+    {
+        return ['to' => '예약한 작가', 'purpose' => Reservations::PROVIDE_PURPOSE, 'items' => Reservations::PROVIDE_ITEMS, 'retention' => Reservations::PROVIDE_RETENTION];
+    }
+
+    /** 동의 기록: 동의 시각 · 문구 버전 · 받는 자 · 제공 내용 · 게시된 약관 버전 */
+    private function consentRecord(int $artist): array
+    {
+        return [
+            'agreed_at' => now()->toIso8601String(), 'consent_text_version' => self::CONSENT_TEXT_VERSION,
+            'privacy_provide' => ['to_artist_id' => $artist] + $this->privacyProvide(),
+            'policy_versions' => app(Reservations::class)->policyVersions(),
+        ];
+    }
+
+    /** 예약 요청 화면: 본인인증으로 만 19세가 확인됐는지(아니면 생년월일 입력 · 확인 체크를 보여 준다) */
+    public function ageVerified(int $viewer): bool
+    {
+        return app(IdentityVerifications::class)->isAdult($viewer);
     }
 
     /** 4-04 일정 변경 요청(확정된 예약, 작가 규정의 횟수 · 무료 변경 기간 안에서). 작가가 수락하면 바뀐다. */
@@ -721,6 +797,8 @@ class Bookings
             'can_complete' => $asArtist && in_array($b->status, self::HOLDING, true)
                 && ($at->isPast() || config('starttoo.booking_complete_anytime', false)),
             'subject' => $b->subject, 'total' => (int) $b->total, 'deposit' => (int) $b->deposit, 'duration' => $b->duration,
+            // 예약한 견적의 취소 · 환불 기준(기존 견적에는 없을 수 있다)
+            'cancel_terms' => $this->db()->table('starttoo_quotes')->where('id', $b->quote_id)->value('cancel_terms'),
             'body_part_label' => $request && $request->body_part ? ($parts[$request->body_part] ?? null) : null, 'size' => $request->size ?? null,
             'image_url' => app(MediaUrls::class)->url($image, 300),
             'artist_id' => (int) $b->artist_id, 'consultation_id' => (int) $b->consultation_id, 'case_id' => (int) $b->case_id, 'quote_id' => (int) $b->quote_id,

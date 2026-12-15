@@ -431,9 +431,15 @@ class Consultations
             'duration' => ['nullable', 'string', 'max:40'],
             'includes' => ['nullable', 'string', 'max:300'],
             'memo' => ['nullable', 'string', 'max:500'],
+            // 기존 방식(직접 거래) 견적은 취소 · 환불 기준이 필수(서비스 약관 제19조의5). 결제 예약 견적은 규칙값 표를 쓴다
+            'cancel_terms' => ['nullable', 'string', 'max:500'],
         ]);
         if ($v->fails()) $this->fail(422, 'INVALID_QUOTE', '견적 내용을 확인해주세요.');
         $in = $v->validated();
+        $in['cancel_terms'] = trim((string) ($in['cancel_terms'] ?? '')) ?: null;
+        if (empty($in['pay_type']) && $in['cancel_terms'] === null) {
+            $this->fail(422, 'QUOTE_CANCEL_TERMS_REQUIRED', '취소 · 환불 기준을 적어주세요. 앱을 최신 버전으로 업데이트해 주세요.');
+        }
         $room = $this->room($viewer, $id);
         if ((int) $room->artist_id !== $viewer) $this->fail(403, 'QUOTE_ARTIST_ONLY', '상담 받은 아티스트만 견적을 보낼 수 있어요.');
         $done = $this->db()->table('starttoo_messages')->where('consultation_id', $room->id)->where('sender_id', $viewer)
@@ -485,6 +491,7 @@ class Consultations
                 'items' => json_encode($items, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR), 'total' => $total,
                 'deposit' => (int) $in['deposit'], 'duration' => ($in['duration'] ?? '') ?: null,
                 'includes' => ($in['includes'] ?? '') ?: null, 'memo' => ($in['memo'] ?? '') ?: null,
+                'cancel_terms' => $plan ? null : $in['cancel_terms'],
                 // 기존 견적: 마지막 날 자정까지 유효. 결제 예약 견적: 보낸 뒤 24시간(규칙값)
                 'valid_until' => $plan ? $plan['valid_until'] : $now->copy()->addDays((int) $in['valid_days'])->endOfDay(), 'created_at' => $now,
             ] + ($plan ? [
@@ -494,6 +501,8 @@ class Consultations
             ] + $plan['extra'] : []));
             if ($plan) app(Timers::class)->schedule('quote_expire', 'quote', $quoteId, $plan['valid_until']);
             if ($plan && $in['pay_type'] === 'box') app(Reservations::class)->flagBoxOverlap($viewer, (int) $locked->customer_id, (int) $quoteId);
+            // 마지막으로 보낸 취소 · 환불 기준을 상점 기본값으로(다음 견적 작성 때 불러온다)
+            if (!$plan) app(Bookings::class)->rememberCancelTerms($viewer, $in['cancel_terms']);
             $messageId = $this->insertMessage($locked, $viewer, $in['client_id'], 'quote', null, ['quote_id' => $quoteId, 'case_id' => (int) $case->id]);
             $this->setCaseStatus($locked, 'quoted');
             return $messageId;
@@ -510,6 +519,11 @@ class Consultations
         $versions = $this->db()->table('starttoo_quotes')->where('consultation_id', $room->id)->orderByDesc('version')
             ->get(['id', 'version', 'total', 'created_at', 'superseded_at', 'valid_until']);
         return ['quote' => $this->quoteView($quote), 'consultation' => $this->summary($viewer, (int) $room->id),
+            // 기존 방식 견적: 판매자(작가) 법정 표시와, 고객이 본인인증으로 만 19세가 확인됐는지(예약 요청 화면)
+            'seller' => app(Reservations::class)->seller((int) $room->artist_id),
+            'age_verified' => (int) $room->customer_id === $viewer ? app(Bookings::class)->ageVerified($viewer) : null,
+            // 예약 요청 때 받는 제3자 제공 동의 문구(처리방침 제4조 제2항)
+            'privacy_provide' => app(Bookings::class)->privacyProvide(),
             'versions' => $versions->map(fn ($q) => ['id' => (int) $q->id, 'version' => (int) $q->version, 'total' => (int) $q->total,
                 'state' => $this->quoteState($q), 'created_at' => $this->time($q->created_at)])->all()];
     }
@@ -547,6 +561,7 @@ class Consultations
             'items' => json_decode($q->items, true, 512, JSON_THROW_ON_ERROR), 'total' => (int) $q->total,
             'deposit' => (int) $q->deposit, 'balance' => (int) $q->total - (int) $q->deposit,
             'duration' => $q->duration, 'includes' => $q->includes, 'memo' => $q->memo,
+            'cancel_terms' => $q->cancel_terms ?? null,
             'valid_until' => $this->time($q->valid_until), 'state' => $this->quoteState($q),
             'latest_id' => $latest, 'created_at' => $this->time($q->created_at),
             // 결제 예약 견적(없으면 null — 기존 견적)
