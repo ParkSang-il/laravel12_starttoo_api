@@ -287,7 +287,8 @@ class AdminController extends AdminBaseController
 
         $app = $db->table('starttoo_artist_applications')->where('user_id', $id)->orderByDesc('id')->first();
         $appLabel = $app ? (self::ARTIST_APP_LABEL[$app->status] ?? [$app->status, 'gray']) : null;
-        $bookingState = self::BOOKING_STATE;
+        // 직접 거래 예약 콘솔과 같은 상태 라벨(예전 BOOKING_STATE 는 12-11 정리 때 지워져 500 이 났다)
+        $bookingState = AdminDirectBookingsController::STATUS;
         $bookings = $db->table('starttoo_bookings as b')
             ->leftJoin('starttoo_users as c', 'c.id', '=', 'b.customer_id')->leftJoin('starttoo_users as a', 'a.id', '=', 'b.artist_id')
             ->where(fn ($w) => $w->where('b.customer_id', $id)->orWhere('b.artist_id', $id))

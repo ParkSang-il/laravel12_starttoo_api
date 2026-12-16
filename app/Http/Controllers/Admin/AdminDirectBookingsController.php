@@ -18,7 +18,8 @@ use Illuminate\Http\Request;
 class AdminDirectBookingsController extends AdminBaseController
 {
     private const TABS = ['오늘 처리할 일', '시술 완료 대기', '확정', '취소 · 노쇼', '전체'];
-    private const STATUS = ['pending' => ['확정 대기', 'amber'], 'confirmed' => ['확정', 'blue'], 'change_requested' => ['변경 요청', 'amber'],
+    /** 직접 거래 예약 상태 라벨 · 색(회원 상세 「최근 예약」도 같은 기준으로 쓴다) */
+    public const STATUS = ['pending' => ['확정 대기', 'amber'], 'confirmed' => ['확정', 'blue'], 'change_requested' => ['변경 요청', 'amber'],
         'completed' => ['시술 완료', 'green'], 'cancelled' => ['취소', 'gray'], 'rejected' => ['거절', 'gray'], 'expired' => ['요청 만료', 'gray'], 'no_show' => ['노쇼', 'red']];
     private const DECIDABLE = ['done_claim' => ['escalated'], 'noshow' => ['review'], 'deposit' => ['pending', 'requested']];
     private const VERDICTS = [
