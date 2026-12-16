@@ -493,5 +493,6 @@
       </div>
     </section>
     @endif
+    @include('admin.partials.terms')
   </div>
 @endsection

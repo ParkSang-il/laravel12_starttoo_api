@@ -28,6 +28,7 @@
         @endif
       </div>
     </section>
+    @include('admin.partials.terms')
   </div>
   <script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.17/dist/hls.min.js"></script>
   <script>

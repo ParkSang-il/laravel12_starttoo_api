@@ -126,6 +126,6 @@
         t.addEventListener('blur', clear, { once: true });
       });
     </script>
-    @includeIf('admin.partials.terms', ['screen' => 'sanctions'])
+    @include('admin.partials.terms')
   </div>
 @endsection

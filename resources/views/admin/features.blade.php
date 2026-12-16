@@ -460,5 +460,6 @@
         <p style="margin: 0; {{ $muted }}">상담 요청은 특집을 본 회원이 7일 안에 이 특집의 작가에게 낸 상담 수예요. 날짜는 한국 시간 기준이에요.</p>
       @endif
     @endif
+    @include('admin.partials.terms')
   </div>
 @endsection

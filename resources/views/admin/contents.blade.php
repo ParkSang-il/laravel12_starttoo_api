@@ -83,5 +83,6 @@
       <span>{{ $totalLabel }}</span>
       @include('admin.partials.pages')
     </div>
+    @include('admin.partials.terms')
   </div>
 @endsection

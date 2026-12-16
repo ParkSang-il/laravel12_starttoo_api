@@ -103,5 +103,6 @@
       @include('admin.partials.pages')
     </div>
     <p style="margin: 0; font-size: 12px; color: #77736B">숨김 · 삭제는 신고함의 처리 기록과 감사 로그에 남아요. 숨김 · 삭제하면 그 댓글의 미처리 신고도 함께 처리 완료돼요. 같은 작성자 댓글이 {{ \App\Http\Controllers\Admin\AdminCommentsController::WARN_HIDDEN }}번 숨김되면 회원 관리에서 경고 대상으로 표시돼요.</p>
+    @include('admin.partials.terms')
   </div>
 @endsection

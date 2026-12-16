@@ -55,5 +55,6 @@
         @include('admin.partials.pages')
       </div>
     </section>
+    @include('admin.partials.terms')
   </div>
 @endsection

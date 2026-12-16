@@ -178,5 +178,6 @@
       @endif
     </section>
     @endif
+    @include('admin.partials.terms')
   </div>
 @endsection

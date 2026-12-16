@@ -116,6 +116,7 @@
       @endforelse
     </section>
     @endif
+    @include('admin.partials.terms')
   </div>
     <form id="f-save" method="POST" action="{{ $saveAction }}" hidden>@csrf</form>
 @endsection

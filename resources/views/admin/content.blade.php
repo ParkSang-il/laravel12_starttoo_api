@@ -68,5 +68,6 @@
         </div>
       </div>
     </section>
+    @include('admin.partials.terms')
   </div>
 @endsection

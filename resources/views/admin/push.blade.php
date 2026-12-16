@@ -128,6 +128,7 @@
         </div>
     </section>
     @endif
+    @include('admin.partials.terms')
   </div>
     <form id="f-send" method="POST" action="{{ $sendAction }}" hidden>@csrf<input type="hidden" name="type" value="{{ $type }}"><input type="hidden" name="target" value="{{ $target }}"></form>
 @endsection

@@ -72,5 +72,6 @@
       </div>
       <div style="padding: 14px 20px; display: flex; justify-content: flex-end">@include('admin.partials.pages')</div>
     </section>
+    @include('admin.partials.terms')
   </div>
 @endsection

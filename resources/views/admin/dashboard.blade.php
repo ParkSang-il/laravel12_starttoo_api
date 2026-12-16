@@ -58,6 +58,6 @@
         @endif
       </section>
     @endforeach
-    @includeIf('admin.partials.terms', ['screen' => 'dashboard'])
+    @include('admin.partials.terms')
   </div>
 @endsection

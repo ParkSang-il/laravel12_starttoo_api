@@ -170,5 +170,6 @@
         @endforelse
       </aside>
     </section>
+    @include('admin.partials.terms')
   </div>
 @endsection

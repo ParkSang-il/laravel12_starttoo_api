@@ -369,6 +369,7 @@
         @endif
       </section>
     @endif
+    @include('admin.partials.terms')
   </div>
   <script>
     // 무빙 피드 광고 만들기: 사진 · 영상은 하나만(나중에 고른 파일만 남긴다)
