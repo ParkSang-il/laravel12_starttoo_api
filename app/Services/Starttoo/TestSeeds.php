@@ -103,7 +103,7 @@ class TestSeeds
             foreach (range(0, 4) as $i) {
                 $ids[] = $this->booking($c[$i], $b, $now->copy()->addDays(10 + $i)->setTime(12, 0), 'cancelled', '테스트 · 작가 취소 누적', [
                     'cancelled_by' => 'artist', 'cancel_reason' => 'artist', 'cancel_note' => '테스트: 개인 사정으로 취소해요',
-                    'confirmed_at' => $now->copy()->subDays(7 * $i + 5), 'cancelled_at' => $now->copy()->subDays(7 * $i + 2)]);
+                    'created_at' => $now->copy()->subDays(7 * $i + 6), 'confirmed_at' => $now->copy()->subDays(7 * $i + 5), 'cancelled_at' => $now->copy()->subDays(7 * $i + 2)]);
             }
             $this->note('2 작가 취소 누적', $this->bs($ids), '작가 B 확정 후 취소 5건(+3번 1건) → 「작가 취소 누적」 노출 제한 대상');
 
@@ -118,24 +118,31 @@ class TestSeeds
             $this->note('3 상태별 예약', "B-{$x}", '시술 3시간 지난 확정(고객 「시술 받았어요」 · 작가 「시술 완료」)');
             $x = $ab($now->copy()->subMinutes(40), 'confirmed', '시술 직후 · 노쇼 신고용');
             $this->note('3 상태별 예약', "B-{$x}", '시술 40분 지난 확정(작가 노쇼 신고 · 증빙 사진)');
-            $x = $ab($now->copy()->addMinutes(10), 'confirmed', '곧 시술 · 변경 · 취소 비활성용');
-            $this->note('3 상태별 예약', "B-{$x}", '시술 10분 뒤 확정(변경 · 취소 30분 전 비활성)');
+            // 변경 · 취소는 시술 30분 전부터 막힌다 → 시드 뒤 약 28분 동안 확인할 수 있게 29분 뒤
+            $x = $ab($now->copy()->addMinutes(29), 'confirmed', '곧 시술 · 변경 · 취소 비활성용');
+            $this->note('3 상태별 예약', "B-{$x}", '시술 29분 뒤 예약 확정(변경 · 취소 30분 전 비활성 · 시드 뒤 28분 안에 확인)');
             $x = $ab($now->copy()->subDay(), 'confirmed', '시술 받았어요 대기');
-            $this->bcase($x, 'done_claim', 'waiting', $a, ['note' => '테스트: 시술 잘 받았어요', 'due_at' => $now->copy()->addDays($claimDays)]);
-            $this->note('3 상태별 예약', "B-{$x}", '「시술 받았어요」 작가 확인 대기(작가: 완료 맞아요 · 분쟁 접수)');
+            // 기한 = 요청 시각 + 규칙 일수(앱이 「요청 시각 · 기한」을 같이 보여 줘서 둘이 맞아야 한다)
+            $at = $now->copy()->subHours(2);
+            $this->bcase($x, 'done_claim', 'waiting', $a, ['note' => '테스트: 시술 잘 받았어요', 'created_at' => $at, 'due_at' => $at->copy()->addDays($claimDays)]);
+            $this->note('3 상태별 예약', "B-{$x}", '「시술 받았어요」 작가 확인 대기(작가: 시술 완료 · 분쟁 접수)');
             $x = $ab($now->copy()->subDays(2), 'confirmed', '분쟁 접수');
             $this->bcase($x, 'done_claim', 'escalated', $a, ['note' => '테스트: 시술 잘 받았어요', 'due_at' => $now->copy()->addDays($claimDays - 1),
                 'reply_note' => '테스트: 시술하지 않았어요', 'replied_at' => $now->copy()->subDay(), 'evidence' => '[]']);
-            $this->note('3 상태별 예약', "B-{$x}", '분쟁 접수(운영 「오늘 처리할 일」 · 시술 확인 분쟁)');
+            $this->note('3 상태별 예약', "B-{$x}", '분쟁 접수(콘솔 예약 확인 건 · 시술 완료 확인 「판정 대기」)');
             $x = $ab($now->copy()->subDay(), 'confirmed', '노쇼 소명 대기');
-            $this->bcase($x, 'noshow', 'appeal', $b, ['note' => '테스트: 연락 없이 오지 않았어요', 'evidence' => '[]', 'due_at' => $now->copy()->addDays($appealDays)]);
+            // 신고 시각(created_at) + 소명 일수 = 소명 기한(실제 신고와 같은 계산)
+            $at = $now->copy()->subHours(2);
+            $this->bcase($x, 'noshow', 'appeal', $b, ['note' => '테스트: 연락 없이 오지 않았어요', 'evidence' => '[]', 'created_at' => $at,
+                'due_at' => $at->copy()->addDays($appealDays)]);
             $this->note('3 상태별 예약', "B-{$x}", '노쇼 신고 받음 · 고객 소명 대기(소명하기)');
             $x = $ab($now->copy()->subDays(20), 'no_show', '노쇼 인정');
             $this->bcase($x, 'noshow', 'accepted', $b, ['note' => '테스트: 연락 없이 오지 않았어요', 'evidence' => '[]',
                 'due_at' => $now->copy()->subDays(17), 'decided_at' => $now->copy()->subDays(5), 'decision_memo' => '소명 기한 안에 소명하지 않아 인정']);
             $this->note('3 상태별 예약', "B-{$x}", '노쇼 인정(1번과 합쳐 A 노쇼 2회)');
             $x = $ab($now->copy()->addDays(3)->setTime(16, 0), 'cancelled', '작가 확정 후 취소', ['cancelled_by' => 'artist', 'cancel_reason' => 'artist',
-                'cancel_note' => '테스트: 작가 사정으로 취소해요', 'confirmed_at' => $now->copy()->subDays(4), 'cancelled_at' => $now->copy()->subDay()]);
+                // 요청(시술 5일 전 = 이틀 전) → 확정(하루 반 전) → 취소(하루 전) 순서가 맞아야 상세 진행 단계가 바르게 보인다
+                'cancel_note' => '테스트: 작가 사정으로 취소해요', 'confirmed_at' => $now->copy()->subHours(36), 'cancelled_at' => $now->copy()->subDay()]);
             $this->note('3 상태별 예약', "B-{$x}", '작가 확정 후 취소(사유 표시 · 작가 취소 누적 6건째)');
             $x = $ab($now->copy()->subDays(3)->setTime(13, 0), 'completed', '완료');
             $this->note('3 상태별 예약', "B-{$x}", '완료 · 리뷰 쓰기 가능');
@@ -184,7 +191,7 @@ class TestSeeds
             foreach (range(0, 4) as $i) {
                 $ids[] = $this->booking($c[$i], $d5, $now->copy()->addDays(20 + $i)->setTime(12, 0), 'cancelled', '테스트 · 겹침 작가 취소', [
                     'cancelled_by' => 'artist', 'cancel_reason' => 'artist', 'cancel_note' => '테스트: 개인 사정으로 취소해요',
-                    'confirmed_at' => $now->copy()->subDays(5 * $i + 12), 'cancelled_at' => $now->copy()->subDays(5 * $i + 10)]);
+                    'created_at' => $now->copy()->subDays(5 * $i + 13), 'confirmed_at' => $now->copy()->subDays(5 * $i + 12), 'cancelled_at' => $now->copy()->subDays(5 * $i + 10)]);
             }
             $r = array_map(fn ($h) => $this->track('starttoo_booking_restrictions', (int) $this->db()->table('starttoo_booking_restrictions')->insertGetId([
                 'customer_id' => $d5, 'kind' => 'exposure', 'status' => 'planned', 'days' => 0, 'noshow_count' => 5, 'until' => null,
