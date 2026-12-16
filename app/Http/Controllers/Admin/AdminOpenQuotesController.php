@@ -19,17 +19,30 @@ class AdminOpenQuotesController extends AdminBaseController
     private const TABS = ['신고 있음', '견적 0건', '진행 중', '마감', '숨김', '전체'];
     private const VIEW_REASONS = ['신고 처리', '커버업 판정', '분쟁 조정'];
     private const OPEN_MINUTES = 30;
+    // 신고 처리(「신고 문제없음」 · 조치하면 신고 처리 완료)는 신고함으로 옮겼다(2026-12-16). 여기 조치는 신고 상태를 바꾸지 않는다
     private const ACTIONS = ['cover_ok' => '커버업 판정 · 문제없음', 'cover_reject' => '커버업 판정 · 수정 → 숨김', 'hide' => '요청 숨김',
-        'unhide' => '숨김 해제', 'dismiss' => '신고 문제없음(자동 숨김이면 해제)', 'close' => '강제 마감', 'photos' => '사진 삭제'];
+        'unhide' => '숨김 해제', 'close' => '강제 마감', 'photos' => '사진 삭제'];
 
+    /**
+     * 요청별 미처리 신고(요청 신고 + 그 요청의 견적 신고): 건수 · 신고함에서 먼저 열 신고 번호 · 요청 신고가 있는지.
+     * only_full_group_by(운영 MySQL): GROUP BY 에 SELECT 와 똑같은 CASE 식을 쓰고, 별칭은 실제 칸 이름(request_id)과 겹치지 않게 req_id
+     */
     private function reportCounts()
     {
-        // 요청 신고 + 그 요청의 견적 신고(미처리)
+        $key = "case when rp.target_type = 'open_request' then cast(rp.target_id as unsigned) else rq.request_id end";
         return $this->db()->table('starttoo_reports as rp')->where('rp.status', 'pending')
             ->leftJoin('starttoo_open_quotes as rq', fn ($j) => $j->on('rq.id', '=', $this->db()->raw('cast(rp.target_id as unsigned)'))->where('rp.target_type', '=', 'open_quote'))
             ->whereIn('rp.target_type', ['open_request', 'open_quote'])
-            ->selectRaw("case when rp.target_type = 'open_request' then cast(rp.target_id as unsigned) else rq.request_id end as request_id, count(*) as n, max(rp.reason) as reason")
-            ->groupBy('request_id');
+            ->selectRaw("{$key} as req_id, count(*) as n, min(rp.id) as first_id, max(rp.target_type = 'open_request') as has_req")
+            ->groupByRaw($key);
+    }
+
+    /** 「신고 N건 → 신고함」 링크: 그 요청의 첫 미처리 신고를 연다(처리는 신고함에서만) */
+    private function reportLink(?object $rep): ?array
+    {
+        if (!$rep) return null;
+        return ['label' => '신고 ' . (int) $rep->n . '건 → 신고함',
+            'href' => route('admin.reports', ['tg' => $rep->has_req ? '오픈견적' : '오픈견적 견적', 'sel' => (int) $rep->first_id])];
     }
 
     public function index(Request $request)
@@ -39,7 +52,7 @@ class AdminOpenQuotesController extends AdminBaseController
         $since = now()->subDays($days);
         $db = $this->db();
         $regions = collect(app(Profiles::class)->options()['regions'])->pluck('label', 'id');
-        $reports = $this->reportCounts()->get()->keyBy('request_id');
+        $reports = $this->reportCounts()->get()->keyBy('req_id');
         $quoteCount = '(select count(*) from starttoo_open_quotes q where q.request_id = r.id and q.status in (\'sent\', \'reacted\') and q.hidden_at is null)';
 
         $q = $db->table('starttoo_open_requests as r')->leftJoin('starttoo_users as u', 'u.id', '=', 'r.customer_id');
@@ -113,7 +126,7 @@ class AdminOpenQuotesController extends AdminBaseController
         return ['id' => Ui::ref('OQ', $r->id), 'date' => Ui::date($r->created_at, 'm.d H:i'), 'title' => $this->title($r),
             'region' => $regions[$r->region] ?? $r->region, 'customer' => Ui::maskName($r->nickname), 'quotes' => (int) $r->quotes . '건',
             'reacted' => (int) $r->reacted . '건', 'left' => $left, 'state' => $state[0], 'pill' => Ui::pill($state[1]),
-            'report' => isset($reports[$r->id]) ? '신고 ' . $reports[$r->id]->n : '',
+            'report' => $this->reportLink($reports[$r->id] ?? null),
             'urgent' => $first ? '미성년자 · 사진 · 개인정보 · ' . ($late ? '기한 지남' : Ui::date(Carbon::parse($first)->addHours(OpenRequests::URGENT_REPORT_HOURS), 'm.d H:i') . '까지') : '',
             'urgentPill' => Ui::pill($late ? 'ink' : 'amber'),
             'href' => Ui::url(['sel' => $r->id]), 'rowStyle' => (int) $r->id === $selId ? 'background: #F4F2EE' : 'background: #FFFFFF'];
@@ -161,8 +174,7 @@ class AdminOpenQuotesController extends AdminBaseController
             'customerHref' => $opened ? Ui::memberUrl((int) $r->customer_id) : null,
             'period' => Ui::date($r->created_at, 'm.d H:i') . ' 올림 · ' . ($r->status === 'open' ? Ui::date($r->closes_at, 'm.d H:i') . ' 마감 예정' : '마감(' . ($r->close_reason === 'admin' ? '운영' : ($r->close_reason === 'self' ? '고객' : '기간')) . ')'),
             'cover' => $r->kind === 'cover' ? ($r->cover_verdict === 'ok' ? '문제없음' : ($r->cover_verdict === 'reject' ? '수정 요청 → 숨김' : '판정 전')) : null,
-            'report' => $rep ? '미처리 신고 ' . $rep->n . '건' : '없음', 'reportColor' => $rep ? '#A3301A' : '#66625B',
-            'reportsHref' => $rep ? route('admin.reports') : null,
+            'report' => $this->reportLink($rep),
             'opened' => $opened, 'grantText' => $opened ? '열람 사유: ' . $grant['reason'] . ' · ' . date('H:i', (int) $grant['at'] + self::OPEN_MINUTES * 60) . '까지' : '',
             'memo' => $opened ? ($r->memo ?: '(내용 없음)') : null,
             'photos' => $opened ? array_map(fn ($p) => app(\App\Services\Starttoo\MediaUrls::class)->url($p, 300), $photos) : [],
@@ -194,12 +206,7 @@ class AdminOpenQuotesController extends AdminBaseController
         } catch (\InvalidArgumentException $e) {
             return back()->withErrors(['action' => $e->getMessage()]);
         }
-        // 이 요청 · 견적의 미처리 신고는 처리 완료로
-        $quoteIds = $this->db()->table('starttoo_open_quotes')->where('request_id', $id)->pluck('id')->map(fn ($v) => (string) $v)->all();
-        $this->db()->table('starttoo_reports')->where('status', 'pending')
-            ->where(fn ($w) => $w->where(fn ($x) => $x->where('target_type', 'open_request')->where('target_id', (string) $id))
-                ->orWhere(fn ($x) => $x->where('target_type', 'open_quote')->whereIn('target_id', $quoteIds ?: ['-'])))
-            ->update(['status' => in_array($data['action'], ['cover_ok', 'unhide', 'dismiss', 'quote_unhide'], true) ? 'dismissed' : 'resolved', 'updated_at' => now()]);
+        // 신고 상태는 바꾸지 않는다: 미처리 신고는 신고함에서 처리(신고자 결과 알림 · 감사 기록이 거기서 남는다)
         $label = self::ACTIONS[$data['action']] ?? ($data['action'] === 'quote_hide' ? '견적 숨김' : '견적 숨김 해제');
         $this->audit($request, '콘텐츠', "오픈견적 {$label} · " . trim($data['reason']), "OQ-{$id}" . (isset($data['quote_id']) ? " · 견적 {$data['quote_id']}" : ''));
         Ui::forgetBadges();
