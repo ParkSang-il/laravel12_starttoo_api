@@ -407,6 +407,11 @@ class BookingCases
         $count = $this->customerNoShowCount($customer);
         $appeal = now()->addDays(app(RuleValues::class)->int('sanction.appeal_days'));
         $id = $this->db()->transaction(function () use ($customer, $days, $memo, $adminId, $count, $appeal) {
+            // 회원 행을 잠그고 지금도 후보인지 다시 본다(두 번 눌러 예정 · 알림이 두 번 생기는 것을 막는다)
+            $this->db()->table('starttoo_users')->where('id', $customer)->lockForUpdate()->value('id');
+            if (!collect($this->noShowRestrictionQueue())->contains('customer_id', $customer)) {
+                throw new \DomainException('그사이 후보 상태가 바뀌었어요. 화면을 새로 고쳐 다시 확인해 주세요.');
+            }
             // 같은 고객의 아직 확정 전(planned) 예약 제한은 새 처리로 「대체됨」(예: 30일 예정 중 3회째 노쇼 → 90일). 잠가서 동시 확정을 막는다
             if ($days > 0) {
                 $old = $this->restrictions()->where('customer_id', $customer)->where('kind', 'booking')->where('status', 'planned')
@@ -566,16 +571,26 @@ class BookingCases
         $limit = $rules->int('sanction.artist_cancel_limit');
         // 작가별 취소 수를 한 번에 센다(Bookings::artistCancelCount 와 같은 기준: 직접 거래 확정 후 작가 취소 + 결제 예약 작가 취소)
         $counts = [];
+        $lastAt = [];
         foreach ([
             $this->db()->table('starttoo_bookings')->where('cancelled_by', 'artist')->where('cancel_reason', 'artist')->whereNotNull('confirmed_at')
-                ->where('cancelled_at', '>=', $since)->groupBy('artist_id')->selectRaw('artist_id, count(*) as n')->pluck('n', 'artist_id'),
+                ->where('cancelled_at', '>=', $since)->groupBy('artist_id')->selectRaw('artist_id, count(*) as k_n, max(cancelled_at) as k_last')->get(),
             $this->db()->table('starttoo_rsv_reservations')->where('status', 'cancelled_artist')->where('updated_at', '>=', $since)
-                ->groupBy('artist_id')->selectRaw('artist_id, count(*) as n')->pluck('n', 'artist_id'),
+                ->groupBy('artist_id')->selectRaw('artist_id, count(*) as k_n, max(updated_at) as k_last')->get(),
         ] as $rows) {
-            foreach ($rows as $artist => $n) $counts[(int) $artist] = ($counts[(int) $artist] ?? 0) + (int) $n;
+            foreach ($rows as $r) {
+                $a = (int) $r->artist_id;
+                $counts[$a] = ($counts[$a] ?? 0) + (int) $r->k_n;
+                $lastAt[$a] = max($lastAt[$a] ?? '', (string) $r->k_last);
+            }
         }
         $counts = array_filter($counts, fn ($n) => $n >= $warn);
         $out = [];
+        if (!$counts) return $out;
+        // 「제안 안 함」으로 넘긴 작가: 넘긴 뒤 새 작가 취소가 없으면 빠진다(고객 예약 제한 후보와 같은 방식)
+        $skipped = $this->restrictions()->where('kind', 'exposure')->where('status', 'none')->whereIn('customer_id', array_keys($counts))
+            ->groupBy('customer_id')->selectRaw('customer_id, max(created_at) as k_at')->pluck('k_at', 'customer_id');
+        $counts = array_filter($counts, fn ($n, $a) => !isset($skipped[$a]) || (string) $skipped[$a] < $lastAt[$a], ARRAY_FILTER_USE_BOTH);
         if (!$counts) return $out;
         $ids = array_keys($counts);
         // 노출 제한 예정 · 적용 중인 작가, 90일 안에 이미 처리한(경고 · 노출 제한 태그) 작가를 한 번에 읽는다
@@ -602,7 +617,28 @@ class BookingCases
      */
     public function applyArtistCancel(int $artist, string $level, string $memo, int $adminId): ?int
     {
-        $n = $this->bookings()->artistCancelCount($artist);
+        // 작가 행을 잠그고 지금도 그 단계 후보인지 다시 본다(두 번 눌러 경고가 두 번 기록되거나, 이미 처리된 후보를 넘기는 것을 막는다)
+        return $this->db()->transaction(function () use ($artist, $level, $memo, $adminId) {
+            $this->db()->table('starttoo_users')->where('id', $artist)->lockForUpdate()->value('id');
+            $now = collect($this->artistCancelQueue())->firstWhere('artist_id', $artist);
+            if (!$now || ($level !== 'skip' && $now['level'] !== $level)) {
+                throw new \DomainException('그사이 후보 상태가 바뀌었어요. 화면을 새로 고쳐 다시 확인해 주세요.');
+            }
+            return $this->applyArtistCancelLocked($artist, $level, $memo, $adminId, (int) $now['count']);
+        }, 3);
+    }
+
+    private function applyArtistCancelLocked(int $artist, string $level, string $memo, int $adminId, int $n): ?int
+    {
+        if ($level === 'skip') {
+            // 「제안 안 함」: 제재가 아닌 넘긴 기록(none). 넘긴 뒤 새 작가 취소가 생기면 artistCancelQueue 에 다시 오른다
+            return $this->restrictions()->insertGetId([
+                'customer_id' => $artist, 'kind' => 'exposure', 'status' => 'none', 'days' => 0, 'noshow_count' => min($n, 255),
+                'until' => null, 'appeal_until' => null, 'reason' => mb_substr($memo, 0, 500), 'applied_by' => $adminId,
+                'lifted_at' => now(), 'lifted_by' => $adminId, 'lift_reason' => '제안 안 함',
+                'created_at' => now(), 'updated_at' => now(),
+            ]);
+        }
         $days = app(RuleValues::class)->int('sanction.appeal_days');
         if ($level === 'limit') {
             $appeal = now()->addDays($days);

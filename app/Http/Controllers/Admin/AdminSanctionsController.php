@@ -368,11 +368,12 @@ class AdminSanctionsController extends AdminBaseController
                 'buttons' => [['days', 0, '제안 안 함', false, '예약 제한을 제안하지 않을까요?'],
                     ['days', $r['days'], "예약 제한 {$r['days']}일 제안", true, "예약 제한 {$r['days']}일을 적용 예정으로 둘까요? 고객에게 소명 안내가 가요."]]];
         }, $restrictQueue);
-        // 작가 취소 누적은 「제안 안 함」 동작이 없다(같은 단계를 처리할 때까지 후보에 남는다)
+        // 작가 취소 누적 「제안 안 함」(skip): 넘긴 기록을 남기고, 넘긴 뒤 새 작가 취소가 생기면 다시 후보
         $cancel = array_map(fn ($c) => ['who' => $who($c['artist_id'], true), 'href' => Ui::memberUrl($c['artist_id']),
             'detail' => "최근 90일 확정 후 취소 {$c['count']}건 → " . ($c['level'] === 'limit' ? '노출 제한' : '경고'), 'extra' => null,
-            'url' => route('admin.direct-bookings.artist-cancel', $c['artist_id']), 'hidden' => ['level' => $c['level']],
-            'buttons' => [[null, null, $c['level'] === 'limit' ? '노출 제한 제안' : '경고 제안', true,
+            'url' => route('admin.direct-bookings.artist-cancel', $c['artist_id']),
+            'buttons' => [['level', 'skip', '제안 안 함', false, '이번 누적은 제안하지 않을까요? 새 취소가 생기면 다시 후보에 올라요.'],
+                ['level', $c['level'], $c['level'] === 'limit' ? '노출 제한 제안' : '경고 제안', true,
                 $c['level'] === 'limit' ? '노출 제한을 적용 예정으로 둘까요? 작가에게 소명 안내가 가요.' : '경고를 바로 기록할까요?']]], $cancelQueue);
         return [
             ['title' => '예약 제한 후보', 'count' => count($restrict), 'items' => $restrict,

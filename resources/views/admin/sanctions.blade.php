@@ -58,7 +58,7 @@
                   @if ($r['form'] && $allowed[$r['form']['perm']])
                     <form method="POST" action="{{ $r['form']['url'] }}" style="display: flex; gap: 6px; align-items: center">@csrf
                       @foreach ($r['form']['hidden'] as $name => $value)<input type="hidden" name="{{ $name }}" value="{{ $value }}">@endforeach
-                      <input name="{{ $r['form']['input'] }}" required maxlength="{{ $r['form']['max'] }}" placeholder="{{ $r['form']['placeholder'] }}" aria-label="{{ $r['form']['placeholder'] }}" style="{{ $input }}">
+                      <input name="{{ $r['form']['input'] }}" data-no-enter required maxlength="{{ $r['form']['max'] }}" placeholder="{{ $r['form']['placeholder'] }}" aria-label="{{ $r['form']['placeholder'] }}" style="{{ $input }}">
                       @foreach ($r['form']['buttons'] as [$name, $value, $label, $primary, $ask])
                         <button type="submit" @if ($name) name="{{ $name }}" value="{{ $value }}" @endif onclick="return confirm(@js($ask))" style="{{ $btn($primary) }}">{{ $label }}</button>
                       @endforeach
@@ -98,8 +98,7 @@
               </span>
               @if ($canDecide)
                 <form method="POST" action="{{ $i['url'] }}" style="display: flex; flex-wrap: wrap; gap: 6px; align-items: center">@csrf
-                  @foreach ($i['hidden'] ?? [] as $name => $value)<input type="hidden" name="{{ $name }}" value="{{ $value }}">@endforeach
-                  <input name="memo" required maxlength="300" placeholder="사유(감사 로그)" aria-label="사유" style="{{ $input }}">
+                  <input name="memo" data-no-enter required maxlength="300" placeholder="사유(감사 로그)" aria-label="사유" style="{{ $input }}">
                   @foreach ($i['buttons'] as [$name, $value, $label, $primary, $ask])
                     <button type="submit" @if ($name) name="{{ $name }}" value="{{ $value }}" @endif onclick="return confirm(@js($ask))" style="height: 34px; padding: 0 12px; border-radius: 9px; font-size: 13px; font-weight: 700; cursor: pointer; {{ $primary ? 'border: 0; background: #141413; color: #FFFFFF' : 'border: 1px solid #D9D4CB; background: #FFFFFF; color: #141413' }}">{{ $label }}</button>
                   @endforeach
@@ -113,6 +112,20 @@
       @endforeach
     </section>
 
+    <script>
+      // 버튼이 여러 개인 폼이라 사유 칸 Enter 는 첫 버튼(철회 · 제안 안 함)으로 보내질 수 있다 → 막고 안내
+      document.addEventListener('keydown', function (e) {
+        var t = e.target;
+        if (e.key !== 'Enter' || e.isComposing || !t.matches || !t.matches('[data-no-enter]')) return;
+        e.preventDefault();
+        t.setCustomValidity('사유를 적은 뒤 처리할 버튼을 눌러 주세요.');
+        t.reportValidity();
+        // 글을 고치거나 버튼을 누르러 칸을 벗어나면 안내를 지운다(남아 있으면 제출이 막힌다)
+        var clear = function () { t.setCustomValidity(''); };
+        t.addEventListener('input', clear, { once: true });
+        t.addEventListener('blur', clear, { once: true });
+      });
+    </script>
     @includeIf('admin.partials.terms', ['screen' => 'sanctions'])
   </div>
 @endsection

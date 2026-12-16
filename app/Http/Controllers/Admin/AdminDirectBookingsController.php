@@ -170,10 +170,10 @@ class AdminDirectBookingsController extends AdminBaseController
         $data = $request->validate(['days' => ['required', 'in:0,30,90'], 'memo' => ['required', 'string', 'max:300']]);
         try {
             $rid = app(BookingCases::class)->applyNoShowRestriction($id, (int) $data['days'], trim($data['memo']), (int) $this->admin($request)->id);
-        } catch (\InvalidArgumentException $e) {
-            return back()->withErrors(['tool' => $e->getMessage()]);
+        } catch (\InvalidArgumentException | \DomainException $e) {
+            return back()->withErrors(['tool' => $e->getMessage()])->withInput();
         }
-        $label = (int) $data['days'] > 0 ? "예약 제한 {$data['days']}일 적용 예정(소명 대기)" : '예약 제한 적용 안 함';
+        $label = (int) $data['days'] > 0 ? "예약 제한 {$data['days']}일 적용 예정(소명 대기)" : '예약 제한 제안 안 함';
         $this->audit($request, '제재', "{$label} · " . trim($data['memo']), "U-{$id}", ['restriction_id' => $rid]);
         Ui::forgetBadges();
         return back()->with('status', "{$label} 처리했어요.");
@@ -214,9 +214,13 @@ class AdminDirectBookingsController extends AdminBaseController
     public function artistCancel(Request $request, int $id): RedirectResponse
     {
         $this->need($request, 'case.decide');
-        $data = $request->validate(['level' => ['required', 'in:warn,limit'], 'memo' => ['required', 'string', 'max:300']]);
-        $rid = app(BookingCases::class)->applyArtistCancel($id, $data['level'], trim($data['memo']), (int) $this->admin($request)->id);
-        $label = $data['level'] === 'limit' ? '노출 제한 적용 예정(소명 대기)' : '경고';
+        $data = $request->validate(['level' => ['required', 'in:warn,limit,skip'], 'memo' => ['required', 'string', 'max:300']]);
+        try {
+            $rid = app(BookingCases::class)->applyArtistCancel($id, $data['level'], trim($data['memo']), (int) $this->admin($request)->id);
+        } catch (\DomainException $e) {
+            return back()->withErrors(['act' => $e->getMessage()])->withInput();
+        }
+        $label = ['limit' => '노출 제한 적용 예정(소명 대기)', 'warn' => '경고', 'skip' => '제안 안 함'][$data['level']];
         $this->audit($request, '제재', "작가 취소 누적 {$label} · " . trim($data['memo']), "U-{$id}", $rid ? ['restriction_id' => $rid] : []);
         Ui::forgetBadges();
         return back()->with('status', "{$label} 처리했어요.");

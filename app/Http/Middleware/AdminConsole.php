@@ -23,6 +23,10 @@ class AdminConsole
         }
         // 콘솔 세션 쿠키: HTTPS 에서만 · 자바스크립트 접근 불가 · 다른 사이트 요청에 안 실림
         config(['session.secure' => $request->isSecure() || app()->isProduction(), 'session.http_only' => true, 'session.same_site' => 'lax']);
+        // 주소 값(?st[]=x 같은 배열)은 버린다: 콘솔 화면은 주소에서 문자열만 읽는다(배열은 POST 본문 ids[] 등에만). (string) 변환 500 방지
+        foreach ($request->query->all() as $key => $value) {
+            if (is_array($value)) $request->query->remove($key);
+        }
 
         $response = app(ProjectDatabase::class)->run('starttoo', function () use ($request, $next, $mode) {
             if ($mode === 'auth') {

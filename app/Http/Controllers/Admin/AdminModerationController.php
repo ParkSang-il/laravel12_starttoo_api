@@ -957,8 +957,10 @@ class AdminModerationController extends AdminBaseController
         // 메시지 종류는 영어 값(image 등) 대신 한글로 보여 준다
         $kind = fn (?string $k) => '(' . (['image' => '사진', 'artwork' => '작품 공유', 'system' => '안내'][$k] ?? '메시지') . ')';
         if ($type === 'consultation') {
-            $lines = array_map(fn ($m) => ($m['sender_id'] === null ? '[안내]' : Ui::ref('U', $m['sender_id'])) . ': '
-                . ($m['kind'] === 'text' ? UsedOperations::maskContacts((string) $m['body']) : $kind($m['kind'])), array_slice($s['messages'] ?? [], -10));
+            // 예전 신고 스냅샷은 칸이 빠져 있을 수 있다
+            $lines = array_map(fn ($m) => (($m['sender_id'] ?? null) === null ? '[안내]' : Ui::ref('U', $m['sender_id'])) . ': '
+                . (($m['kind'] ?? 'text') === 'text' ? UsedOperations::maskContacts((string) ($m['body'] ?? '')) : $kind($m['kind'] ?? null)),
+                array_filter(array_slice($s['messages'] ?? [], -10), 'is_array'));
             return $lines ? implode("\n", $lines) : '(첨부된 메시지 없음)';
         }
         if ($type === 'message' || $type === 'used_message') {
