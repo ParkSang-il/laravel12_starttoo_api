@@ -1,12 +1,12 @@
 @extends('admin.layouts.app')
-@section('title', '광고 · 프리미엄 운영')
+@section('title', '광고 · 프리미엄')
 @section('content')
 
   <div style="flex: 999 1 560px; min-width: 0; padding: 28px clamp(16px, 3vw, 40px) 48px; box-sizing: border-box; display: flex; flex-direction: column; gap: 24px">
     <header style="display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px">
       <div style="display: flex; flex-direction: column; gap: 6px">
-        <h1 style="margin: 0; font-size: 26px; font-weight: 900; letter-spacing: -0.5px">광고 · 프리미엄 운영</h1>
-        <p style="margin: 0; font-size: 14px; color: #66625B">스폰서 노출 슬롯과 프리미엄 아티스트 구독을 관리해요.</p>
+        <h1 style="margin: 0; font-size: 26px; font-weight: 900; letter-spacing: -0.5px">광고 · 프리미엄</h1>
+        <p style="margin: 0; font-size: 14px; color: #66625B">{{ $paymentsOn ? '스폰서 노출 자리 · 작가 광고 · 프리미엄 작가 구독을 관리해요.' : '스폰서 노출 자리와 작가 광고를 관리해요.' }}</p>
       </div>
     </header>
 
@@ -57,7 +57,7 @@
     </section>
     @endif
 
-    {{-- 작가 광고 심사: 앱 「스튜디오 → 광고」에서 작가가 신청 · 변경 요청한 광고. 승인하면 바로 노출(결제는 Phase 6) --}}
+    {{-- 작가 광고 심사: 앱 「스튜디오 → 광고」에서 작가가 신청 · 변경 요청한 광고. 승인하면 바로 노출(결제는 아직 없음) --}}
     @if ($section ==='작가 광고 심사')
     <section style="background: #FFFFFF; border: 1px solid #E4E0D8; border-radius: 16px; overflow: hidden">
       <div style="padding: 18px 20px; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px">
@@ -128,7 +128,7 @@
     <section style="background: #FFFFFF; border: 1px solid #E4E0D8; border-radius: 16px; padding: 20px; display: flex; flex-direction: column; gap: 14px">
       <div style="display: flex; flex-direction: column; gap: 4px">
         <h2 style="margin: 0; font-size: 17px; font-weight: 700">작가 광고 상품</h2>
-        <span style="font-size: 13px; color: #66625B">단가는 부가세 별도이고 지금은 앱에 「예상 광고비」로만 안내해요(결제는 Phase 6). 자리 수 0은 제한 없음, 한 달 상품은 한 달에 받을 수 있는 광고 수예요.</span>
+        <span style="font-size: 13px; color: #66625B">단가는 부가세 별도이고 지금은 앱에 「예상 광고비」로만 안내해요(결제는 아직 없어요). 자리 수 0은 제한 없음, 한 달 상품은 한 달에 받을 수 있는 광고 수예요.</span>
       </div>
       <form method="POST" action="{{ $productsAction }}" style="display: flex; flex-direction: column; gap: 10px">
         @csrf
@@ -157,11 +157,12 @@
     </section>
     @endif
 
-    {{-- 환불 계산: 광고 운영 정책 「12. 환불」 · 「13. 서비스 장애 보상」 기준. 계산만 하고 돈은 움직이지 않는다(결제는 Phase 6) --}}
+    {{-- 환불 계산: 광고 운영 정책 「12. 환불」 · 「13. 서비스 장애 보상」 기준. 계산만 하고 돈은 움직이지 않는다.
+         결제를 끈 동안은 회색 + 「결제 켜면 사용」, 계산 버튼을 막는다(2026-12-16) --}}
     @if ($section === '환불 계산')
-    <section style="background: #FFFFFF; border: 1px solid #E4E0D8; border-radius: 16px; padding: 20px; display: flex; flex-direction: column; gap: 14px">
+    <section style="background: #FFFFFF; border: 1px solid #E4E0D8; border-radius: 16px; padding: 20px; display: flex; flex-direction: column; gap: 14px; {{ $paymentsOn ? '' : \App\Support\AdminUi::PAYMENTS_OFF_STYLE }}">
       <div style="display: flex; flex-direction: column; gap: 4px">
-        <h2 style="margin: 0; font-size: 17px; font-weight: 700">환불 계산</h2>
+        <h2 style="margin: 0; font-size: 17px; font-weight: 700">환불 계산@if (! $paymentsOn) <span style="{{ \App\Support\AdminUi::pill('gray') }}; vertical-align: middle">{{ \App\Support\AdminUi::PAYMENTS_OFF_NOTE }}</span>@endif</h2>
         <span style="font-size: 13px; color: #66625B">광고 운영 정책의 환불 기준으로 금액을 계산해요. 계산만 하고 실제 환불은 하지 않아요(결제 기능은 아직 없어요). 결제 금액은 광고비 + 부가세 10%로 봐요.</span>
       </div>
       <form method="GET" action="{{ $refundAction }}" style="display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end">
@@ -174,7 +175,7 @@
         </label>
         <label style="flex: 0 1 210px; display: flex; flex-direction: column; gap: 6px"><span style="font-size: 12px; font-weight: 700; color: #3A3731">끝내는 시각 <span style="font-weight: 400; color: #66625B">· 비우면 지금</span></span><input type="datetime-local" name="at" value="{{ $refundIn['at'] }}" style="height: 40px; border-radius: 10px; border: 1px solid #D9D4CB; padding: 0 12px; font-size: 14px; color: #141413; background: #FFFFFF; box-sizing: border-box; width: 100%"></label>
         <label style="flex: 0 1 150px; display: flex; flex-direction: column; gap: 6px"><span style="font-size: 12px; font-weight: 700; color: #3A3731">노출 안 된 일수 <span style="font-weight: 400; color: #66625B">· 장애만</span></span><input type="number" name="outage" min="0" max="{{ $refundMaxOutage }}" value="{{ $refundIn['outage'] }}" style="height: 40px; border-radius: 10px; border: 1px solid #D9D4CB; padding: 0 12px; font-size: 14px; color: #141413; background: #FFFFFF; box-sizing: border-box; width: 100%"></label>
-        <button type="submit" style="height: 40px; padding: 0 20px; border-radius: 10px; font-size: 14px; font-weight: 700; border: 0; background: #141413; color: #FFFFFF">계산</button>
+        <button type="submit" @disabled(! $paymentsOn) title="{{ $paymentsOn ? '' : \App\Support\AdminUi::PAYMENTS_OFF_NOTE }}" style="height: 40px; padding: 0 20px; border-radius: 10px; font-size: 14px; font-weight: 700; border: 0; background: #141413; color: #FFFFFF; cursor: {{ $paymentsOn ? 'pointer' : 'not-allowed' }}">계산</button>
       </form>
       @if ($refundError)
         <div style="padding: 12px 14px; border-radius: 10px; background: #FDE4DE; font-size: 13px; color: #A3301A">{{ $refundError }}</div>
@@ -196,7 +197,10 @@
           @endforeach
         </div>
       @endif
-      <span style="font-size: 12px; color: #66625B; line-height: 1.5">기준: 하루 단위는 남은 일수 × 하루 금액(끝낸 날은 쓴 날), 한 달 단위는 시작일 {{ \App\Services\Starttoo\ArtistAdRefunds::FULL_CANCEL_DAYS }}일 전까지 전액 · 그 뒤 시작 전 {{ (int) round(\App\Services\Starttoo\ArtistAdRefunds::LATE_CANCEL_RATE * 100) }}% · 노출 중이면 남은 일수 ÷ 그 달 날수. 위반으로 내린 광고는 0원, 멈춘 기간은 환불 대신 기간 연장. 정책 숫자를 바꾸면 서버 ArtistAdRefunds 상수도 같이 바꿔요.</span>
+      <span style="font-size: 12px; color: #66625B; line-height: 1.5">기준: 하루 단위는 남은 일수 × 하루 금액(끝낸 날은 쓴 날), 한 달 단위는 시작일 {{ \App\Services\Starttoo\ArtistAdRefunds::FULL_CANCEL_DAYS }}일 전까지 전액 · 그 뒤 시작 전 {{ (int) round(\App\Services\Starttoo\ArtistAdRefunds::LATE_CANCEL_RATE * 100) }}% · 노출 중이면 남은 일수 ÷ 그 달 날수. 위반으로 내린 광고는 0원, 멈춘 기간은 환불 대신 기간 연장.</span>
+      @if (\App\Support\AdminUi::showTech($admin))
+        <details style="font-size: 12px; color: #66625B"><summary style="cursor: pointer">기술 정보</summary>정책 숫자를 바꾸면 서버 ArtistAdRefunds 상수도 같이 바꿔요.</details>
+      @endif
     </section>
     @endif
 
@@ -251,7 +255,7 @@
           <h2 style="margin: 0; font-size: 17px; font-weight: 700">광고 운영 정책</h2>
           <span style="font-size: 13px; color: #66625B">작가가 광고 심사를 요청할 때 동의하는 정책이에요(앱 「광고 만들기 → 심사 요청」에서 열어 봐요). 저장하면 새 버전이 되고, 다음 심사 요청부터 새 정책에 동의해요. 동의한 버전은 광고마다 남아요.</span>
         </div>
-        <span style="font-size: 12px; color: #66625B">{{ $policy['updated_at'] ? '현재 버전 ' . $policy['version'] : '기본안(개발용 초안) 사용 중 · 정식 운영 전 검토 필요' }}</span>
+        <span style="font-size: 12px; color: #66625B">{{ $policy['updated_at'] ? '현재 버전 ' . $policy['version'] : '기본안 사용 중 · 정식 운영 전 검토 필요' }}</span>
       </div>
       @error('policy')<div style="font-size: 13px; color: #B3261E">{{ $message }}</div>@enderror
       <form method="POST" action="{{ $policyAction }}" style="display: flex; flex-direction: column; gap: 10px">
@@ -334,7 +338,7 @@
           </div>
           <label style="display: flex; flex-direction: column; gap: 6px"><span style="font-size: 13px; font-weight: 700; color: #3A3731">광고 문구</span><input name="title" required maxlength="80" value="{{ old('title', $form['text']) }}" placeholder="예: 12월 예약 오픈 · 첫 방문 10% 할인" style="height: 44px; border-radius: 10px; border: 1px solid #D9D4CB; padding: 0 12px; font-size: 14px; color: #141413; background: #FFFFFF; box-sizing: border-box; width: 100%"></label>
           <div style="display: flex; flex-wrap: wrap; gap: 14px">
-            <label style="flex: 1 1 200px; display: flex; flex-direction: column; gap: 6px"><span style="font-size: 13px; font-weight: 700; color: #3A3731">누르면 이동 · 작가 회원 번호</span><input name="artist" maxlength="14" value="{{ old('artist', $form['artist']) }}" placeholder="예: U-12 → 그 작가 상점" style="height: 44px; border-radius: 10px; border: 1px solid #D9D4CB; padding: 0 12px; font-size: 14px; color: #141413; background: #FFFFFF; box-sizing: border-box; width: 100%"></label>
+            <label style="flex: 1 1 200px; display: flex; flex-direction: column; gap: 6px"><span style="font-size: 13px; font-weight: 700; color: #3A3731">누르면 이동 · 작가 회원 번호</span><input name="artist" maxlength="20" value="{{ old('artist', $form['artist']) }}" placeholder="예: 회원 #12 → 그 작가 상점" style="height: 44px; border-radius: 10px; border: 1px solid #D9D4CB; padding: 0 12px; font-size: 14px; color: #141413; background: #FFFFFF; box-sizing: border-box; width: 100%"></label>
             <label style="flex: 1 1 200px; display: flex; flex-direction: column; gap: 6px"><span style="font-size: 13px; font-weight: 700; color: #3A3731">또는 링크</span><input name="link" maxlength="200" value="{{ old('link', $form['link']) }}" placeholder="/community/post?id=3 또는 https://" style="height: 44px; border-radius: 10px; border: 1px solid #D9D4CB; padding: 0 12px; font-size: 14px; color: #141413; background: #FFFFFF; box-sizing: border-box; width: 100%"></label>
           </div>
           {{-- 기기별 연결 주소: 앱 광고처럼 아이폰은 앱스토어, 안드로이드는 플레이스토어로 보내야 할 때. 비우면 위 링크 --}}
@@ -463,10 +467,11 @@
       </section>
     @endif
 
-    @if ($section ==='프리미엄 구독')
+    {{-- 결제를 끈 동안은 탭 자체가 없다(컨트롤러가 첫 탭으로 돌린다) --}}
+    @if ($section ==='프리미엄 구독' && $paymentsOn)
     <section style="display: flex; flex-direction: column; gap: 14px">
       <div style="display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 8px">
-        <h2 style="margin: 0; font-size: 17px; font-weight: 700">프리미엄 아티스트 구독</h2>
+        <h2 style="margin: 0; font-size: 17px; font-weight: 700">프리미엄 작가 구독</h2>
         <span style="height: 28px; padding: 0 10px; border-radius: 14px; background: #ECEAE5; color: #55524C; font-size: 12px; font-weight: 700; display: inline-flex; align-items: center">작가 확보 후 오픈 예정</span>
       </div>
       <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr)); gap: 14px">

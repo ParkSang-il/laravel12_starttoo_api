@@ -10,7 +10,7 @@
       </div>
       <div style="display: flex; flex-wrap: wrap; gap: 8px">
         <a href="{{ $jobsHref }}" style="height: 40px; padding: 0 16px; border-radius: 10px; font-size: 14px; font-weight: 700; display: inline-flex; align-items: center; border: 1px solid #D9D4CB; background: #FFFFFF; color: #141413; text-decoration: none">변환 기록</a>
-        @if ($contentHref)<a href="{{ $contentHref }}" style="height: 40px; padding: 0 16px; border-radius: 10px; font-size: 14px; font-weight: 700; display: inline-flex; align-items: center; border: 1px solid #D9D4CB; background: #FFFFFF; color: #141413; text-decoration: none">게시물 관리(숨김 · 삭제)</a>@endif
+        @if ($contentHref)<a href="{{ $contentHref }}" style="height: 40px; padding: 0 16px; border-radius: 10px; font-size: 14px; font-weight: 700; display: inline-flex; align-items: center; border: 1px solid #D9D4CB; background: #FFFFFF; color: #141413; text-decoration: none">콘텐츠 관리(숨김 · 삭제)</a>@endif
       </div>
     </header>
     <section style="display: flex; flex-wrap: wrap; gap: 20px; align-items: flex-start">
@@ -20,8 +20,12 @@
       <div style="flex: 1 1 280px; min-width: 0; background: #FFFFFF; border: 1px solid #E4E0D8; border-radius: 16px; padding: 20px; display: flex; flex-direction: column; gap: 12px">
         <div style="display: flex; justify-content: space-between; gap: 10px"><strong style="font-size: 15px">내용</strong><span style="{{ $pill }}">{{ $state }}</span></div>
         <p style="margin: 0; font-size: 14px; line-height: 1.6; white-space: pre-wrap">{{ $title }}</p>
-        <span id="player-error" role="alert" hidden style="font-size: 13px; color: #A3301A">영상을 불러오지 못했어요. CDN 주소(STARTTOO_VIDEO_CDN_URL)가 비공개 파일을 내보내는지 확인해주세요.</span>
-        <span style="font-size: 12px; color: #66625B; line-height: 1.5">신고 사유를 확인하며 볼 때는 신고 화면의 시점을 참고해 재생 막대를 옮겨주세요. 숨김 · 삭제는 「게시물 관리」에서 해요.</span>
+        <span id="player-error" role="alert" hidden style="font-size: 13px; color: #A3301A">영상을 불러오지 못했어요. 잠시 후 다시 열어 보고, 계속 안 되면 개발 담당에게 알려주세요.</span>
+        <span style="font-size: 12px; color: #66625B; line-height: 1.5">신고 사유를 확인하며 볼 때는 신고 화면의 시점을 참고해 재생 막대를 옮겨주세요. 숨김 · 삭제는 「콘텐츠」에서 해요.</span>
+        {{-- 설정 이름은 최고 관리자에게만 접어서 --}}
+        @if (\App\Support\AdminUi::showTech($admin))
+          <details style="font-size: 12px; color: #66625B"><summary style="cursor: pointer">기술 정보</summary>재생 안 되면 CDN 주소(.env STARTTOO_VIDEO_CDN_URL)가 비공개 파일을 내보내는지 확인 · HLS 재생</details>
+        @endif
       </div>
     </section>
   </div>

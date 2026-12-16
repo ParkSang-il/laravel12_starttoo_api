@@ -1,5 +1,5 @@
 @extends('admin.layouts.app')
-@section('title', '오픈견적 관리')
+@section('title', '오픈견적')
 @section('content')
 @php
   $btn = 'height: 40px; padding: 0 16px; border-radius: 10px; font-size: 14px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; gap: 6px';
@@ -10,7 +10,7 @@
     @include('admin.partials.flash')
     <header style="display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px">
       <div style="display: flex; flex-direction: column; gap: 6px">
-        <h1 style="margin: 0; font-size: 26px; font-weight: 900; letter-spacing: -0.5px">오픈견적 관리</h1>
+        <h1 style="margin: 0; font-size: 26px; font-weight: 900; letter-spacing: -0.5px">오픈견적</h1>
         <p style="margin: 0; font-size: 14px; color: #66625B">고객이 올린 오픈견적과 작가가 보낸 견적을 보고, 신고 · 커버업 판정 · 숨김을 처리해요.</p>
       </div>
       <div style="display: flex; flex-wrap: wrap; gap: 8px">
@@ -105,7 +105,7 @@
               <span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px"><strong>{{ $q['artist'] }}</strong><span style="color: #66625B">{{ $q['detail'] }}</span>
                 @if ($q['chatHref'] || $q['bookingHref'])
                   <span style="display: flex; gap: 10px; font-size: 12px">
-                    @if ($q['chatHref'])<a href="{{ $q['chatHref'] }}" style="color: #1F5FA8; font-weight: 700">연결 상담 보기</a>@endif
+                    @if ($q['chatHref'])<a href="{{ $q['chatHref'] }}" style="color: #1F5FA8; font-weight: 700">연결 상담 채팅 보기</a>@endif
                     @if ($q['bookingHref'])<a href="{{ $q['bookingHref'] }}" style="color: #1F5FA8; font-weight: 700">예약 보기</a>@endif
                   </span>
                 @endif

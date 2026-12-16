@@ -84,6 +84,8 @@ class RuleValues
         'sanction.deposit_only_revoke' => ['제재 · 운영', '작가 예약금만 누적 — 자격 박탈', 8, '건', 'ART.SANCTION'],
         'sanction.artist_cancel_warn' => ['제재 · 운영', '작가 취소 — 경고(90일)', 3, '건', 'ART.SANCTION'],
         'sanction.artist_cancel_limit' => ['제재 · 운영', '작가 취소 — 노출 제한', 5, '건', 'ART.SANCTION'],
+        // 2026-12-16 결정: 노출 제한은 운영자 확정 뒤 이 기간이 지나면 자동 해제(운영자가 더 일찍 해제할 수 있다)
+        'sanction.artist_cancel_limit_days' => ['제재 · 운영', '작가 취소 — 노출 제한 기간(확정 후)', 30, '일', 'ART.SANCTION'],
         'sanction.customer_noshow_30d' => ['제재 · 운영', '고객 노쇼 1년 — 30일 예약 제한', 2, '회', 'SVC.SANCTION'],
         'sanction.customer_noshow_90d' => ['제재 · 운영', '고객 노쇼 1년 — 90일 예약 제한', 3, '회', 'SVC.SANCTION'],
         'sanction.appeal_days' => ['제재 · 운영', '소명 기간', 7, '일', 'SVC.SANCTION'],

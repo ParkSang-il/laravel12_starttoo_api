@@ -13,7 +13,7 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\View\View;
 
 /**
- * M-05 게시물 · 작품 → 「댓글」 탭(디자인 AdminContentsComments).
+ * M-05 콘텐츠 → 「댓글」 탭(디자인 AdminContentsComments).
  * 작품 · 도안 · 게시물 · 무빙 · 커뮤니티 댓글을 한 표로 보고 숨김 · 복구 · 삭제(작성자에게 알림)한다.
  * - 숨김 · 삭제는 그 댓글의 미처리 신고를 함께 「처리 완료」(Reports::moderate → 신고자에게 결과 알림)
  * - 삭제 = 복구 가능한 숨김(moderation_removed_at), 되돌리기는 최고 관리자만. 작성자에게 「댓글이 삭제됐어요」 안내

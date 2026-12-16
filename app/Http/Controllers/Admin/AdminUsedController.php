@@ -13,7 +13,7 @@ use Illuminate\Http\Request;
 use Illuminate\View\View;
 
 /**
- * 운영 콘솔 「중고거래 관리」(기획안 「추가 운영 관리 포인트」, 2026-12-08 결정).
+ * 운영 콘솔 「중고거래」(기획안 「추가 운영 관리 포인트」, 2026-12-08 결정).
  * - 검토 필요: 금지 품목 감지 단어 · 중복 글(자동 숨김 아님) → 문제없음 · 숨김
  * - 사기 의심: 판매자별 신호(30일 사기 신고 · 신규 작가 고가 글 · 선입금 · 계좌 문구)
  * - 거래 채팅: 모든 거래 채팅방. 열람 사유를 고르면 30분 동안 대화를 볼 수 있고, 열람마다 감사 로그 · 계좌 · 전화번호는 가린다
@@ -162,11 +162,11 @@ class AdminUsedController extends AdminBaseController
             'href' => Ui::memberUrl($s['user_id']) . '#used-ban',
             'itemsHref' => route('admin.used', ['author' => $s['user_id']]),
             'reportsHref' => Ui::memberReportsUrl($s['user_id']),
-            'chatsHref' => route('admin.used', ['tab' => '거래 채팅', 'q' => 'U-' . $s['user_id']]),
+            'chatsHref' => route('admin.used', ['tab' => '거래 채팅', 'q' => Ui::ref('U', $s['user_id'])]),
         ], app(UsedOperations::class)->fraudSignals());
     }
 
-    /** 모든 거래 채팅방(최근 메시지 순). q = 닉네임 · 「U-회원번호」 · 「#글번호」 */
+    /** 모든 거래 채팅(최근 메시지 순). q = 닉네임 · 「회원 #번호」(옛 표기 U-번호도) · 「#글번호」 */
     private function chats(Request $request): array
     {
         $db = $this->db();
@@ -174,7 +174,9 @@ class AdminUsedController extends AdminBaseController
         $q = $db->table('starttoo_used_rooms as r')->join('starttoo_used_items as i', 'i.id', '=', 'r.item_id')
             ->leftJoin('starttoo_users as s', 's.id', '=', 'r.seller_id')->leftJoin('starttoo_users as b', 'b.id', '=', 'r.buyer_id');
         if ($term !== '') {
-            if (preg_match('/^U-?(\d+)$/i', $term, $m)) $q->where(fn ($w) => $w->where('r.seller_id', (int) $m[1])->orWhere('r.buyer_id', (int) $m[1]));
+            // 「회원」 · 「U」로 시작할 때만 회원 번호(「#12」 · 「12」만 쓰면 지금처럼 글 번호)
+            $userId = preg_match('/^(?:U|회원)/iu', $term) ? Ui::parseId($term, 'U') : null;
+            if ($userId !== null) $q->where(fn ($w) => $w->where('r.seller_id', $userId)->orWhere('r.buyer_id', $userId));
             elseif (preg_match('/^#?(\d+)$/', $term, $m)) $q->where('r.item_id', (int) $m[1]);
             else {
                 $like = '%' . addcslashes(mb_substr($term, 0, 40), '%_\\') . '%';
@@ -191,7 +193,7 @@ class AdminUsedController extends AdminBaseController
         $selId = (int) $request->query('sel', 0);
         if (!$selId || !$db->table('starttoo_used_rooms')->where('id', $selId)->exists()) $selId = (int) ($rows->first()->id ?? 0);
         $list = $rows->map(fn ($r) => [
-            'id' => 'T-' . $r->id, 'title' => mb_strimwidth((string) $r->title, 0, 40, '…'), 'itemHref' => Ui::contentUrl('used', $r->item_id),
+            'id' => Ui::ref('T', $r->id), 'title' => mb_strimwidth((string) $r->title, 0, 40, '…'), 'itemHref' => Ui::contentUrl('used', $r->item_id),
             'seller' => $r->seller ?? '-', 'buyer' => $r->buyer ?? '-', 'sellerHref' => Ui::memberUrl($r->seller_id), 'buyerHref' => Ui::memberUrl($r->buyer_id),
             'status' => self::STATUS[$r->status] ?? $r->status, 'last' => Ui::date($r->last_message_at, 'm.d H:i'),
             'reported' => in_array((int) $r->id, $reported, true),
@@ -207,7 +209,7 @@ class AdminUsedController extends AdminBaseController
                 ->where('r.id', $selId)->first(['r.*', 'i.title', 's.nickname as seller', 'b.nickname as buyer']))) {
             $counts = $db->table('starttoo_used_messages')->where('room_id', $selId)->groupBy('kind')->selectRaw('kind, COUNT(*) as n')->pluck('n', 'kind');
             $sel = [
-                'id' => 'T-' . $selId, 'title' => (string) $room->title, 'seller' => $room->seller ?? '-', 'buyer' => $room->buyer ?? '-',
+                'id' => Ui::ref('T', $selId), 'title' => (string) $room->title, 'seller' => $room->seller ?? '-', 'buyer' => $room->buyer ?? '-',
                 'msgs' => number_format((int) $counts->sum()), 'files' => number_format((int) ($counts['image'] ?? 0)),
                 'openAction' => route('admin.used.chats.open', $selId),
                 'grantText' => $opened ? '열람 사유: ' . $grant['reason'] . ' · ' . date('m.d H:i', (int) $grant['at']) . ' · ' . $this->admin($request)->name
@@ -240,7 +242,7 @@ class AdminUsedController extends AdminBaseController
             'reason' => in_array($request->query('reason'), self::CHAT_REASONS, true) ? (string) $request->query('reason') : self::CHAT_REASONS[0],
             'reasons' => Ui::chips(self::CHAT_REASONS, in_array($request->query('reason'), self::CHAT_REASONS, true) ? (string) $request->query('reason') : self::CHAT_REASONS[0], 'reason'),
             'pages' => Ui::pages($page, false, (int) ceil($total / self::PER_PAGE)),
-            'totalLabel' => '거래 채팅방 ' . number_format($total) . '개',
+            'totalLabel' => '거래 채팅 ' . number_format($total) . '개',
         ];
     }
 

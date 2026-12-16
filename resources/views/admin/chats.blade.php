@@ -1,12 +1,12 @@
 @extends('admin.layouts.app')
-@section('title', '상담 · 채팅 모니터링')
+@section('title', '상담 채팅')
 @section('content')
 
   <div style="flex: 999 1 560px; min-width: 0; padding: 28px clamp(16px, 3vw, 40px) 48px; box-sizing: border-box; display: flex; flex-direction: column; gap: 24px">
     <header style="display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px">
       <div style="display: flex; flex-direction: column; gap: 6px">
-        <h1 style="margin: 0; font-size: 26px; font-weight: 900; letter-spacing: -0.5px">상담 · 채팅 모니터링</h1>
-        <p style="margin: 0; font-size: 14px; color: #66625B">모든 상담방을 볼 수 있어요. 열람 사유를 고르면 30분 동안 대화를 볼 수 있고, 열람할 때마다 감사 로그에 남아요. 계좌 · 전화번호는 가려져요.</p>
+        <h1 style="margin: 0; font-size: 26px; font-weight: 900; letter-spacing: -0.5px">상담 채팅</h1>
+        <p style="margin: 0; font-size: 14px; color: #66625B">모든 상담 채팅을 볼 수 있어요. 열람 사유를 고르면 30분 동안 대화를 볼 수 있고, 열람할 때마다 감사 로그에 남아요. 계좌 · 전화번호는 가려져요.</p>
       </div>
       <div style="display: flex; flex-wrap: wrap; gap: 8px"><a href="{{ route('admin.payments') }}" style="height: 40px; padding: 0 16px; border-radius: 10px; font-size: 14px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; gap: 6px; border: 1px solid #D9D4CB; background: #FFFFFF; color: #141413">예약 보기</a></div>
     </header>
@@ -19,7 +19,7 @@
         </div>
         <div style="overflow-x: auto">
           <table style="width: 100%; min-width: 720px; border-collapse: collapse">
-            <thead><tr><th style="text-align: left; padding: 12px 16px; font-size: 12px; color: #66625B; border-bottom: 1px solid #E4E0D8; white-space: nowrap">채팅방</th><th style="text-align: left; padding: 12px 16px; font-size: 12px; color: #66625B; border-bottom: 1px solid #E4E0D8; white-space: nowrap">고객</th><th style="text-align: left; padding: 12px 16px; font-size: 12px; color: #66625B; border-bottom: 1px solid #E4E0D8; white-space: nowrap">아티스트</th><th style="text-align: left; padding: 12px 16px; font-size: 12px; color: #66625B; border-bottom: 1px solid #E4E0D8; white-space: nowrap">단계</th><th style="text-align: left; padding: 12px 16px; font-size: 12px; color: #66625B; border-bottom: 1px solid #E4E0D8; white-space: nowrap">최근 메시지</th><th style="text-align: left; padding: 12px 16px; font-size: 12px; color: #66625B; border-bottom: 1px solid #E4E0D8; white-space: nowrap">사유</th></tr></thead>
+            <thead><tr><th style="text-align: left; padding: 12px 16px; font-size: 12px; color: #66625B; border-bottom: 1px solid #E4E0D8; white-space: nowrap">상담 채팅</th><th style="text-align: left; padding: 12px 16px; font-size: 12px; color: #66625B; border-bottom: 1px solid #E4E0D8; white-space: nowrap">고객</th><th style="text-align: left; padding: 12px 16px; font-size: 12px; color: #66625B; border-bottom: 1px solid #E4E0D8; white-space: nowrap">작가</th><th style="text-align: left; padding: 12px 16px; font-size: 12px; color: #66625B; border-bottom: 1px solid #E4E0D8; white-space: nowrap">단계</th><th style="text-align: left; padding: 12px 16px; font-size: 12px; color: #66625B; border-bottom: 1px solid #E4E0D8; white-space: nowrap">최근 메시지</th><th style="text-align: left; padding: 12px 16px; font-size: 12px; color: #66625B; border-bottom: 1px solid #E4E0D8; white-space: nowrap">사유</th></tr></thead>
             <tbody>
               @forelse ($rooms as $r)
               <tr style="{{ $r['rowStyle'] }}">
@@ -31,7 +31,7 @@
                 <td style="padding: 14px 16px; font-size: 14px; border-bottom: 1px solid #F0EDE7; white-space: nowrap"><span style="{{ $r['pill'] }}">{{ $r['flag'] }}</span></td>
               </tr>
               @empty
-              <tr><td colspan="6" style="padding: 32px 16px; font-size: 14px; color: #66625B; text-align: center">해당하는 채팅방이 없어요.</td></tr>
+              <tr><td colspan="6" style="padding: 32px 16px; font-size: 14px; color: #66625B; text-align: center">해당하는 상담 채팅이 없어요.</td></tr>
               @endforelse
             </tbody>
           </table>
@@ -81,7 +81,7 @@
           @if (!empty($sel['detections']))
             <div style="padding: 0 20px 16px; display: flex; flex-direction: column; gap: 6px">
               <strong style="font-size: 13px">채팅 감지 기록</strong>
-              <span style="font-size: 12px; color: #66625B">메시지 내용은 복사하지 않고 감지 기록만 남겨요. 같은 방 3회면 운영 큐에 자동 등록.</span>
+              <span style="font-size: 12px; color: #66625B">메시지 내용은 복사하지 않고 감지 기록만 남겨요. 같은 상담 채팅에서 3회면 「미처리 신고」에 자동으로 올라가요.</span>
               @foreach ($sel['detections'] as $d)
                 <div style="display: flex; gap: 10px; font-size: 13px; flex-wrap: wrap"><span style="color: #66625B; width: 90px">{{ \App\Support\AdminUi::date($d['at'], 'm.d H:i') }}</span><span style="{{ \App\Support\AdminUi::pill('amber') }}">{{ implode(' · ', $d['kinds']) }}</span><span>{{ $d['who'] }}</span></div>
               @endforeach

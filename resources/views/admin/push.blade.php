@@ -1,11 +1,11 @@
 @extends('admin.layouts.app')
-@section('title', '알림 · 푸시 발송')
+@section('title', '푸시')
 @section('content')
 
   <div style="flex: 999 1 560px; min-width: 0; padding: 28px clamp(16px, 3vw, 40px) 48px; box-sizing: border-box; display: flex; flex-direction: column; gap: 24px">
     <header style="display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px">
       <div style="display: flex; flex-direction: column; gap: 6px">
-        <h1 style="margin: 0; font-size: 26px; font-weight: 900; letter-spacing: -0.5px">알림 · 푸시 발송</h1>
+        <h1 style="margin: 0; font-size: 26px; font-weight: 900; letter-spacing: -0.5px">푸시</h1>
         <p style="margin: 0; font-size: 14px; color: #66625B">공지 · 이벤트 푸시를 보내고, 서비스 자동 알림 상태를 확인해요.</p>
       </div>
     </header>
@@ -19,7 +19,7 @@
       @endforeach
     </section>
 
-    @include('admin.partials.sections', ['sectionsLabel' => '알림 · 푸시 항목'])
+    @include('admin.partials.sections', ['sectionsLabel' => '푸시 항목'])
 
     @if ($section === '새 푸시 보내기')
     <section style="display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-start">
@@ -55,6 +55,10 @@
         @endif
         @if ($blocked)
           <div style="border-radius: 12px; background: #ECEAE5; color: #55524C; padding: 12px 14px; font-size: 13px; line-height: 1.5">{{ $blocked }}</div>
+          {{-- 설정 이름은 최고 관리자에게만 접어서 --}}
+          @if (\App\Support\AdminUi::showTech($admin))
+            <details style="font-size: 12px; color: #66625B"><summary style="cursor: pointer">기술 정보</summary>.env STARTTOO_PUSH_ENABLED{{ $info ? '' : ' · STARTTOO_MARKETING_PUSH_ENABLED' }}</details>
+          @endif
         @endif
         @if ($canSend)
           <button type="submit" form="f-send" data-confirm="{{ $info ? '앱 알림을 켠 모든 회원에게 정보성 푸시를 보낼까요? 광고 내용이 없는지 확인해주세요.' : '광고 푸시를 보낼까요?' }} 보낸 뒤에는 남은 발송만 취소할 수 있어요." style="height: 40px; padding: 0 16px; border-radius: 10px; font-size: 14px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; gap: 6px; border: 0; background: #141413; color: #FFFFFF">{{ $sendLabel }}</button>
@@ -74,7 +78,11 @@
 
     @if ($section === '서비스 자동 알림')
     <section style="background: #FFFFFF; border: 1px solid #E4E0D8; border-radius: 16px; overflow: hidden">
-      <div style="padding: 18px 20px 8px"><h2 style="margin: 0; font-size: 17px; font-weight: 700">서비스 자동 알림</h2><span style="font-size: 13px; color: #66625B">앱을 보고 있으면 소켓으로 바로, 나가 있으면 푸시로 보내요. 끄고 켜기는 서버 설정(.env STARTTOO_PUSH_ENABLED)이에요.</span></div>
+      <div style="padding: 18px 20px 8px"><h2 style="margin: 0; font-size: 17px; font-weight: 700">서비스 자동 알림</h2><span style="font-size: 13px; color: #66625B">앱을 보고 있으면 바로, 나가 있으면 푸시로 보내요. 끄고 켜기는 서버 설정이에요.</span>
+        @if (\App\Support\AdminUi::showTech($admin))
+          <details style="font-size: 12px; color: #66625B; margin-top: 4px"><summary style="cursor: pointer">기술 정보</summary>앱 사용 중에는 소켓, 아니면 푸시 · .env STARTTOO_PUSH_ENABLED</details>
+        @endif
+      </div>
       @foreach ($autos as $a)
         <div style="min-height: 54px; padding: 8px 20px; border-top: 1px solid #F0EDE7; display: flex; align-items: center; gap: 10px">
           <span style="flex: 1; display: flex; flex-direction: column; gap: 2px"><span style="font-size: 14px; font-weight: 700">{{ $a['label'] }}</span><span style="font-size: 12px; color: #66625B">{{ $a['ch'] }}</span></span>

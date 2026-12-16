@@ -6,7 +6,7 @@
   <div style="flex: 999 1 560px; min-width: 0; padding: 28px clamp(16px, 3vw, 40px) 48px; box-sizing: border-box; display: flex; flex-direction: column; gap: 24px">
     <header style="display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px">
       <div style="display: flex; flex-direction: column; gap: 6px">
-        <a href="{{ route('admin.payments') }}" class="btn-a" style="font-size: 13px; color: #66625B">← 예약 · 결제</a>
+        <a href="{{ route('admin.payments') }}" class="btn-a" style="font-size: 13px; color: #66625B">← 결제 예약</a>
         <h1 style="margin: 0; font-size: 26px; font-weight: 900; letter-spacing: -0.5px">{{ $title }}</h1>
         <p style="margin: 0; font-size: 14px; color: #66625B">{{ $sub }}</p>
       </div>
@@ -78,7 +78,7 @@
 
             @if ($adjust['project'])
               <form method="POST" action="{{ route('admin.payments.adjust.project', $rid) }}" style="display: flex; flex-direction: column; gap: 10px; padding-top: 14px; border-top: 1px solid #F0EDE7">@csrf
-                <strong style="font-size: 14px">박스페이 날짜 · P-{{ $adjust['project']['id'] }} ({{ $adjust['project']['status'] }})</strong>
+                <strong style="font-size: 14px">박스페이 날짜 · {{ \App\Support\AdminUi::ref('P', $adjust['project']['id']) }}@if (\App\Support\AdminUi::showTech($admin)) <span style="font-weight: 400; color: #66625B">({{ $adjust['project']['status'] }})</span>@endif</strong>
                 <span style="font-size: 12px; color: #66625B">마지막 시술일을 바꾸면 미예약 알림 · 해지 타이머를 그 날 기준으로 다시 걸어요. 해지는 「미예약 알림 시각 + 유예 일수」가 지나야 실행돼요.</span>
                 <div style="display: flex; flex-wrap: wrap; gap: 10px">
                   <label style="{{ $lb }}"><span style="{{ $cap }}">마지막 시술일</span><input type="datetime-local" name="last_session_at" value="{{ $adjust['project']['last_session_at'] }}" style="{{ $in }}"></label>
@@ -130,7 +130,7 @@
           <div style="padding: 16px 18px"><h2 style="margin: 0; font-size: 17px; font-weight: 700">정산 줄</h2></div>
           <div style="overflow-x: auto">
             <table style="width: 100%; min-width: 700px; border-collapse: collapse">
-              <thead><tr>@foreach (['유형', 'gross', '수수료', 'PG', 'net', '지급 기한', '상태'] as $h)<th style="text-align: left; padding: 12px 16px; font-size: 12px; color: #66625B; border-bottom: 1px solid #E4E0D8; white-space: nowrap">{{ $h }}</th>@endforeach</tr></thead>
+              <thead><tr>@foreach (['유형', '금액', '수수료', 'PG 수수료', '지급액', '지급 기한', '상태'] as $h)<th style="text-align: left; padding: 12px 16px; font-size: 12px; color: #66625B; border-bottom: 1px solid #E4E0D8; white-space: nowrap">{{ $h }}</th>@endforeach</tr></thead>
               <tbody>
                 @forelse ($lines as $e)
                   <tr>

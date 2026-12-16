@@ -1,11 +1,11 @@
 @extends('admin.layouts.app')
-@section('title', '앱 버전 · 강제 업데이트')
+@section('title', '앱 버전')
 @section('content')
 
   <div style="flex: 999 1 560px; min-width: 0; padding: 28px clamp(16px, 3vw, 40px) 48px; box-sizing: border-box; display: flex; flex-direction: column; gap: 24px">
     <header style="display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px">
       <div style="display: flex; flex-direction: column; gap: 6px">
-        <h1 style="margin: 0; font-size: 26px; font-weight: 900; letter-spacing: -0.5px">앱 버전 · 강제 업데이트</h1>
+        <h1 style="margin: 0; font-size: 26px; font-weight: 900; letter-spacing: -0.5px">앱 버전</h1>
         <p style="margin: 0; font-size: 14px; color: #66625B">최소 지원 버전보다 낮은 앱은 업데이트 전까지 쓸 수 없고, 권장 버전보다 낮으면 업데이트 안내만 떠요.</p>
       </div>
       <div style="display: flex; flex-wrap: wrap; gap: 8px"><span style="{{ $liveStyle }}">{{ $liveLabel }}</span></div>
@@ -69,7 +69,8 @@
             @endforeach
           </div>
           <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center">
-            <span style="flex: 1 1 240px; font-size: 12px; color: #66625B; line-height: 1.5">저장하면 앱이 다음 실행 · 앞으로 올 때 <code style="font-family: ui-monospace, Menlo, monospace">GET /api/v1/projects/starttoo/app/version</code>으로 확인해요. 설정 변경은 감사 로그에 남아요.@if (! $canSave) 저장은 최고 관리자만 할 수 있어요.@endif</span>
+            <span style="flex: 1 1 240px; font-size: 12px; color: #66625B; line-height: 1.5">저장하면 앱이 다음 실행 · 앞으로 올 때 확인해요. 설정 변경은 감사 로그에 남아요.@if (! $canSave) 저장은 최고 관리자만 할 수 있어요.@endif
+              @if (\App\Support\AdminUi::showTech($admin))<details style="margin-top: 4px"><summary style="cursor: pointer">기술 정보</summary>확인 주소 <code style="font-family: ui-monospace, Menlo, monospace">GET /api/v1/projects/starttoo/app/version</code> · 강제 업데이트 시 API 차단은 426 Upgrade Required 로 응답해요.</details>@endif</span>
             @if ($canSave)
               <button type="submit" form="f-save" @disabled($invalid) data-confirm="이 설정을 앱에 바로 적용할까요? 최소 버전 · 점검 모드는 회원 앱을 막아요." style="height: 40px; padding: 0 16px; border-radius: 10px; font-size: 14px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; gap: 6px; border: 0; background: #141413; color: #FFFFFF">{{ $saveLabel }}</button>
             @endif
@@ -111,7 +112,7 @@
           <span style="font-size: 12px; color: #66625B">{{ $h['who'] }} · {{ $h['why'] }}</span>
         </div>
       @empty
-        <p style="margin: 0; padding: 14px 20px 18px; font-size: 13px; color: #66625B">아직 바꾼 적이 없어요. 지금 값은 서버 .env 기본값이에요.</p>
+        <p style="margin: 0; padding: 14px 20px 18px; font-size: 13px; color: #66625B">아직 바꾼 적이 없어요. 지금 값은 서버 기본값이에요.</p>
       @endforelse
     </section>
     @endif

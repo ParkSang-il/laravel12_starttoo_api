@@ -10,7 +10,7 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 
 /**
- * M-OQ-01 오픈견적 관리(디자인 AdminOpenQuotes): 지표 · 지역별 공급 · 목록(탭 6개) · 상세 · 조치.
+ * M-OQ-01 「오픈견적」 메뉴(디자인 AdminOpenQuotes): 지표 · 지역별 공급 · 목록(탭 6개) · 상세 · 조치.
  * 사진 · 고객 원문은 사유를 입력한 뒤 30분만 볼 수 있고 감사 로그에 남는다(채팅 열람과 같은 방식).
  * 조치(커버업 판정 · 숨김 · 해제 · 강제 마감 · 사진 삭제 · 견적 숨김)는 처리 사유와 함께 고객 · 작가에게 알림, 감사 로그.
  */
@@ -110,7 +110,7 @@ class AdminOpenQuotesController extends AdminBaseController
         $first = $urgent[$r->id] ?? null;
         $late = $first && Carbon::parse($first)->lte(now()->subHours(OpenRequests::URGENT_REPORT_HOURS));
         $left = $r->status === 'open' ? max(0, (int) ceil(now()->diffInMinutes(Carbon::parse($r->closes_at), false) / 1440)).'일' : '—';
-        return ['id' => 'OQ-' . $r->id, 'date' => Ui::date($r->created_at, 'm.d H:i'), 'title' => $this->title($r),
+        return ['id' => Ui::ref('OQ', $r->id), 'date' => Ui::date($r->created_at, 'm.d H:i'), 'title' => $this->title($r),
             'region' => $regions[$r->region] ?? $r->region, 'customer' => Ui::maskName($r->nickname), 'quotes' => (int) $r->quotes . '건',
             'reacted' => (int) $r->reacted . '건', 'left' => $left, 'state' => $state[0], 'pill' => Ui::pill($state[1]),
             'report' => isset($reports[$r->id]) ? '신고 ' . $reports[$r->id]->n : '',
@@ -154,10 +154,10 @@ class AdminOpenQuotesController extends AdminBaseController
         $state = $r->hidden_at ? ['숨김', 'red'] : ($r->status === 'open' ? ['진행 중', 'green'] : ['마감', 'gray']);
         $rep = $reports[$id] ?? null;
         $photos = [...(json_decode($r->ref_images ?? '[]', true) ?: []), ...(json_decode($r->body_images ?? '[]', true) ?: [])];
-        return ['id' => 'OQ-' . $r->id, 'rawId' => (int) $r->id, 'title' => $this->title($r), 'state' => $state[0], 'pill' => Ui::pill($state[1]),
+        return ['id' => Ui::ref('OQ', $r->id), 'rawId' => (int) $r->id, 'title' => $this->title($r), 'state' => $state[0], 'pill' => Ui::pill($state[1]),
             'region' => $regions[$r->region] ?? $r->region,
             'budget' => app(OpenRequests::class)->budgetLabel($r),
-            'customer' => $opened ? ($r->nickname ?? '-') . ' (U-' . $r->customer_id . ')' : Ui::maskName($r->nickname),
+            'customer' => $opened ? ($r->nickname ?? '-') . ' (' . Ui::ref('U', $r->customer_id) . ')' : Ui::maskName($r->nickname),
             'customerHref' => $opened ? Ui::memberUrl((int) $r->customer_id) : null,
             'period' => Ui::date($r->created_at, 'm.d H:i') . ' 올림 · ' . ($r->status === 'open' ? Ui::date($r->closes_at, 'm.d H:i') . ' 마감 예정' : '마감(' . ($r->close_reason === 'admin' ? '운영' : ($r->close_reason === 'self' ? '고객' : '기간')) . ')'),
             'cover' => $r->kind === 'cover' ? ($r->cover_verdict === 'ok' ? '문제없음' : ($r->cover_verdict === 'reject' ? '수정 요청 → 숨김' : '판정 전')) : null,

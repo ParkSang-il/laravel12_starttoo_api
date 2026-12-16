@@ -2,7 +2,8 @@
 @section('title', '규칙값 · 휴일')
 @section('content')
 
-  {{-- 디자인 AdminRules. 규칙값(M-SYS-02) · 휴일(M-SYS-01) --}}
+  {{-- 디자인 AdminRules. 규칙값(M-SYS-02) · 휴일(M-SYS-01). 결제를 끈 동안 결제 탭(박스페이 · 수수료 · 정산 · 적립금)은 회색 · 저장 막음 --}}
+  @php($canEdit = $canRules && !$paymentsLocked)
   <div style="flex: 999 1 560px; min-width: 0; padding: 28px clamp(16px, 3vw, 40px) 48px; box-sizing: border-box; display: flex; flex-direction: column; gap: 24px">
     <header style="display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px">
       <div style="display: flex; flex-direction: column; gap: 6px">
@@ -10,7 +11,7 @@
         <p style="margin: 0; font-size: 14px; color: #66625B">기획안의 숫자 규칙은 모두 여기서 바꿔요. 바꾼 값은 적용 시작 시각 이후에 생기는 건에만 적용돼요.</p>
       </div>
       @if ($canRules)
-        <div style="display: flex; flex-wrap: wrap; gap: 8px"><button type="submit" form="rules-form" style="height: 40px; padding: 0 16px; border-radius: 10px; font-size: 14px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; gap: 6px; border: 0; background: #141413; color: #FFFFFF">변경 저장</button></div>
+        <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center">@if ($paymentsLocked)<span style="font-size: 12px; color: #66625B">{{ \App\Support\AdminUi::PAYMENTS_OFF_NOTE }}</span>@endif<button type="submit" form="rules-form" @disabled($paymentsLocked) style="{{ $paymentsLocked ? \App\Support\AdminUi::PAYMENTS_OFF_STYLE . '; ' : '' }}height: 40px; padding: 0 16px; border-radius: 10px; font-size: 14px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; gap: 6px; border: 0; background: #141413; color: #FFFFFF">변경 저장</button></div>
       @endif
     </header>
 
@@ -20,27 +21,31 @@
       <div style="background: #FFFFFF; border: 1px solid #E4E0D8; border-radius: 16px; flex: 3 1 640px; min-width: 0; overflow: hidden">
         <div role="tablist" style="padding: 14px 16px; display: flex; flex-wrap: wrap; gap: 6px; border-bottom: 1px solid #E4E0D8">
           @foreach ($tabs as $t)
-            <a role="tab" href="{{ $t['href'] }}" class="btn-a" style="{{ $t['style'] }}">{{ $t['label'] }}</a>
+            <a role="tab" href="{{ $t['href'] }}" class="btn-a" @if ($t['title']) title="{{ $t['title'] }}" @endif style="{{ $t['style'] }}">{{ $t['label'] }}</a>
           @endforeach
         </div>
+        @if ($paymentsLocked)
+          <div style="padding: 12px 18px; border-bottom: 1px solid #F0EDE7; background: #F7F5F1; font-size: 13px; color: #55524C">{{ \App\Support\AdminUi::PAYMENTS_OFF_NOTE }} · 앱 결제를 끈 동안에는 이 탭의 값을 바꿀 수 없어요.</div>
+        @endif
         @foreach ($rules as $r)
-          <div style="padding: 14px 18px; border-bottom: 1px solid #F0EDE7; display: grid; grid-template-columns: 1.4fr 1fr 1fr; gap: 12px; align-items: center">
+          <div style="padding: 14px 18px; border-bottom: 1px solid #F0EDE7; display: grid; grid-template-columns: 1.4fr 1fr 1fr; gap: 12px; align-items: center; {{ $paymentsLocked ? \App\Support\AdminUi::PAYMENTS_OFF_STYLE : '' }}">
             <span style="display: flex; flex-direction: column; gap: 3px">
               <strong style="font-size: 14px">{{ $r['label'] }}</strong>
-              <span style="font-size: 12px; color: #66625B">{{ $r['clause'] ?? '—' }}@if ($r['next']) · 예약됨: {{ is_bool($r['next']['value']) ? ($r['next']['value'] ? '켬' : '끔') : $r['next']['value'] }} ({{ $r['next']['from'] }}부터)@endif</span>
+              {{-- 약관 조항 키(SVC.QUOTE.VALID 등)는 내부 코드라 최고 관리자에게만 보인다 --}}
+              <span style="font-size: 12px; color: #66625B">@if (\App\Support\AdminUi::showTech($admin)){{ $r['clause'] ?? '—' }}@endif @if ($r['next']) 예약됨: {{ is_bool($r['next']['value']) ? ($r['next']['value'] ? '켬' : '끔') : $r['next']['value'] }} ({{ $r['next']['from'] }}부터)@endif</span>
             </span>
             <div style="display: flex; gap: 6px; align-items: center">
               @if ($r['input'] === 'bool')
-                <select form="rules-form" name="values[{{ $r['key'] }}]" aria-label="{{ $r['label'] }}" @disabled(!$canRules) style="height: 40px; border-radius: 10px; border: 1px solid #D9D4CB; padding: 0 12px; font-size: 14px; color: #141413; background: #FFFFFF; width: 100%">
+                <select form="rules-form" name="values[{{ $r['key'] }}]" aria-label="{{ $r['label'] }}" @disabled(!$canEdit) style="height: 40px; border-radius: 10px; border: 1px solid #D9D4CB; padding: 0 12px; font-size: 14px; color: #141413; background: #FFFFFF; width: 100%">
                   <option value="1" @selected($r['value'])>켬</option><option value="0" @selected(!$r['value'])>끔</option>
                 </select>
               @elseif ($r['input'] === 'int')
-                <button type="button" aria-label="줄이기" onclick="var i=this.nextElementSibling;i.value=Math.max(0,(+i.value||0)-1)" @disabled(!$canRules) style="width: 36px; height: 40px; border-radius: 10px; border: 1px solid #D9D4CB; background: #FFFFFF; color: #141413; font-size: 14px; font-weight: 700; flex-shrink: 0">−</button>
-                <input form="rules-form" name="values[{{ $r['key'] }}]" value="{{ old('values.'.$r['key'], $r['value']) }}" inputmode="numeric" aria-label="{{ $r['label'] }}" @disabled(!$canRules) style="height: 40px; border-radius: 10px; border: 1px solid #D9D4CB; padding: 0 8px; font-size: 14px; color: #141413; background: #FFFFFF; box-sizing: border-box; flex: 1; min-width: 0; text-align: center">
-                <button type="button" aria-label="늘리기" onclick="var i=this.previousElementSibling;i.value=(+i.value||0)+1" @disabled(!$canRules) style="width: 36px; height: 40px; border-radius: 10px; border: 1px solid #D9D4CB; background: #FFFFFF; color: #141413; font-size: 14px; font-weight: 700; flex-shrink: 0">+</button>
+                <button type="button" aria-label="줄이기" onclick="var i=this.nextElementSibling;i.value=Math.max(0,(+i.value||0)-1)" @disabled(!$canEdit) style="width: 36px; height: 40px; border-radius: 10px; border: 1px solid #D9D4CB; background: #FFFFFF; color: #141413; font-size: 14px; font-weight: 700; flex-shrink: 0">−</button>
+                <input form="rules-form" name="values[{{ $r['key'] }}]" value="{{ old('values.'.$r['key'], $r['value']) }}" inputmode="numeric" aria-label="{{ $r['label'] }}" @disabled(!$canEdit) style="height: 40px; border-radius: 10px; border: 1px solid #D9D4CB; padding: 0 8px; font-size: 14px; color: #141413; background: #FFFFFF; box-sizing: border-box; flex: 1; min-width: 0; text-align: center">
+                <button type="button" aria-label="늘리기" onclick="var i=this.previousElementSibling;i.value=(+i.value||0)+1" @disabled(!$canEdit) style="width: 36px; height: 40px; border-radius: 10px; border: 1px solid #D9D4CB; background: #FFFFFF; color: #141413; font-size: 14px; font-weight: 700; flex-shrink: 0">+</button>
                 <span style="font-size: 12px; color: #66625B; white-space: nowrap">{{ $r['unit'] }}</span>
               @else
-                <input form="rules-form" name="values[{{ $r['key'] }}]" value="{{ old('values.'.$r['key'], $r['value']) }}" aria-label="{{ $r['label'] }}" @disabled(!$canRules) style="height: 40px; border-radius: 10px; border: 1px solid #D9D4CB; padding: 0 12px; font-size: 14px; color: #141413; background: #FFFFFF; box-sizing: border-box; width: 100%">
+                <input form="rules-form" name="values[{{ $r['key'] }}]" value="{{ old('values.'.$r['key'], $r['value']) }}" aria-label="{{ $r['label'] }}" @disabled(!$canEdit) style="height: 40px; border-radius: 10px; border: 1px solid #D9D4CB; padding: 0 12px; font-size: 14px; color: #141413; background: #FFFFFF; box-sizing: border-box; width: 100%">
               @endif
             </div>
             <span style="{{ $r['pill'] }}; justify-self: start">{{ $r['note'] }}</span>
@@ -56,7 +61,7 @@
 
       <div style="background: #FFFFFF; border: 1px solid #E4E0D8; border-radius: 16px; flex: 2 1 340px; min-width: 0; padding: 18px; display: flex; flex-direction: column; gap: 12px">
         <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px">
-          <h2 style="margin: 0; font-size: 17px; font-weight: 700">휴일 관리 (M-SYS-01)</h2>
+          <h2 style="margin: 0; font-size: 17px; font-weight: 700">휴일 관리</h2>
           <span style="display: flex; gap: 4px">
             <a href="{{ request()->fullUrlWithQuery(['year' => $holidayYear - 1]) }}" class="btn-a" style="font-size: 12px; color: #66625B">{{ $holidayYear - 1 }}</a>
             <strong style="font-size: 12px">{{ $holidayYear }}</strong>

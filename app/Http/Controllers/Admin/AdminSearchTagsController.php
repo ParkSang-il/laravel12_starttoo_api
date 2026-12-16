@@ -9,7 +9,7 @@ use Illuminate\Http\Request;
 use Illuminate\View\View;
 
 /**
- * M-18 검색 · 태그 관리(시안 ~/Downloads/starttoo-admin 2 search-tags).
+ * M-18 검색 · 태그(시안 ~/Downloads/starttoo-admin 2 search-tags).
  * 인기 검색어(최근 24시간, 숨기기) · 추천 검색어(10개) · 금칙어(닉네임 · 게시물 · 댓글 · 채팅 · 검색 · 태그 공통) · 스타일 태그 사전(동의어 · 노출).
  * 보기는 모든 관리자, 바꾸기는 search.manage(운영자 · 최고 관리자).
  */
@@ -153,6 +153,6 @@ class AdminSearchTagsController extends AdminBaseController
         abort_if($tag === null, 404);
         $this->words()->deleteTag($id);
         $this->audit($request, '설정', '태그 사전 삭제 · #' . $tag, '검색 · 태그');
-        return back()->with('status', "#{$tag} 를 사전에서 뺐어요(작품의 태그는 그대로)");
+        return back()->with('status', "#{$tag} 를 사전에서 뺐어요(콘텐츠의 태그는 그대로)");
     }
 }

@@ -17,21 +17,21 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /**
  * 예약 · 정산 메뉴(디자인 AdminPayments · AdminRsvDetail · AdminRules).
- * - 예약 · 결제: 결제 예약 목록(상태 탭) + 「이전 방식」 탭(결제 도입 전 예약 요청)
+ * - 「결제 예약」: 결제 예약 목록(상태 탭) + 「이전 방식」 탭(결제 도입 전 예약 요청)
  * - 예약 상세: 상태 타임라인 · 견적 스냅샷 · 타이머 · 결제 · 환불 · 정산 줄 · 관련 약관
  * - 규칙값 · 휴일(M-SYS-02 · M-SYS-01)
  */
 class AdminReservationController extends AdminBaseController
 {
     // 디자인 탭: 전체 · 확정 대기 · 확정 · 변경 요청 · 취소 · 분쟁. 결제 예약에서 「확정 대기」 = 입금 대기,
-    // 「변경 요청」은 Phase 2(일정 변경)부터. 완료는 따로 두고, 결제 도입 전 예약 요청은 「이전 방식」 탭.
+    // 「변경 요청」은 Phase 2(일정 변경)부터. 「시술 완료」는 따로 두고, 결제 도입 전 예약 요청은 「이전 방식」 탭.
     private const TABS = [
         '전체' => null,
         '확정 대기' => ['awaiting_deposit'],
         '확정' => ['confirmed', 'performed'],
         '취소' => ['cancelled_customer', 'cancelled_artist', 'cancelled_admin', 'expired'],
         '분쟁' => ['no_show_pending', 'no_show', 'balance_unpaid'],
-        '완료' => ['completed'],
+        '시술 완료' => ['completed'],
         '이전 방식' => 'legacy',
     ];
     private const PILL = ['awaiting_deposit' => 'amber', 'confirmed' => 'blue', 'performed' => 'blue', 'completed' => 'green',
@@ -54,8 +54,12 @@ class AdminReservationController extends AdminBaseController
 
     // 규칙값 화면 탭 순서(디자인)
     private const RULE_TABS = ['견적 · 취소', '시술 · 잔금', '박스페이', '수수료 · 정산', '적립금', '제재 · 운영'];
+    // 결제를 켜야 쓰는 규칙값 탭: 결제를 끈 동안 회색 · 저장 막음(2026-12-16)
+    private const PAYMENT_RULE_TABS = ['박스페이', '수수료 · 정산', '적립금'];
     private const LEGACY_STATE = ['pending' => ['확정 대기', 'amber'], 'confirmed' => ['확정', 'blue'], 'change_requested' => ['변경 요청', 'amber'],
-        'cancelled' => ['취소', 'gray'], 'completed' => ['완료', 'green'], 'rejected' => ['거절', 'red'], 'expired' => ['만료', 'gray']];
+        'cancelled' => ['취소', 'gray'], 'completed' => ['시술 완료', 'green'], 'rejected' => ['거절', 'red'], 'expired' => ['요청 만료', 'gray']];
+    // 정산 줄 상태(콘솔 표시용)
+    private const STL_STATE = ['waiting' => '지급 대기', 'batched' => '지급 묶음', 'requested' => '지급 요청', 'held' => '보류', 'carried' => '이월', 'paid' => '지급 완료'];
 
     // ================================================================ 예약 · 결제
 
@@ -87,6 +91,12 @@ class AdminReservationController extends AdminBaseController
         $this->audit($request, '결제', '예약 목록 내보내기', $tab . ' · ' . count($rows) . '건');
         return $this->csv('starttoo-reservations-' . now()->format('Ymd-His') . '.csv',
             ['예약번호', '고객', '작가', '시술 일시', '견적', '예약금', '상태', '최근 변경'], $rows);
+    }
+
+    /** 결제 예약 상태 이름: ReservationStates 라벨은 앱 API 에도 나가므로 콘솔에서만 「완료」 → 「시술 완료」로 바꿔 보인다 */
+    private function stateLabel(string $status): string
+    {
+        return $status === 'completed' ? '시술 완료' : app(ReservationStates::class)->label($status);
     }
 
     private function payMode(): string
@@ -121,17 +131,16 @@ class AdminReservationController extends AdminBaseController
 
     private function row(object $r): array
     {
-        $states = app(ReservationStates::class);
         $last = $this->db()->table('starttoo_rsv_events')->where('reservation_id', $r->id)->orderByDesc('id')->first();
         $pay = $this->db()->table('starttoo_pay_payments')->where('reservation_id', $r->id)->where('kind', 'deposit')->orderByDesc('id')->first();
         return [
-            'id' => 'R-' . $r->id, 'href' => route('admin.payments.show', $r->id),
+            'id' => Ui::ref('R', $r->id), 'href' => route('admin.payments.show', $r->id),
             'customer' => $r->customer_status === 'withdrawn' ? '(탈퇴 회원)' : ($r->customer_nickname ?? '-'), 'customerHref' => Ui::memberUrl($r->customer_id),
             'artist' => $r->artist_nickname ?? '-', 'artistHref' => Ui::memberUrl($r->artist_id),
             'when' => $this->when($r->starts_at),
             'quote' => Ui::won((int) $r->total),
             'deposit' => Ui::won((int) $r->deposit) . ($pay ? ' · ' . (self::PAY_STATE[$pay->status][0] ?? $pay->status) : ''),
-            'state' => $states->label($r->status), 'pill' => Ui::pill(self::PILL[$r->status] ?? 'gray'),
+            'state' => $this->stateLabel($r->status), 'pill' => Ui::pill(self::PILL[$r->status] ?? 'gray'),
             'log' => $last ? Ui::date($last->created_at, 'm.d H:i') . ' ' . (self::CAUSE[$last->cause] ?? $last->cause) : '-',
         ];
     }
@@ -148,7 +157,7 @@ class AdminReservationController extends AdminBaseController
             default => Ui::date($b->created_at, 'm.d H:i') . ' 요청',
         };
         return [
-            'id' => 'B-' . $b->id, 'href' => null,
+            'id' => Ui::ref('B', $b->id), 'href' => null,
             'customer' => $b->customer_status === 'withdrawn' ? '(탈퇴 회원)' : ($b->customer_nickname ?? '-'), 'customerHref' => Ui::memberUrl($b->customer_id),
             'artist' => $b->artist_nickname ?? '-', 'artistHref' => Ui::memberUrl($b->artist_id),
             'when' => $this->when($b->starts_at), 'quote' => Ui::won((int) $b->total), 'deposit' => '결제 미사용',
@@ -177,7 +186,7 @@ class AdminReservationController extends AdminBaseController
             ['label' => '결제 전환율', 'value' => $sent ? round($paid / $sent * 100) . '%' : '-', 'sub' => '보낸 견적 중 결제 · 최근 7일'],
             ['label' => '취소', 'value' => number_format($rsv()->whereIn('status', ['cancelled_customer', 'cancelled_artist', 'cancelled_admin'])->where('closed_at', '>=', $week)->count()),
                 'sub' => '최근 7일 · 입금 기한 지남 제외'],
-            ['label' => '분쟁 · 확인 필요', 'value' => number_format($db->table('starttoo_rsv_appeals')->where('status', 'pending')->count()
+            ['label' => '판정 대기 · 확인 필요', 'value' => number_format($db->table('starttoo_rsv_appeals')->where('status', 'pending')->count()
                 + $db->table('starttoo_pay_payments')->where('status', 'cancel_pending')->count()
                 + $db->table('starttoo_pay_refunds')->where('status', 'failed')->count()
                 + $db->table('starttoo_pay_refunds')->where('delay_transfer_status', 'pending')->count()), 'sub' => '판정 대기 + 자동 취소 실패 + 환불 실패(3회) + 지연배상금 송금 대기'],
@@ -190,13 +199,12 @@ class AdminReservationController extends AdminBaseController
     {
         $db = $this->db();
         $r = $db->table('starttoo_rsv_reservations')->where('id', $id)->first() ?? abort(404);
-        $states = app(ReservationStates::class);
         $users = $db->table('starttoo_users')->whereIn('id', [$r->customer_id, $r->artist_id])->pluck('nickname', 'id');
         $shop = $db->table('starttoo_shops')->where('user_id', $r->artist_id)->first(['studio_name', 'activity_name']);
         $quote = $r->quote_id ? $db->table('starttoo_quotes')->where('id', $r->quote_id)->first() : null;
         $rules = json_decode((string) $r->rules_snapshot, true) ?: [];
         $policies = json_decode((string) $r->policy_versions, true) ?: [];
-        $artistName = $users[$r->artist_id] ?? 'U-' . $r->artist_id;
+        $artistName = $users[$r->artist_id] ?? Ui::ref('U', $r->artist_id);
         $artistLabel = ($shop->studio_name ?? '') !== '' ? "{$shop->studio_name}({$artistName})" : $artistName;
 
         // 상태 타임라인: 견적 발송 + 상태 이벤트
@@ -208,7 +216,7 @@ class AdminReservationController extends AdminBaseController
         foreach ($db->table('starttoo_rsv_events')->where('reservation_id', $id)->orderBy('id')->get() as $e) {
             $timeline[] = [
                 'at' => Ui::date($e->created_at, 'm.d H:i'),
-                'move' => ($e->from_status ? $states->label($e->from_status) . ' → ' : '') . $states->label($e->to_status),
+                'move' => ($e->from_status ? $this->stateLabel($e->from_status) . ' → ' : '') . $this->stateLabel($e->to_status),
                 'why' => self::CAUSE[$e->cause] ?? $e->cause,
                 'who' => (self::ACTOR[$e->actor_type] ?? $e->actor_type) . match ($e->actor_type) {
                     'customer' => ' ' . ($users[$r->customer_id] ?? ''), 'artist' => ' ' . $artistName, default => '' },
@@ -249,8 +257,10 @@ class AdminReservationController extends AdminBaseController
         if (isset($rules['noshow.open_minutes'])) {
             $timers[] = ['노쇼 버튼', Ui::date($start->copy()->addMinutes((int) $rules['noshow.open_minutes']), 'm.d H:i') . '부터', ''];
         }
+        // 실패한 자동 처리: 작업 이름 · 오류 문구는 개발 정보라 최고 관리자에게만 보인다
+        $tech = Ui::showTech($this->admin($request));
         foreach ($db->table('starttoo_timers')->where('subject_type', 'reservation')->where('subject_id', $id)->where('status', 'failed')->get() as $t) {
-            $timers[] = ['처리 실패 타이머', $t->kind . ' · ' . mb_substr((string) $t->last_error, 0, 40), 'color: #A3301A'];
+            $timers[] = ['자동 처리 실패', $tech ? $t->kind . ' · ' . mb_substr((string) $t->last_error, 0, 40) : '개발 확인 필요', 'color: #A3301A'];
         }
 
         // 결제 · 환불
@@ -286,9 +296,9 @@ class AdminReservationController extends AdminBaseController
 
         // 정산 줄(Phase 4 부터 쌓인다)
         $lines = $db->table('starttoo_stl_entries')->where('reservation_id', $id)->orderBy('id')->get()->map(fn ($e) => [
-            'kind' => $e->type, 'gross' => number_format((int) $e->gross), 'fee' => '−' . number_format((int) $e->fee),
+            'kind' => \App\Services\Starttoo\Payouts::TYPE_LABELS[$e->type] ?? $e->type, 'gross' => number_format((int) $e->gross), 'fee' => '−' . number_format((int) $e->fee),
             'pg' => '−' . number_format((int) $e->pg_fee), 'net' => number_format((int) $e->net),
-            'due' => $e->pay_by ? Ui::date($e->pay_by, 'm.d') : '-', 'state' => $e->status, 'pill' => Ui::pill($e->status === 'paid' ? 'green' : 'gray'),
+            'due' => $e->pay_by ? Ui::date($e->pay_by, 'm.d') : '-', 'state' => self::STL_STATE[$e->status] ?? $e->status, 'pill' => Ui::pill($e->status === 'paid' ? 'green' : 'gray'),
         ])->all();
 
         // 관련 약관(화면 · 기능 키 → 조항). 약관 버전이 등록된 뒤 채워진다
@@ -329,15 +339,15 @@ class AdminReservationController extends AdminBaseController
         $this->audit($request, '결제', '예약 상세 열람', 'R-' . $id);
         return view('admin.reservation', [
             'adjust' => $adjust, 'rid' => (int) $r->id,
-            'title' => '예약 R-' . $r->id,
+            'title' => Ui::ref('R', $r->id),
             'sub' => implode(' · ', array_filter([
                 self::PAY_TYPE[$r->pay_type] ?? $r->pay_type,
-                ($users[$r->customer_id] ?? 'U-' . $r->customer_id) . ' → ' . $artistLabel,
+                ($users[$r->customer_id] ?? Ui::ref('U', $r->customer_id)) . ' → ' . $artistLabel,
                 Ui::date($r->starts_at, 'm.d') . '(' . ['일', '월', '화', '수', '목', '금', '토'][$start->dayOfWeek] . ') ' . $start->format('H:i'),
                 $r->confirmed_at ? '확정 ' . Ui::date($r->confirmed_at, 'm.d H:i') : null,
             ])),
             'customerHref' => Ui::memberUrl($r->customer_id), 'artistHref' => Ui::memberUrl($r->artist_id),
-            'state' => $states->label($r->status), 'stPill' => Ui::pill(self::PILL[$r->status] ?? 'gray'),
+            'state' => $this->stateLabel($r->status), 'stPill' => Ui::pill(self::PILL[$r->status] ?? 'gray'),
             'timeline' => $timeline, 'snap' => $snap, 'timers' => $timers, 'pays' => $pays, 'lines' => $lines,
             'clauses' => $clauses,
             'detections' => $quote ? app(\App\Services\Starttoo\ChatContactGuard::class)->history((int) $quote->consultation_id) : [],
@@ -357,18 +367,19 @@ class AdminReservationController extends AdminBaseController
         return ['service' => '서비스', 'artist' => '작가', 'privacy' => '처리방침', 'terms_effective' => '시행일'][$kind] ?? $kind;
     }
 
-    // ================================================================ 노쇼 · 분쟁 판정(M-NS-01, 디자인 AdminCases)
+    // ================================================================ 노쇼 판정 · 시술 완료 확인(M-NS-01, 디자인 AdminCases)
 
-    private const CASE_TABS = ['대기 전체' => ['pending', null], '노쇼' => ['pending', ['noshow', 'artist_absent']],
+    private const CASE_TABS = ['판정 대기 전체' => ['pending', null], '노쇼' => ['pending', ['noshow', 'artist_absent']],
         '금액 · 시간' => ['pending', ['balance_dispute', 'time_dispute', 'service_complaint']], '박스페이' => ['pending', ['box_session', 'box_finish', 'box_overlap']], '처리됨' => ['done', null]];
-    private const CASE_KIND = ['noshow' => ['노쇼 이의', 'amber', 'NS'], 'artist_absent' => ['작가 부재', 'red', 'AB'], 'balance_dispute' => ['잔금 증액', 'blue', 'BD'],
+    // 세 번째 값(NS · AB …)은 감사 로그 대상에 저장하는 예전 코드. 화면에는 「종류 #번호」로 보인다(2026-12-16)
+    private const CASE_KIND = ['noshow' => ['노쇼 판정', 'amber', 'NS'], 'artist_absent' => ['작가 부재', 'red', 'AB'], 'balance_dispute' => ['잔금 증액', 'blue', 'BD'],
         'time_dispute' => ['시간 이의', 'blue', 'TD'], 'box_session' => ['회차 이의', 'amber', 'BS'], 'box_finish' => ['완성 이의', 'amber', 'BF'], 'box_overlap' => ['우회 의심', 'red', 'BO'],
         'service_complaint' => ['시술 불만', 'red', 'SC']];
 
     public function cases(Request $request): View
     {
         $db = $this->db();
-        $tab = array_key_exists((string) $request->query('tab'), self::CASE_TABS) ? (string) $request->query('tab') : '대기 전체';
+        $tab = array_key_exists((string) $request->query('tab'), self::CASE_TABS) ? (string) $request->query('tab') : '판정 대기 전체';
         [$status, $kinds] = self::CASE_TABS[$tab];
         $q = $db->table('starttoo_rsv_appeals as a')->join('starttoo_rsv_reservations as r', 'r.id', '=', 'a.reservation_id')
             ->leftJoin('starttoo_users as c', 'c.id', '=', 'r.customer_id')->leftJoin('starttoo_users as u', 'u.id', '=', 'r.artist_id')
@@ -382,9 +393,9 @@ class AdminReservationController extends AdminBaseController
 
         $list = $rows->map(function ($a) use ($sel) {
             $daysLeft = $a->decide_by ? (int) floor(now()->startOfDay()->diffInDays(Carbon::parse($a->decide_by)->startOfDay(), false)) : null;
-            [$kind, $color, $prefix] = self::CASE_KIND[$a->kind] ?? [$a->kind, 'gray', 'C'];
+            [$kind, $color] = self::CASE_KIND[$a->kind] ?? [$a->kind, 'gray', 'C'];
             return [
-                'kind' => $kind, 'pill' => Ui::pill($color), 'id' => $prefix . '-' . $a->id,
+                'kind' => $kind, 'pill' => Ui::pill($color), 'id' => '#' . $a->id,
                 'due' => $a->status !== 'pending' ? (self::CASE_VERDICT_LABEL[$a->decision] ?? $a->decision) : ($daysLeft === null ? '-' : ($daysLeft >= 0 ? 'D-' . $daysLeft : '기한 지남')),
                 'dueSt' => $a->status === 'pending' && $daysLeft !== null && $daysLeft <= 1 ? 'color: #A3301A' : 'color: #66625B',
                 'title' => ($a->customer_name ?? '-') . ' ↔ ' . ($a->artist_name ?? '-') . ' · ' . Ui::date($a->starts_at, 'm.d H:i'),
@@ -409,25 +420,26 @@ class AdminReservationController extends AdminBaseController
                 'closed' => '상점 문이 닫혀 있었어요', 'no_contact' => '작가와 연락이 되지 않아요', 'increase_declined' => '증액에 동의하지 않음', 'other' => '기타'];
             $attachments = array_map(fn ($p) => app(\App\Services\Starttoo\MediaUrls::class)->url($p, 1080), json_decode((string) $sel->attachments, true) ?: []);
             $detail = [
-                'id' => $sel->id, 'title' => $prefix . '-' . $sel->id . ' · ' . $kindLabel, 'pending' => $sel->status === 'pending',
+                'id' => $sel->id, 'title' => $kindLabel . ' #' . $sel->id, 'pending' => $sel->status === 'pending',
                 'hold' => '정산 보류 ' . Ui::won((int) $sel->deposit),
                 'facts' => [
-                    ['예약', 'R-' . $sel->reservation_id . ' · ' . (['fixed' => '정찰'][$sel->pay_type] ?? $sel->pay_type) . ' ' . Ui::won((int) $sel->total)],
+                    ['예약', Ui::ref('R', $sel->reservation_id) . ' · ' . (['fixed' => '정찰'][$sel->pay_type] ?? $sel->pay_type) . ' ' . Ui::won((int) $sel->total)],
                     ['노쇼 처리', $noShowEvent ? Ui::date($noShowEvent->created_at, 'm.d H:i') . ' · 작가 ' . ($sel->artist_name ?? '') : '—'],
                     ['고객 노쇼 이력', '최근 1년 ' . $db->table('starttoo_rsv_reservations')->where('customer_id', $sel->customer_id)->where('status', 'no_show')->where('closed_at', '>=', now()->subYear())->count() . '회'],
                     ['작가 노쇼 처리 이력', '최근 90일 ' . $db->table('starttoo_rsv_events as e')->join('starttoo_rsv_reservations as r', 'r.id', '=', 'e.reservation_id')
                         ->where('r.artist_id', $sel->artist_id)->where('e.to_status', 'no_show_pending')->where('e.created_at', '>=', now()->subDays(90))->count() . '건'],
-                    ['예약 상태', app(ReservationStates::class)->label($sel->rsv_status)],
+                    ['예약 상태', $this->stateLabel($sel->rsv_status)],
                     ['판정 기한', $sel->decide_by ? Ui::date($sel->decide_by, 'm.d') . ' (7영업일)' : '-'],
                 ],
                 'claim' => ($reasons[$sel->reason] ?? ($sel->reason ?? '')) . ' · 「' . $sel->details . '」' . ($attachments ? ' · 증빙 ' . count($attachments) . '장' : ''),
-                'attachments' => $attachments, 'chat' => $chat, 'chatLabel' => '채팅 기록 (열람 사유: ' . $prefix . '-' . $sel->id . ' 판정 · 기록됨)',
+                'attachments' => $attachments, 'chat' => $chat, 'chatLabel' => '채팅 기록 (열람 사유: ' . $kindLabel . ' #' . $sel->id . ' 판정 · 기록됨)',
                 'verdicts' => collect(ReservationCases::VERDICTS[$sel->kind] ?? [])->map(fn ($v, $k) => ['code' => $k, 'label' => $v[0], 'effect' => $v[1]])->values()->all(),
                 'decision' => $sel->status !== 'pending' ? (self::CASE_VERDICT_LABEL[$sel->decision] ?? $sel->decision) . ' · ' . ($sel->decision_memo ?? '') : null,
                 'rsvHref' => route('admin.payments.show', $sel->reservation_id),
                 'decideAction' => route('admin.cases.decide', $sel->id), 'extendAction' => route('admin.cases.extend', $sel->id),
             ];
-            if ($chat) $this->audit($request, '결제', '판정용 채팅 열람', $detail['title']);
+            // 감사 로그 대상은 예전 코드(NS-12) 그대로 저장 — 기록 검색이 이어지게
+            if ($chat) $this->audit($request, '결제', '판정용 채팅 열람', $prefix . '-' . $sel->id . ' · ' . $kindLabel);
         }
         return view('admin.cases', [
             'tabs' => Ui::tabs(array_keys(self::CASE_TABS), $tab), 'cases' => $list, 'd' => $detail,
@@ -488,7 +500,7 @@ class AdminReservationController extends AdminBaseController
 
     // ================================================================ 기한 변경(기획 F13 M-ADJ-01). 사유 필수 · 감사 로그
 
-    private const ADJUST_JOBS = ['balance_due' => '잔금 기한 처리(미결제 종료)', 'noshow_appeal' => '노쇼 이의 기한 처리(노쇼 확정)',
+    private const ADJUST_JOBS = ['balance_due' => '잔금 기한 처리(미결제 종료)', 'noshow_appeal' => '노쇼 판정 기한 처리(노쇼 확정)',
         'box_session_confirm' => '박스페이 회차 자동 확정', 'box_finish_confirm' => '박스페이 작품 완성 자동 확인',
         'box_idle_notice' => '박스페이 미예약 알림', 'box_idle_terminate' => '박스페이 미예약 해지'];
 
@@ -522,7 +534,8 @@ class AdminReservationController extends AdminBaseController
         $this->audit($request, '결제', '기한 변경 · 작업 바로 실행', 'R-' . $id . ' · ' . self::ADJUST_JOBS[$data['job']], $res + ['reason' => trim($data['reason'])]);
         $label = self::ADJUST_JOBS[$data['job']];
         return match ($res['result']) {
-            'done' => back()->with('status', "{$label}: 실행했어요(상태 " . $res['status_before'] . ' → ' . $res['status_after'] . '). 조건이 안 맞으면 처리기가 그대로 둬요.'),
+            // 상태는 영문 코드 대신 콘솔 상태 이름으로 보인다
+            'done' => back()->with('status', "{$label}: 실행했어요(상태 " . $this->stateLabel((string) $res['status_before']) . ' → ' . $this->stateLabel((string) $res['status_after']) . '). 조건이 안 맞으면 처리기가 그대로 둬요.'),
             'failed' => back()->withErrors(['adjust' => "{$label}: 실행하지 못했어요 · " . ($res['error'] ?? '')]),
             default => back()->withErrors(['adjust' => "{$label}: 다른 작업자가 처리 중이에요. 잠시 뒤 확인해주세요."]),
         };
@@ -555,8 +568,13 @@ class AdminReservationController extends AdminBaseController
         $listing = app(RuleValues::class)->listing();
         $year = (int) ($request->query('year') ?: now()->timezone('Asia/Seoul')->year);
         $tomorrow = now()->addDay()->startOfDay();
+        $paymentsOff = !Ui::paymentsOn();
+        // 결제를 끈 동안 결제 탭은 회색 + 안내(탭은 열어서 값은 볼 수 있다)
+        $tabs = array_map(fn ($t) => $paymentsOff && in_array($t['label'], self::PAYMENT_RULE_TABS, true)
+            ? ['style' => $t['style'] . '; ' . Ui::PAYMENTS_OFF_STYLE, 'title' => Ui::PAYMENTS_OFF_NOTE] + $t : $t + ['title' => null], Ui::tabs(self::RULE_TABS, $tab));
         return view('admin.rules', [
-            'tab' => $tab, 'tabs' => Ui::tabs(self::RULE_TABS, $tab),
+            'tab' => $tab, 'tabs' => $tabs,
+            'paymentsLocked' => $paymentsOff && in_array($tab, self::PAYMENT_RULE_TABS, true),
             'rules' => array_map(fn ($r) => $r + [
                 'input' => is_bool($r['value']) ? 'bool' : (is_int($r['default']) ? 'int' : 'text'),
                 'pill' => Ui::pill($r['clause'] ? 'amber' : 'gray'),
@@ -584,6 +602,10 @@ class AdminReservationController extends AdminBaseController
             'effective_from' => ['required', 'date'], 'reason' => ['required', 'string', 'max:500'],
         ]);
         $rules = app(RuleValues::class);
+        // 결제를 끈 동안 결제 탭(박스페이 · 수수료 · 정산 · 적립금) 값은 바꾸지 않는다
+        if (!Ui::paymentsOn() && collect(array_keys($data['values']))->contains(fn ($k) => in_array(RuleValues::CATALOG[$k][0] ?? null, self::PAYMENT_RULE_TABS, true))) {
+            return back()->withErrors(['rule' => '결제를 켜면 바꿀 수 있어요.'])->withInput();
+        }
         $from = Carbon::parse($data['effective_from'], 'Asia/Seoul');
         $changed = [];
         try {

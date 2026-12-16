@@ -1,11 +1,11 @@
 @extends('admin.layouts.app')
-@section('title', '가상 모델 라이브러리')
+@section('title', '가상 모델')
 @section('content')
 
   <div style="flex: 999 1 560px; min-width: 0; padding: 28px clamp(16px, 3vw, 40px) 48px; box-sizing: border-box; display: flex; flex-direction: column; gap: 24px">
     <header style="display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px">
       <div style="display: flex; flex-direction: column; gap: 6px">
-        <h1 style="margin: 0; font-size: 26px; font-weight: 900; letter-spacing: -0.5px">가상 모델 라이브러리</h1>
+        <h1 style="margin: 0; font-size: 26px; font-weight: 900; letter-spacing: -0.5px">가상 모델</h1>
         <p style="margin: 0; font-size: 14px; color: #66625B">사진 없이 피팅할 때 쓰는 부위별 모델 사진을 관리해요.</p>
       </div>
     </header>

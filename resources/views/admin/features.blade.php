@@ -1,5 +1,5 @@
 @extends('admin.layouts.app')
-@section('title', '특집 관리')
+@section('title', '특집')
 @section('content')
 @php
   $card = 'background: #FFFFFF; border: 1px solid #E4E0D8; border-radius: 16px';
@@ -18,7 +18,7 @@
     @if (!$f)
       <header style="display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px">
         <div style="display: flex; flex-direction: column; gap: 6px">
-          <h1 style="margin: 0; font-size: 26px; font-weight: 900; letter-spacing: -0.5px">특집 관리</h1>
+          <h1 style="margin: 0; font-size: 26px; font-weight: 900; letter-spacing: -0.5px">특집</h1>
           <p style="margin: 0; font-size: 14px; color: #66625B">주제 하나로 작가 · 작품 · 도안 · 무빙을 묶어 발견 상단과 홈 피드에 보여줘요. 작가가 수락한 작품만 게시돼요.</p>
         </div>
       </header>
@@ -27,7 +27,7 @@
         <form method="POST" action="{{ route('admin.features.store') }}" style="{{ $card }}; padding: 16px; display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; align-items: end">
           @csrf
           <label style="display: flex; flex-direction: column; gap: 6px"><span style="{{ $label }}">제목</span><input name="title" required maxlength="60" value="{{ old('title') }}" placeholder="겨울 커버업 특집" style="{{ $input }}"></label>
-          <label style="display: flex; flex-direction: column; gap: 6px"><span style="{{ $label }}">주소 (slug)</span><input name="slug" required maxlength="60" value="{{ old('slug') }}" placeholder="winter-coverup" style="{{ $input }}"></label>
+          <label style="display: flex; flex-direction: column; gap: 6px"><span style="{{ $label }}">주소 (영문 · 숫자 · -)</span><input name="slug" required maxlength="60" value="{{ old('slug') }}" placeholder="winter-coverup" style="{{ $input }}"></label>
           <label style="display: flex; flex-direction: column; gap: 6px"><span style="{{ $label }}">종류</span>
             <select name="kind" style="{{ $input }}">@foreach ($kinds as $k => $l)<option value="{{ $k }}" @selected(old('kind') === $k)>{{ $l }}</option>@endforeach</select></label>
           <button type="submit" style="{{ $btnInk }}; height: 38px">+ 새 특집</button>
@@ -65,7 +65,7 @@
     @else
       <header style="display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px">
         <div style="display: flex; flex-direction: column; gap: 6px">
-          <span style="font-size: 13px; color: #66625B"><a href="{{ route('admin.features') }}" style="color: #66625B">특집 관리</a> › {{ $f->title }}</span>
+          <span style="font-size: 13px; color: #66625B"><a href="{{ route('admin.features') }}" style="color: #66625B">특집</a> › {{ $f->title }}</span>
           <h1 style="margin: 0; font-size: 26px; font-weight: 900; letter-spacing: -0.5px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px">{{ $f->title }} <span style="{{ $statusStyle }}">{{ $statusLabel }}</span></h1>
           <p style="margin: 0; font-size: 14px; color: #66625B">{{ $kinds[$f->kind] ?? $f->kind }} 특집 · {{ \App\Services\Starttoo\Features::period($f) }} · www.starttoo.com/feature?id={{ $f->slug }}</p>
         </div>
@@ -104,7 +104,7 @@
           <input type="hidden" name="block" value="{{ $sel['id'] ?? '' }}">
           <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px">
             <label style="display: flex; flex-direction: column; gap: 6px"><span style="{{ $label }}">제목</span><input name="title" required maxlength="60" value="{{ old('title', $f->title) }}" style="{{ $input }}"></label>
-            <label style="display: flex; flex-direction: column; gap: 6px"><span style="{{ $label }}">주소 (slug)</span><input name="slug" required maxlength="60" value="{{ old('slug', $f->slug) }}" style="{{ $input }}"></label>
+            <label style="display: flex; flex-direction: column; gap: 6px"><span style="{{ $label }}">주소 (영문 · 숫자 · -)</span><input name="slug" required maxlength="60" value="{{ old('slug', $f->slug) }}" style="{{ $input }}"></label>
             <label style="display: flex; flex-direction: column; gap: 6px"><span style="{{ $label }}">종류</span><select name="kind" style="{{ $input }}">@foreach ($kinds as $k => $l)<option value="{{ $k }}" @selected(old('kind', $f->kind) === $k)>{{ $l }}</option>@endforeach</select></label>
             <label style="display: flex; flex-direction: column; gap: 6px"><span style="{{ $label }}">시작 (예약 게시 시각)</span><input type="datetime-local" name="starts_at" value="{{ old('starts_at', $startsAt) }}" style="{{ $input }}"></label>
             <label style="display: flex; flex-direction: column; gap: 6px"><span style="{{ $label }}">끝 (비우면 상시)</span><input type="datetime-local" name="ends_at" value="{{ old('ends_at', $endsAt) }}" style="{{ $input }}"></label>
@@ -172,7 +172,7 @@
                     <label style="display: flex; flex-direction: column; gap: 6px"><span style="{{ $label }}">설명</span><input name="body" maxlength="200" value="{{ $s['body'] ?? '' }}" style="{{ $input }}"></label>
                     <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px">
                       <label style="display: flex; flex-direction: column; gap: 6px"><span style="{{ $label }}">버튼 문구</span><input name="label" maxlength="20" value="{{ $s['label'] ?? '상담 요청하기' }}" style="{{ $input }}"></label>
-                      <label style="display: flex; flex-direction: column; gap: 6px"><span style="{{ $label }}">연결</span><select name="action" style="{{ $input }}"><option value="consult" @selected(($s['action'] ?? 'consult') === 'consult')>3-01 상담 요청 (특집 작가 고르기)</option><option value="features" @selected(($s['action'] ?? '') === 'features')>FEAT-01 특집 목록</option></select></label>
+                      <label style="display: flex; flex-direction: column; gap: 6px"><span style="{{ $label }}">연결</span><select name="action" style="{{ $input }}"><option value="consult" @selected(($s['action'] ?? 'consult') === 'consult')>상담 요청 (특집 작가 고르기)</option><option value="features" @selected(($s['action'] ?? '') === 'features')>특집 목록</option></select></label>
                     </div>
                   @elseif (in_array($sel['type'], ['works', 'stencils'], true))
                     <label style="display: flex; flex-direction: column; gap: 6px; max-width: 200px"><span style="{{ $label }}">열</span><select name="columns" style="{{ $input }}"><option value="2" @selected(($s['columns'] ?? 2) != 3)>2열</option><option value="3" @selected(($s['columns'] ?? 2) == 3)>3열</option></select></label>

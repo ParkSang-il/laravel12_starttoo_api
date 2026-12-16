@@ -1,5 +1,5 @@
 @extends('admin.layouts.app')
-@section('title', '검색 · 태그 관리')
+@section('title', '검색 · 태그')
 @section('content')
 @php
   $input = 'height: 44px; border-radius: 10px; border: 1px solid #D9D4CB; padding: 0 12px; font-size: 14px; color: #141413; background: #FFFFFF; box-sizing: border-box; width: 100%';
@@ -10,8 +10,8 @@
   <div style="flex: 999 1 560px; min-width: 0; padding: 28px clamp(16px, 3vw, 40px) 48px; box-sizing: border-box; display: flex; flex-direction: column; gap: 24px">
     <header style="display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px">
       <div style="display: flex; flex-direction: column; gap: 6px">
-        <h1 style="margin: 0; font-size: 26px; font-weight: 900; letter-spacing: -0.5px">검색 · 태그 관리</h1>
-        <p style="margin: 0; font-size: 14px; color: #66625B">발견(2-01) 화면의 추천 검색어와 인기 검색어, 스타일 태그 사전, 금칙어를 관리해요.</p>
+        <h1 style="margin: 0; font-size: 26px; font-weight: 900; letter-spacing: -0.5px">검색 · 태그</h1>
+        <p style="margin: 0; font-size: 14px; color: #66625B">발견 화면의 추천 검색어와 인기 검색어, 스타일 태그 사전, 금칙어를 관리해요.</p>
       </div>
       <div style="display: flex; flex-wrap: wrap; gap: 8px"><span style="height: 40px; padding: 0 14px; border-radius: 10px; background: #FFFFFF; border: 1px solid #E4E0D8; font-size: 13px; font-weight: 500; display: inline-flex; align-items: center; color: #55524C">인기 검색어 1시간마다 갱신</span></div>
     </header>
@@ -53,7 +53,7 @@
 
         {{-- 금칙어 --}}
         <div style="background: #FFFFFF; border: 1px solid #E4E0D8; border-radius: 16px; padding: 20px; display: flex; flex-direction: column; gap: 12px">
-          <div style="display: flex; justify-content: space-between; align-items: baseline"><h2 style="margin: 0; font-size: 17px; font-weight: 700">금칙어 · {{ number_format($banTotal) }}개</h2><span style="{{ $muted }}">검색 · 태그 · 닉네임 · 게시물 · 댓글 · 채팅 공통</span></div>
+          <div style="display: flex; justify-content: space-between; align-items: baseline"><h2 style="margin: 0; font-size: 17px; font-weight: 700">금칙어 · {{ number_format($banTotal) }}개</h2><span style="{{ $muted }}">검색 · 태그 · 닉네임 · 콘텐츠 · 댓글 · 채팅 공통</span></div>
           <form method="GET" action="{{ route('admin.search-tags') }}" style="display: flex; gap: 8px"><input name="ban" value="{{ $banQ }}" placeholder="금칙어 찾기" aria-label="금칙어 찾기" style="{{ $input }}"><button type="submit" style="{{ $btn }}">찾기</button></form>
           <span style="{{ $muted }}">{{ $banQ === '' ? '최근 추가한 순 ' . min(60, $banFound) . '개' : '‘' . $banQ . '’ ' . number_format($banFound) . '개' . ($banFound > 60 ? ' 중 60개' : '') }}</span>
           <div style="display: flex; flex-wrap: wrap; gap: 6px">
@@ -74,7 +74,7 @@
     {{-- 스타일 태그 사전 --}}
     <section style="background: #FFFFFF; border: 1px solid #E4E0D8; border-radius: 16px; overflow: hidden">
       <div style="padding: 18px 20px 8px; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px">
-        <div style="display: flex; flex-direction: column; gap: 4px"><h2 style="margin: 0; font-size: 17px; font-weight: 700">스타일 태그 사전</h2><span style="{{ $muted }}">동의어를 묶으면 ‘미니멀’로 검색해도 ‘파인라인’ 작품이 함께 나와요. 숨기면 스타일 탐색 · 인기 태그에서 빠져요.</span></div>
+        <div style="display: flex; flex-direction: column; gap: 4px"><h2 style="margin: 0; font-size: 17px; font-weight: 700">스타일 태그 사전</h2><span style="{{ $muted }}">동의어를 묶으면 ‘미니멀’로 검색해도 ‘파인라인’ 콘텐츠가 함께 나와요. 숨기면 스타일 탐색 · 인기 태그에서 빠져요.</span></div>
         @if ($canManage)
           <details style="width: 100%">
             <summary style="{{ $btn }}; list-style: none; width: fit-content; cursor: pointer">태그 추가</summary>
@@ -91,8 +91,8 @@
           <thead><tr>
             <th style="text-align: left; padding: 12px 16px; font-size: 12px; color: #66625B; border-bottom: 1px solid #E4E0D8; white-space: nowrap">태그</th>
             <th style="text-align: left; padding: 12px 16px; font-size: 12px; color: #66625B; border-bottom: 1px solid #E4E0D8; white-space: nowrap">동의어</th>
-            <th style="text-align: left; padding: 12px 16px; font-size: 12px; color: #66625B; border-bottom: 1px solid #E4E0D8; white-space: nowrap">작품 수</th>
-            <th style="text-align: left; padding: 12px 16px; font-size: 12px; color: #66625B; border-bottom: 1px solid #E4E0D8; white-space: nowrap">스타일 탐색(2-04) 노출</th>
+            <th style="text-align: left; padding: 12px 16px; font-size: 12px; color: #66625B; border-bottom: 1px solid #E4E0D8; white-space: nowrap">콘텐츠 수</th>
+            <th style="text-align: left; padding: 12px 16px; font-size: 12px; color: #66625B; border-bottom: 1px solid #E4E0D8; white-space: nowrap">스타일 탐색 노출</th>
             <th style="text-align: left; padding: 12px 16px; font-size: 12px; color: #66625B; border-bottom: 1px solid #E4E0D8; white-space: nowrap">노출</th>
             @if ($canManage)<th style="padding: 12px 16px; border-bottom: 1px solid #E4E0D8"></th>@endif
           </tr></thead>
@@ -119,7 +119,7 @@
                         <input name="synonyms" maxlength="500" value="{{ $t['synText'] }}" placeholder="동의어(쉼표로)" aria-label="동의어" style="{{ $input }}">
                         <button type="submit" style="{{ $btn }}">저장</button>
                       </form>
-                      <form method="POST" action="{{ $t['deleteAction'] }}" style="margin-top: 6px" onsubmit="return confirm('#{{ $t['tag'] }} 를 사전에서 뺄까요? 작품에 붙은 태그는 그대로예요.')">@csrf<button type="submit" style="{{ $btn }}; color: #A3301A">사전에서 빼기</button></form>
+                      <form method="POST" action="{{ $t['deleteAction'] }}" style="margin-top: 6px" onsubmit="return confirm('#{{ $t['tag'] }} 를 사전에서 뺄까요? 콘텐츠에 붙은 태그는 그대로예요.')">@csrf<button type="submit" style="{{ $btn }}; color: #A3301A">사전에서 빼기</button></form>
                     </details>
                   </td>
                 @endif

@@ -10,7 +10,7 @@ use Illuminate\Http\Request;
 /**
  * M-08 광고 · 프리미엄 안의 작가 광고(앱 6-05 ~ 6-09에서 작가가 신청).
  * - 심사: 신청 · 노출 중 광고의 문구 · 작품 변경을 승인(바로 노출 · 반영)하거나 사유와 함께 반려
- * - 상품: 위치별 신청 받기 · 단가(예상 광고비 안내용, 결제는 Phase 6) · 자리 수
+ * - 상품: 위치별 신청 받기 · 단가(예상 광고비 안내용, 결제는 아직 없음) · 자리 수
  */
 class AdminArtistAdsController extends AdminBaseController
 {

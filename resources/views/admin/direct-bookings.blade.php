@@ -1,5 +1,5 @@
 @extends('admin.layouts.app')
-@section('title', '직접 거래 예약')
+@section('title', '예약')
 @section('content')
 @php
   $th = 'text-align: left; padding: 12px 14px; font-size: 12px; color: #66625B; border-bottom: 1px solid #E4E0D8; white-space: nowrap';
@@ -8,14 +8,20 @@
   <div style="flex: 999 1 560px; min-width: 0; padding: 28px clamp(16px, 3vw, 40px) 48px; box-sizing: border-box; display: flex; flex-direction: column; gap: 22px">
     @include('admin.partials.flash')
     <header style="display: flex; flex-direction: column; gap: 6px">
-      <h1 style="margin: 0; font-size: 26px; font-weight: 900; letter-spacing: -0.5px">직접 거래 예약</h1>
-      <p style="margin: 0; font-size: 14px; color: #66625B">결제를 끈 동안 고객과 작가가 직접 거래한 예약이에요. 예약금은 작가가 직접 받고 돌려줘요. 노쇼 확인 · 시술 확인 · 예약 제한 · 작가 취소 누적을 여기서 처리해요. 결제를 끈 동안 회사는 예약금(금전) 판정을 하지 않아요.</p>
+      <h1 style="margin: 0; font-size: 26px; font-weight: 900; letter-spacing: -0.5px">예약</h1>
+      <p style="margin: 0; font-size: 14px; color: #66625B">결제를 끈 동안 고객과 작가가 직접 거래한 예약이에요. 예약금은 작가가 직접 받고 돌려줘요. 노쇼 판정 · 시술 완료 확인 · 예약 제한 · 작가 취소 누적을 여기서 처리해요. 결제를 끈 동안 회사는 예약금(금전) 판정을 하지 않아요.</p>
     </header>
 
     <section style="display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px">
-      @foreach (array_filter([['노쇼 확인(소명 들어옴)', $counts['noshow']], ['시술 확인 분쟁(작가 접수 · 7일 무응답)', $counts['done_claim']], $depositOn ? ['예약금 미반환 신고', $counts['deposit']] : null]) as [$label, $n])
+      @foreach ([['노쇼 판정(소명 들어옴)', $counts['noshow']], ['시술 완료 확인(작가 이의 · 7일 무응답)', $counts['done_claim']]] as [$label, $n])
         <a href="{{ \App\Support\AdminUi::url(['tab' => '오늘 처리할 일', 'sel' => null]) }}" style="background: #FFFFFF; border: 1px solid #E4E0D8; border-radius: 16px; padding: 16px; display: flex; flex-direction: column; gap: 6px; color: #141413"><span style="font-size: 12px; color: #66625B">{{ $label }}</span><strong style="font-size: 24px; font-weight: 900">{{ $n }}건</strong></a>
       @endforeach
+      {{-- 결제를 끈 동안 예약금 미반환 판정은 쓰지 않는다: 숨기지 않고 회색 + 안내로 둔다(2026-12-16) --}}
+      @if ($depositOn)
+        <a href="{{ \App\Support\AdminUi::url(['tab' => '오늘 처리할 일', 'sel' => null]) }}" style="background: #FFFFFF; border: 1px solid #E4E0D8; border-radius: 16px; padding: 16px; display: flex; flex-direction: column; gap: 6px; color: #141413"><span style="font-size: 12px; color: #66625B">예약금 미반환 신고</span><strong style="font-size: 24px; font-weight: 900">{{ $counts['deposit'] }}건</strong></a>
+      @else
+        <div style="background: #FFFFFF; border: 1px solid #E4E0D8; border-radius: 16px; padding: 16px; display: flex; flex-direction: column; gap: 6px; color: #141413; {{ \App\Support\AdminUi::PAYMENTS_OFF_STYLE }}"><span style="font-size: 12px; color: #66625B">예약금 미반환 신고</span><strong style="font-size: 24px; font-weight: 900">—</strong><span style="font-size: 12px; color: #66625B">{{ \App\Support\AdminUi::PAYMENTS_OFF_NOTE }}</span></div>
+      @endif
     </section>
 
     @if ($restrictQueue || $plannedRestrictions || $activeRestrictions)
@@ -29,7 +35,7 @@
             <a href="{{ $r['href'] }}" style="font-weight: 700; color: #141413">{{ $r['customer'] }}</a>
             <span>노쇼 {{ $r['count'] }}회 · 마지막 인정 {{ $r['lastAt'] }}</span>
             <span style="{{ \App\Support\AdminUi::pill($r['days'] === 90 ? 'red' : 'amber') }}">{{ $r['days'] }}일 후보</span>
-            @if ($r['planned_days']) <span style="{{ \App\Support\AdminUi::pill('gray') }}">{{ $r['planned_days'] }}일 예정 있음 · 처리하면 「대체됨」</span> @endif
+            @if ($r['planned_days']) <span style="{{ \App\Support\AdminUi::pill('gray') }}">{{ $r['planned_days'] }}일 적용 예정 있음 · 처리하면 「새 제재로 바뀜」</span> @endif
             @if ($canDecide)
               <form method="POST" action="{{ $r['action'] }}" style="display: flex; gap: 6px; margin-left: auto; flex-wrap: wrap" onsubmit="return confirm('선택한 처리를 할까요?')">@csrf
                 <select name="days" style="height: 32px; border-radius: 8px; border: 1px solid #D9D4CB; font-size: 12px">
@@ -73,7 +79,7 @@
           @endforeach
         @endif
         @if ($activeRestrictions)
-          <span style="font-size: 13px; font-weight: 700; margin-top: 6px">지금 제한 중 · {{ count($activeRestrictions) }}건</span>
+          <span style="font-size: 13px; font-weight: 700; margin-top: 6px">적용 중 · {{ count($activeRestrictions) }}건</span>
           @foreach ($activeRestrictions as $r)
             <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 10px; border: 1px solid #E4E0D8; font-size: 13px">
               <a href="{{ $r['href'] }}" style="font-weight: 700; color: #141413">{{ $r['customer'] }}</a>
@@ -120,7 +126,7 @@
           @foreach ($tabs as $t)<a href="{{ $t['href'] }}" class="btn-a" role="tab" style="{{ $t['style'] }}">{{ $t['label'] }}</a>@endforeach
           {{-- 회원 상세 「예약」에서 왔을 때: 결제 예약 화면과 같은 회원 필터 표시 · 해제 --}}
           @if ($member)
-            <a href="{{ route('admin.direct-bookings', request()->except('member', 'page', 'sel')) }}" class="btn-a" style="margin-left: auto; height: 36px; padding: 0 14px; border-radius: 10px; background: #141413; color: #FFFFFF; font-size: 13px; font-weight: 700; display: inline-flex; align-items: center">U-{{ $member }} 회원 예약만 · 해제</a>
+            <a href="{{ route('admin.direct-bookings', request()->except('member', 'page', 'sel')) }}" class="btn-a" style="margin-left: auto; height: 36px; padding: 0 14px; border-radius: 10px; background: #141413; color: #FFFFFF; font-size: 13px; font-weight: 700; display: inline-flex; align-items: center">{{ \App\Support\AdminUi::ref('U', $member) }} 예약만 · 해제</a>
           @endif
         </div>
         <div style="overflow-x: auto">
@@ -160,10 +166,10 @@
           <dt style="color: #66625B">취소 · 환불 기준</dt><dd style="margin: 0; white-space: pre-line">{{ $sel['cancelTerms'] }}</dd>
           @if ($sel['cancel'])<dt style="color: #66625B">취소</dt><dd style="margin: 0">{{ $sel['cancel'] }}</dd>@endif
         </dl>
-        @if ($sel['chatHref'])<a href="{{ $sel['chatHref'] }}" style="font-size: 13px; font-weight: 700; color: #141413; text-decoration: underline">상담방 보기(열람 사유 필요)</a>@endif
+        @if ($sel['chatHref'])<a href="{{ $sel['chatHref'] }}" style="font-size: 13px; font-weight: 700; color: #141413; text-decoration: underline">상담 채팅 보기(열람 사유 필요)</a>@endif
 
         <div style="display: flex; flex-direction: column; gap: 10px">
-          <span style="font-size: 14px; font-weight: 700">확인 · 분쟁 기록</span>
+          <span style="font-size: 14px; font-weight: 700">노쇼 판정 · 시술 완료 확인 기록</span>
           @forelse ($sel['cases'] as $c)
             <div style="padding: 12px; border-radius: 12px; border: 1px solid #E4E0D8; display: flex; flex-direction: column; gap: 6px; font-size: 13px">
               <div style="display: flex; justify-content: space-between; gap: 8px"><strong>{{ $c['kind_label'] }}</strong><span style="{{ \App\Support\AdminUi::pill(in_array($c['status'], ['accepted', 'unreturned']) ? 'red' : (in_array($c['status'], ['completed', 'returned', 'rejected']) ? 'gray' : 'amber')) }}">{{ $c['status_label'] }}</span></div>
@@ -174,7 +180,7 @@
                   @foreach ($c['evidence_urls'] as $i => $u)<a href="{{ $u }}" target="_blank" rel="noopener" style="color: #1F5FA8; font-weight: 700">사진 {{ $i + 1 }}</a>@endforeach
                 </span>
               @endif
-              @if ($c['reply_note'])<span style="white-space: pre-line">작가 분쟁 사유: {{ $c['reply_note'] }}</span>@endif
+              @if ($c['reply_note'])<span style="white-space: pre-line">작가 이의 사유: {{ $c['reply_note'] }}</span>@endif
               @if ($c['appeal_note'])<span style="white-space: pre-line">고객 소명: {{ $c['appeal_note'] }}</span>@endif
               @if (!empty($c['appeal_evidence_urls']))
                 <span style="display: flex; gap: 6px; flex-wrap: wrap">소명 증빙:

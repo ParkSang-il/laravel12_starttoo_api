@@ -373,6 +373,7 @@ class BookingCases
     /** 지금 걸려 있는 제한(해제 버튼용): 고객 예약 제한 · 작가 노출 제한 */
     public function activeRestrictions(): array
     {
+        // 노출 제한도 기한이 있다(기한 없는 예전 건은 마이그레이션 000099 가 채운다). 기한이 지난 노출 제한은 다음 sweep 전까지도 「해제」 대상으로 보인다
         return $this->restrictions()->where('status', 'active')
             ->where(fn ($q) => $q->where('kind', 'exposure')->orWhere('until', '>', now()))
             ->orderBy('id')->limit(100)->get()->map(fn ($r) => $this->restrictionView($r))->all();
@@ -440,8 +441,10 @@ class BookingCases
                 throw new \InvalidArgumentException('소명 기한('.Carbon::parse($r->appeal_until)->format('m.d H:i').')이 지나야 확정할 수 있어요.');
             }
             $user = (int) $r->customer_id;
+            $exposureDays = max(1, app(RuleValues::class)->int('sanction.artist_cancel_limit_days'));
             $this->restrictions()->where('id', $id)->update(['status' => $confirm ? 'active' : 'withdrawn',
-                'until' => $confirm && $r->kind === 'booking' ? now()->addDays((int) $r->days) : null,
+                // 예약 제한은 정한 일수, 작가 노출 제한은 sanction.artist_cancel_limit_days(기본 30일) 뒤 자동 해제(sweep)
+                'until' => !$confirm ? null : ($r->kind === 'booking' ? now()->addDays((int) $r->days) : now()->addDays($exposureDays)),
                 'confirmed_at' => now(), 'confirmed_by' => $adminId, 'confirm_memo' => mb_substr($memo, 0, 500), 'updated_at' => now()]);
             if ($r->kind === 'exposure') {
                 if ($confirm) {
@@ -457,7 +460,7 @@ class BookingCases
                             ->where('id', '<>', $id)->where('set_hidden', true)->exists();
                     $this->restrictions()->where('id', $id)->update(['set_hidden' => $set]);
                 }
-                $this->noticeRestriction($user, $id, $confirm ? 'exposure_apply' : 'exposure_withdraw', 'exposure_restriction');
+                $this->noticeRestriction($user, $id, $confirm ? 'exposure_apply:'.$exposureDays.':'.now()->addDays($exposureDays)->timezone('Asia/Seoul')->format('m.d') : 'exposure_withdraw', 'exposure_restriction');
             } else {
                 $this->noticeRestriction($user, $id, $confirm ? "booking_restrict:{$r->days}:{$r->noshow_count}" : 'booking_withdraw');
             }
@@ -474,27 +477,54 @@ class BookingCases
         return $this->db()->transaction(function () use ($id, $memo, $adminId) {
             $r = $this->restrictions()->where('id', $id)->lockForUpdate()->first();
             if (!$r || $r->status !== 'active') throw new \InvalidArgumentException('해제할 수 있는 제한이 아니에요.');
-            $this->restrictions()->where('id', $id)->update(['status' => 'lifted', 'lifted_at' => now(), 'lifted_by' => $adminId,
-                'lift_reason' => mb_substr($memo, 0, 500), 'updated_at' => now()]);
-            $user = (int) $r->customer_id;
-            if ($r->kind === 'exposure') {
-                // 확정(decideRestriction)과 같은 차례: 회원 행 잠금
-                $this->db()->table('starttoo_users')->where('id', $user)->lockForUpdate()->first(['id']);
-                // 겹친 노출 제한은 확정 때 숨김(set_hidden)을 넘겨받으므로, 마지막으로 남은 건을 풀 때 숨김이 풀린다
-                $other = $this->restrictions()->where('customer_id', $user)->where('kind', 'exposure')->where('status', 'active')
-                    ->where('id', '<>', $id)->exists();
-                // 넘겨받기 전에 확정된 겹침 건(이미 배포된 데이터)도: 이 건이 걸려 있는 동안 숨김을 건 다른 노출 제한이 먼저 풀렸으면 이 건이 숨김을 이어받은 것
-                $hid = ($r->set_hidden ?? false) || ($r->confirmed_at && $this->restrictions()->where('customer_id', $user)->where('kind', 'exposure')
-                    ->where('status', 'lifted')->where('set_hidden', true)->where('lifted_at', '>=', $r->confirmed_at)->exists());
-                if ($hid && !$other) {
-                    $this->db()->table('starttoo_users')->where('id', $user)->update(['moderation_hidden' => false, 'updated_at' => now()]);
-                }
-                $this->noticeRestriction($user, $id, 'exposure_lift', 'exposure_restriction');
-            } else {
-                $this->noticeRestriction($user, $id, 'booking_lift');
-            }
-            return $user;
+            $this->release($r, $memo, $adminId);
+            return (int) $r->customer_id;
         }, 3);
+    }
+
+    /**
+     * 작가 노출 제한 기간 만료(2026-12-16 결정: 확정 뒤 sanction.artist_cancel_limit_days, 매시 sweep).
+     * 운영자 해제와 같은 규칙으로 푼다(이 제한이 건 운영 숨김만 되돌림 · 작가 알림 exposure_lift).
+     */
+    public function expireExposure(): int
+    {
+        $n = 0;
+        foreach ($this->restrictions()->where('kind', 'exposure')->where('status', 'active')->whereNotNull('until')
+            ->where('until', '<=', now())->pluck('id') as $id) {
+            $this->db()->transaction(function () use ($id, &$n) {
+                $r = $this->restrictions()->where('id', $id)->lockForUpdate()->first();
+                // 그새 운영자가 풀었거나 기한이 바뀌었으면 건너뛴다
+                if (!$r || $r->status !== 'active' || !$r->until || Carbon::parse($r->until)->isFuture()) return;
+                $this->release($r, '기간 만료(자동 해제)', null);
+                $n++;
+            }, 3);
+        }
+        return $n;
+    }
+
+    /** 걸린 제한을 푼다(잠근 행을 받아 트랜잭션 안에서 부른다). 허용 전이: active → lifted */
+    private function release(object $r, string $memo, ?int $adminId): void
+    {
+        $id = (int) $r->id;
+        $this->restrictions()->where('id', $id)->update(['status' => 'lifted', 'lifted_at' => now(), 'lifted_by' => $adminId,
+            'lift_reason' => mb_substr($memo, 0, 500), 'updated_at' => now()]);
+        $user = (int) $r->customer_id;
+        if ($r->kind === 'exposure') {
+            // 확정(decideRestriction)과 같은 차례: 회원 행 잠금
+            $this->db()->table('starttoo_users')->where('id', $user)->lockForUpdate()->first(['id']);
+            // 겹친 노출 제한은 확정 때 숨김(set_hidden)을 넘겨받으므로, 마지막으로 남은 건을 풀 때 숨김이 풀린다
+            $other = $this->restrictions()->where('customer_id', $user)->where('kind', 'exposure')->where('status', 'active')
+                ->where('id', '<>', $id)->exists();
+            // 넘겨받기 전에 확정된 겹침 건(이미 배포된 데이터)도: 이 건이 걸려 있는 동안 숨김을 건 다른 노출 제한이 먼저 풀렸으면 이 건이 숨김을 이어받은 것
+            $hid = ($r->set_hidden ?? false) || ($r->confirmed_at && $this->restrictions()->where('customer_id', $user)->where('kind', 'exposure')
+                ->where('status', 'lifted')->where('set_hidden', true)->where('lifted_at', '>=', $r->confirmed_at)->exists());
+            if ($hid && !$other) {
+                $this->db()->table('starttoo_users')->where('id', $user)->update(['moderation_hidden' => false, 'updated_at' => now()]);
+            }
+            $this->noticeRestriction($user, $id, 'exposure_lift', 'exposure_restriction');
+        } else {
+            $this->noticeRestriction($user, $id, 'booking_lift');
+        }
     }
 
     /**

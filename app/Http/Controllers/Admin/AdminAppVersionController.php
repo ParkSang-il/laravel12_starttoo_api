@@ -81,7 +81,7 @@ class AdminAppVersionController extends AdminBaseController
             'on' => $d[$o['id']], 'aria' => $o['label'], 'track' => Ui::switchTrack($d[$o['id']], !$canSave),
             'action' => route('admin.app-version.option', [$pf, $o['id']]),
         ], [
-            ['id' => 'block', 'label' => '강제 업데이트 시 앱 API 차단', 'note' => '오래된 앱이 서버를 직접 부르는 것도 막아요 (426 Upgrade Required)'],
+            ['id' => 'block', 'label' => '강제 업데이트 시 앱 API 차단', 'note' => '오래된 앱이 서버를 직접 부르는 것도 막아요'],
             ['id' => 'staged', 'label' => '단계적 적용', 'note' => '최소 버전을 올리면 저장 후 ' . AppVersions::STAGED_HOURS . '시간 동안은 권장 안내만, 그 뒤 강제 시작'],
             ['id' => 'maint', 'label' => '점검 모드', 'note' => '버전과 상관없이 점검 안내 화면만 보여줘요'],
         ]);

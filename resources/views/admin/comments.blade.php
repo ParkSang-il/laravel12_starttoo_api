@@ -1,15 +1,15 @@
 @extends('admin.layouts.app')
-@section('title', '게시물 · 작품 관리 · 댓글')
+@section('title', '콘텐츠 · 댓글')
 @section('content')
 
   <div style="flex: 999 1 560px; min-width: 0; padding: 28px clamp(16px, 3vw, 40px) 48px; box-sizing: border-box; display: flex; flex-direction: column; gap: 24px">
     <header style="display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px">
       <div style="display: flex; flex-direction: column; gap: 6px">
-        <h1 style="margin: 0; font-size: 26px; font-weight: 900; letter-spacing: -0.5px">게시물 · 작품 관리</h1>
+        <h1 style="margin: 0; font-size: 26px; font-weight: 900; letter-spacing: -0.5px">콘텐츠</h1>
         <p style="margin: 0; font-size: 14px; color: #66625B">작품 · 도안 · 피팅 도안 · 커뮤니티 게시물 · 댓글의 노출 상태를 관리해요. 회원의 신체 사진은 저장 · 열람하지 않아요.</p>
       </div>
       <form method="GET" action="{{ route('admin.contents') }}" style="display: flex; flex-wrap: wrap; gap: 8px">
-        <label style="height: 40px; min-width: 260px; border-radius: 10px; border: 1px solid #D9D4CB; background: #FFFFFF; display: flex; align-items: center; gap: 8px; padding: 0 12px; color: #66625B"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><span style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0)">콘텐츠 검색</span><input type="search" name="q" maxlength="40" placeholder="제목, 작성자, ID" style="flex: 1; min-width: 0; border: 0; outline: none; font-size: 14px; color: #141413"></label>
+        <label style="height: 40px; min-width: 260px; border-radius: 10px; border: 1px solid #D9D4CB; background: #FFFFFF; display: flex; align-items: center; gap: 8px; padding: 0 12px; color: #66625B"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><span style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0)">콘텐츠 검색</span><input type="search" name="q" maxlength="40" placeholder="제목 · 작성자 · #번호" style="flex: 1; min-width: 0; border: 0; outline: none; font-size: 14px; color: #141413"></label>
       </form>
     </header>
     <section style="display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between">
@@ -20,7 +20,7 @@
         <a href="{{ route('admin.contents.comments') }}" aria-current="page" class="btn-a" style="height: 36px; padding: 0 14px; box-sizing: border-box; border-radius: 18px; font-size: 13px; font-weight: 700; display: inline-flex; align-items: center; gap: 6px; background: #141413; color: #FFFFFF; border: 1px solid #141413">댓글@if ($badge > 0)<span style="min-width: 20px; height: 18px; padding: 0 5px; box-sizing: border-box; border-radius: 9px; background: #FF5A36; color: #0E0E0F; font-size: 11px; display: inline-flex; align-items: center; justify-content: center">{{ $badge > 99 ? '99+' : $badge }}</span>@endif</a>
       </div>
       @if ($target || $author)
-        <a href="{{ \App\Support\AdminUi::url(['target' => null, 'author' => null, 'page' => null]) }}" class="btn-a" style="height: 36px; padding: 0 14px; border-radius: 10px; background: #141413; color: #FFFFFF; font-size: 13px; font-weight: 700">{{ $target ? '이 댓글만' : 'U-' . $author . ' 회원 댓글만' }} · 해제</a>
+        <a href="{{ \App\Support\AdminUi::url(['target' => null, 'author' => null, 'page' => null]) }}" class="btn-a" style="height: 36px; padding: 0 14px; border-radius: 10px; background: #141413; color: #FFFFFF; font-size: 13px; font-weight: 700">{{ $target ? '이 댓글만' : \App\Support\AdminUi::ref('U', $author) . ' 댓글만' }} · 해제</a>
       @endif
     </section>
 
@@ -102,6 +102,6 @@
       <span>{{ $totalLabel }}</span>
       @include('admin.partials.pages')
     </div>
-    <p style="margin: 0; font-size: 12px; color: #77736B">숨김 · 삭제는 신고 · 제재 기록(M-06)과 감사 로그(M-09)에 남아요. 숨김 · 삭제하면 그 댓글의 미처리 신고도 함께 처리 완료돼요. 같은 작성자 댓글이 {{ \App\Http\Controllers\Admin\AdminCommentsController::WARN_HIDDEN }}번 숨김되면 회원 관리에서 경고 대상으로 표시돼요.</p>
+    <p style="margin: 0; font-size: 12px; color: #77736B">숨김 · 삭제는 신고함의 처리 기록과 감사 로그에 남아요. 숨김 · 삭제하면 그 댓글의 미처리 신고도 함께 처리 완료돼요. 같은 작성자 댓글이 {{ \App\Http\Controllers\Admin\AdminCommentsController::WARN_HIDDEN }}번 숨김되면 회원 관리에서 경고 대상으로 표시돼요.</p>
   </div>
 @endsection

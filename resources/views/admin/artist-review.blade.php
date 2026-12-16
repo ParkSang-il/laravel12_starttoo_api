@@ -1,11 +1,11 @@
 @extends('admin.layouts.app')
-@section('title', '아티스트 심사')
+@section('title', '작가 심사')
 @section('content')
 
   <div style="flex: 999 1 560px; min-width: 0; padding: 28px clamp(16px, 3vw, 40px) 48px; box-sizing: border-box; display: flex; flex-direction: column; gap: 24px">
     <header style="display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px">
       <div style="display: flex; flex-direction: column; gap: 6px">
-        <h1 style="margin: 0; font-size: 26px; font-weight: 900; letter-spacing: -0.5px">아티스트 자격증 심사 · 승인 관리</h1>
+        <h1 style="margin: 0; font-size: 26px; font-weight: 900; letter-spacing: -0.5px">작가 심사</h1>
         <p style="margin: 0; font-size: 14px; color: #66625B">포트폴리오 심사와 시술 자격증(면허) 검증을 나눠서 처리하고, 기능별 권한을 부여해요.</p>
       </div>
       <div style="display: flex; flex-wrap: wrap; gap: 8px"><span style="height: 40px; padding: 0 14px; border-radius: 10px; background: #ECEAE5; color: #55524C; font-size: 13px; font-weight: 700; display: inline-flex; align-items: center">사업자 인증 미사용 · 열람 이력 감사 기록</span></div>
@@ -45,7 +45,7 @@
           @endif
           <div style="flex: 1; display: flex; flex-direction: column; gap: 4px">
             <h2 style="margin: 0; font-size: 22px; font-weight: 900">{{ $sel['name'] }}</h2>
-            <span style="font-size: 14px; color: #66625B">실명 {{ $sel['real'] }}@if ($sel['devIdentity']) <span style="font-size: 12px; font-weight: 700; color: #8A5A00; background: #FFF1D6; border-radius: 6px; padding: 2px 6px">개발용 인증</span>@endif · {{ $sel['region'] }} · 회원 <a href="{{ $sel['memberHref'] }}" style="color: #141413; text-decoration: underline; text-underline-offset: 3px">{{ $sel['uid'] }}</a>@if ($sel['shopHref']) · <a href="{{ $sel['shopHref'] }}" target="_blank" rel="noopener" style="color: #1F4F99; font-weight: 700">상점 공개 페이지</a>@endif</span>
+            <span style="font-size: 14px; color: #66625B">실명 {{ $sel['real'] }}@if ($sel['devIdentity']) <span style="font-size: 12px; font-weight: 700; color: #8A5A00; background: #FFF1D6; border-radius: 6px; padding: 2px 6px">테스트 인증(실명 확인 전)</span>@endif · {{ $sel['region'] }} · <a href="{{ $sel['memberHref'] }}" style="color: #141413; text-decoration: underline; text-underline-offset: 3px">{{ $sel['uid'] }}</a>@if ($sel['shopHref']) · <a href="{{ $sel['shopHref'] }}" target="_blank" rel="noopener" style="color: #1F4F99; font-weight: 700">상점 공개 페이지</a>@endif</span>
           </div>
           <span style="{{ $sel['pill'] }}">{{ $sel['code'] }}</span>
         </div>
@@ -81,7 +81,8 @@
           <h3 style="margin: 0; font-size: 15px; font-weight: 700">부여할 권한</h3>
           <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(160px, 100%), 1fr)); gap: 8px">
             @foreach ($sel['caps'] as $c)
-              <div style="padding: 12px 14px; border-radius: 10px; background: #F7F5F1; display: flex; align-items: center; gap: 10px">
+              {{-- 결제를 끈 동안 「결제」 권한은 회색(note = 결제 켜면 사용) --}}
+              <div style="padding: 12px 14px; border-radius: 10px; background: #F7F5F1; display: flex; align-items: center; gap: 10px{{ ($c['off'] ?? false) ? '; ' . \App\Support\AdminUi::PAYMENTS_OFF_STYLE : '' }}">
                 <span style="flex: 1; display: flex; flex-direction: column; gap: 2px"><span style="font-size: 13px; font-weight: 700">{{ $c['label'] }}</span><span style="font-size: 11px; color: #66625B">{{ $c['note'] }}</span></span>
                 <span role="switch" aria-checked="{{ $c['on'] ? 'true' : 'false' }}" aria-disabled="true" aria-label="{{ $c['label'] }}" style="{{ $c['track'] }}"><span style="width: 18px; height: 18px; border-radius: 50%; background: #FFFFFF; display: block"></span></span>
               </div>
@@ -94,7 +95,7 @@
           @csrf
           @if ($sel['devIdentity'])
             <div role="alert" style="padding: 12px 14px; border-radius: 10px; background: #FFF1D6; color: #8A5A00; font-size: 13px; line-height: 1.6">
-              <strong>개발용 인증 회원이에요.</strong> 실명인증 업체 연동 전 임시 인증이라 신청자가 입력한 실명 · 생년월일을 그대로 기록한 것이라 실제로 확인되지 않았어요.
+              <strong>테스트 인증(실명 확인 전) 회원이에요.</strong> 실명인증 업체 연동 전 임시 인증이라 신청자가 입력한 실명 · 생년월일을 그대로 기록한 것이라 실제로 확인되지 않았어요.
             </div>
           @endif
           <label style="display: flex; flex-direction: column; gap: 8px; font-size: 14px; font-weight: 700">결정 사유 <span style="font-weight: 400; font-size: 12px; color: #66625B">필수 · 반려 · 보완 사유는 신청자에게 요약해 전달돼요</span>
@@ -113,7 +114,7 @@
           </div>
         @endif
 
-        {{-- 아티스트 자격 철회 = 소명 요청 → 7일 → 철회(작가 약관 제23조 제2항, 예외 없음).
+        {{-- 작가 자격 철회 = 소명 요청 → 7일 → 철회(작가 약관 제23조 제2항, 예외 없음).
              소명 중: 「소명 대기 · D-n」 · 사유 · 1:1 문의 링크 · 「철회 확정」 / 「철회 취소」. 이 기간에는 새 견적 · 결제만 막히고 나머지는 그대로 --}}
         @if ($sel['approved'] && $sel['revokePending'] && $canDecide)
           <div style="display: flex; flex-direction: column; gap: 10px; padding: 14px; border-radius: 10px; border: 1px solid #F1C9BF; background: #FFF8F6">
@@ -145,7 +146,7 @@
         @elseif ($sel['approved'] && !$sel['open'] && $canDecide)
           <form method="POST" action="{{ $sel['revokeAction'] }}" onsubmit="return confirm({{ \Illuminate\Support\Js::from($sel['name'] . "님에게 자격 철회 소명 요청을 보낼까요?\n소명 기간 7일 동안 새 견적 발송과 고객 결제가 막혀요. 소명을 받아들이지 않으면 철회가 확정되고, 작품 · 도안이 숨겨지고, 시술 전 예약 · 박스페이는 전액 환불, 정산은 보류돼요.") }})" style="display: flex; flex-direction: column; gap: 10px; padding: 14px; border-radius: 10px; border: 1px solid #F1C9BF; background: #FFF8F6">
             @csrf
-            <label style="display: flex; flex-direction: column; gap: 8px; font-size: 14px; font-weight: 700">아티스트 자격 철회 <span style="font-weight: 400; font-size: 12px; color: #66625B">먼저 소명 요청을 보내요(작가는 7일 안에 1:1 문의로 소명, 그동안 새 견적 · 결제는 막힘). 철회가 확정되면 작품 · 도안 숨김 · 시술 전 예약 · 박스페이 전액 환불 · 정산 보류 · 상담 종료 · 광고 중지 · 중고 글 숨김. 사유는 회원에게 보여요 · 다시 신청할 수 있어요</span>
+            <label style="display: flex; flex-direction: column; gap: 8px; font-size: 14px; font-weight: 700">작가 자격 철회 <span style="font-weight: 400; font-size: 12px; color: #66625B">먼저 소명 요청을 보내요(작가는 7일 안에 1:1 문의로 소명, 그동안 새 견적 · 결제는 막힘). 철회가 확정되면 작품 · 도안 숨김 · 시술 전 예약 · 박스페이 전액 환불 · 정산 보류 · 상담 종료 · 광고 중지 · 중고 글 숨김. 사유는 회원에게 보여요 · 다시 신청할 수 있어요</span>
               <textarea name="revoke_reason" required maxlength="1000" rows="2" placeholder="예: 타인 작품 도용이 확인되어 자격을 철회합니다" style="border-radius: 10px; border: 1px solid #D9D4CB; padding: 12px; font-size: 14px; font-weight: 400; line-height: 1.5; resize: vertical; color: #141413">{{ old('revoke_reason') }}</textarea>
             </label>
             @error('revoke_reason')<span style="font-size: 12px; color: #A3301A">{{ $message }}</span>@enderror

@@ -1,12 +1,12 @@
 @extends('admin.layouts.app')
-@section('title', '노쇼 · 분쟁 판정')
+@section('title', '노쇼 판정 · 시술 완료 확인')
 @section('content')
 
   {{-- 디자인 AdminCases(M-NS-01). 「시술 불만 · 제재」 탭은 그 기능(Phase 4 · 5)과 함께 붙인다 --}}
   <div style="flex: 999 1 560px; min-width: 0; padding: 28px clamp(16px, 3vw, 40px) 48px; box-sizing: border-box; display: flex; flex-direction: column; gap: 24px">
     <header style="display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px">
       <div style="display: flex; flex-direction: column; gap: 6px">
-        <h1 style="margin: 0; font-size: 26px; font-weight: 900; letter-spacing: -0.5px">노쇼 · 분쟁 판정</h1>
+        <h1 style="margin: 0; font-size: 26px; font-weight: 900; letter-spacing: -0.5px">노쇼 판정 · 시술 완료 확인</h1>
         <p style="margin: 0; font-size: 14px; color: #66625B">이의 · 신고는 7영업일 안에 판정해요. 판정 전까지 관련 정산은 보류돼요.</p>
       </div>
     </header>

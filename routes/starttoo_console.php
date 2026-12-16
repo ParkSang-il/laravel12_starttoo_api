@@ -302,7 +302,9 @@ Artisan::command('starttoo:bookings-sweep', function () {
     $lifted = app(ProjectDatabase::class)->run('starttoo', fn () => app(\App\Services\Starttoo\Sanctions::class)->liftExpired());
     // 직접 거래 확인 건: 「시술 받았어요」 무응답 → 운영 큐, 노쇼 소명 기한 지남 → 인정
     $c = app(ProjectDatabase::class)->run('starttoo', fn () => app(\App\Services\Starttoo\BookingCases::class)->sweep());
-    $this->info("만료 {$r['expired']}건 · 리마인더 {$sent}건 · 정지 해제 {$lifted}명 · 시술 확인 운영 큐 {$c['escalated']}건 · 노쇼 인정 {$c['accepted']}건");
+    // 작가 노출 제한 기간(확정 뒤 30일) 지남 → 자동 해제 · 운영 숨김 되돌림 · 작가 알림
+    $exp = app(ProjectDatabase::class)->run('starttoo', fn () => app(\App\Services\Starttoo\BookingCases::class)->expireExposure());
+    $this->info("만료 {$r['expired']}건 · 리마인더 {$sent}건 · 정지 해제 {$lifted}명 · 시술 확인 운영 큐 {$c['escalated']}건 · 노쇼 인정 {$c['accepted']}건 · 노출 제한 해제 {$exp}건");
     return 0;
 })->purpose('예약 요청 만료 · 리마인더 · 정지 기간 끝난 회원 해제');
 \Illuminate\Support\Facades\Schedule::command('starttoo:bookings-sweep')->hourly()->withoutOverlapping();

@@ -1,5 +1,5 @@
 @extends('admin.layouts.app')
-@section('title', '중고거래 관리')
+@section('title', '중고거래')
 @section('content')
 @php
   $card = 'background: #FFFFFF; border: 1px solid #E4E0D8; border-radius: 16px';
@@ -12,7 +12,7 @@
   <div style="flex: 999 1 560px; min-width: 0; padding: 28px clamp(16px, 3vw, 40px) 48px; box-sizing: border-box; display: flex; flex-direction: column; gap: 24px">
     <header style="display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px">
       <div style="display: flex; flex-direction: column; gap: 6px">
-        <h1 style="margin: 0; font-size: 26px; font-weight: 900; letter-spacing: -0.5px">중고거래 관리</h1>
+        <h1 style="margin: 0; font-size: 26px; font-weight: 900; letter-spacing: -0.5px">중고거래</h1>
         <p style="margin: 0; font-size: 14px; color: #66625B">작가 전용 장비 거래의 판매 글 · 검토 · 사기 의심 · 거래 채팅을 봐요. 처리 대기 {{ $pending }}건 · 이용 정지는 회원 상세에서 해요.</p>
       </div>
       <div style="display: flex; flex-wrap: wrap; gap: 8px">
@@ -32,7 +32,7 @@
             <input type="search" name="q" value="{{ $q }}" maxlength="40" placeholder="제목, 판매자, #글번호" aria-label="판매 글 검색" style="flex: 1; min-width: 0; height: 36px; padding: 0 12px; border-radius: 10px; border: 1px solid #D9D4CB; font-size: 14px">
           </form>
           <div style="display: flex; flex-wrap: wrap; gap: 6px">
-            @if ($author)<a href="{{ $authorClearHref }}" class="btn-a" style="height: 36px; padding: 0 12px; border-radius: 10px; background: #141413; color: #FFFFFF; font-size: 13px; font-weight: 700">U-{{ $author }} 회원 글만 · 해제</a>@endif
+            @if ($author)<a href="{{ $authorClearHref }}" class="btn-a" style="height: 36px; padding: 0 12px; border-radius: 10px; background: #141413; color: #FFFFFF; font-size: 13px; font-weight: 700">{{ \App\Support\AdminUi::ref('U', $author) }} 글만 · 해제</a>@endif
             <a href="{{ $stateHref }}" class="btn-a" style="height: 36px; padding: 0 12px; border-radius: 10px; border: 1px solid #E4E0D8; background: #FFFFFF; font-size: 13px; font-weight: 500; color: #141413">{{ $stateLabel }}</a>
             <a href="{{ $sortHref }}" class="btn-a" style="height: 36px; padding: 0 12px; border-radius: 10px; border: 1px solid #E4E0D8; background: #FFFFFF; font-size: 13px; font-weight: 500; color: #141413">{{ $sortLabel }}</a>
           </div>
@@ -107,7 +107,7 @@
           <tbody>
             @forelse ($signals as $s)
               <tr>
-                <td style="{{ $td }}; font-weight: 700"><a href="{{ $s['href'] }}" style="color: #141413; text-decoration: underline">{{ $s['nickname'] }}</a> <span style="color: #66625B; font-weight: 400">U-{{ $s['user_id'] }}</span></td>
+                <td style="{{ $td }}; font-weight: 700"><a href="{{ $s['href'] }}" style="color: #141413; text-decoration: underline">{{ $s['nickname'] }}</a> <span style="color: #66625B; font-weight: 400">{{ \App\Support\AdminUi::ref('U', $s['user_id']) }}</span></td>
                 <td style="{{ $td }}; white-space: normal">@foreach ($s['signals'] as $g)<span style="display: inline-block; margin: 2px 4px 2px 0; padding: 2px 8px; border-radius: 999px; background: #FBEBEB; color: #A3301A; font-size: 12px; font-weight: 700">{{ $g }}</span>@endforeach</td>
                 <td style="{{ $td }}">@if ($s['banned'])<span style="padding: 2px 8px; border-radius: 999px; background: #F0EDE7; font-size: 12px; font-weight: 700">중고거래 정지 중</span>@else - @endif</td>
                 <td style="{{ $td }}; font-size: 13px"><a href="{{ $s['chatsHref'] }}" style="color: #1F4F99; font-weight: 700">거래 채팅</a> · <a href="{{ $s['itemsHref'] }}" style="color: #1F4F99; font-weight: 700">판매 글</a> · <a href="{{ $s['reportsHref'] }}" style="color: #1F4F99; font-weight: 700">받은 신고</a>@if ($canBan) · <a href="{{ $s['href'] }}" style="color: #A3301A; font-weight: 700">이용 정지</a>@endif</td>
@@ -123,12 +123,12 @@
           <div style="flex: 3 1 520px; min-width: 0; border-right: 1px solid #F0EDE7">
             <form method="GET" action="{{ route('admin.used') }}" style="padding: 14px 16px; display: flex; gap: 8px; border-bottom: 1px solid #F0EDE7">
               <input type="hidden" name="tab" value="거래 채팅">
-              <input type="search" name="q" value="{{ $q }}" maxlength="40" placeholder="닉네임 · 글 제목 · U-회원번호 · #글번호" aria-label="거래 채팅 검색"
+              <input type="search" name="q" value="{{ $q }}" maxlength="40" placeholder="닉네임 · 글 제목 · 회원 #번호 · #글번호" aria-label="거래 채팅 검색"
                      style="flex: 1; min-width: 0; height: 40px; padding: 0 12px; border-radius: 10px; border: 1px solid #D9D4CB; font-size: 14px">
               <button type="submit" style="{{ $btn }}; height: 40px; border: 0; background: #141413; color: #FFFFFF">검색</button>
             </form>
             <div style="overflow-x: auto"><table style="width: 100%; min-width: 640px; border-collapse: collapse">
-              <thead><tr><th style="{{ $th }}">방</th><th style="{{ $th }}">글</th><th style="{{ $th }}">판매자</th><th style="{{ $th }}">문의자</th><th style="{{ $th }}">상태</th><th style="{{ $th }}">최근</th></tr></thead>
+              <thead><tr><th style="{{ $th }}">거래 채팅</th><th style="{{ $th }}">글</th><th style="{{ $th }}">판매자</th><th style="{{ $th }}">문의자</th><th style="{{ $th }}">상태</th><th style="{{ $th }}">최근</th></tr></thead>
               <tbody>
                 @forelse ($rooms as $r)
                   <tr style="{{ $r['rowStyle'] }}">
@@ -140,7 +140,7 @@
                     <td style="{{ $td }}; color: #66625B">{{ $r['last'] }}</td>
                   </tr>
                 @empty
-                  <tr><td colspan="6" style="{{ $empty }}">거래 채팅방이 없어요.</td></tr>
+                  <tr><td colspan="6" style="{{ $empty }}">거래 채팅이 없어요.</td></tr>
                 @endforelse
               </tbody>
             </table></div>

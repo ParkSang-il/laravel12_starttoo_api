@@ -19,17 +19,17 @@ use Illuminate\View\View;
  */
 class AdminCommsController extends AdminBaseController
 {
-    // ================================================================ M-14 상담 · 채팅 모니터링
+    // ================================================================ M-14 상담 채팅
 
     /**
-     * 중고거래 거래 채팅과 같은 기준(2026-12-11 결정): 모든 상담방을 볼 수 있다. 대화는 잠겨 있고,
+     * 중고거래 거래 채팅과 같은 기준(2026-12-11 결정): 모든 상담 채팅을 볼 수 있다. 대화는 잠겨 있고,
      * 열람 사유를 고르면 그 방의 대화(최근 500개)를 30분 동안 볼 수 있다. 열람할 때마다 감사 로그, 계좌 · 전화번호는 가린다.
      * 신고 · 채팅 감지 건이 있는 방은 탭으로 먼저 보여 준다. 근거: 개인정보 처리방침 「운영자의 채팅 열람」.
      */
-    private const CHAT_TABS = ['미처리 신고' => 'pending', '처리됨' => 'done', '전체 상담방' => null];
+    private const CHAT_TABS = ['미처리 신고' => 'pending', '처리됨' => 'done', '전체 상담 채팅' => null];
     private const CHAT_REASONS = ['신고 처리', '분쟁 조정', '우회 거래 · 사기 의심 확인'];
     private const CHAT_STAGE = ['requested' => ['상담 요청', 'gray'], 'consulting' => ['상담', 'gray'], 'quoted' => ['견적', 'blue'],
-        'booked' => ['예약 확정', 'ink'], 'completed' => ['완료', 'green'], 'closed' => ['종료', 'gray']];
+        'booked' => ['예약 확정', 'ink'], 'completed' => ['시술 완료', 'green'], 'closed' => ['종료', 'gray']];
     private const CHAT_OPEN_MINUTES = 30;
 
     /** 상담방별 신고(상담 자체 · 그 방의 메시지) 묶음 */
@@ -60,7 +60,7 @@ class AdminCommsController extends AdminBaseController
         $roomIds = match (self::CHAT_TABS[$tab]) {
             'pending' => $pendingRooms,
             'done' => $byRoom->keys()->diff($pendingRooms),
-            // 전체 상담방: 신고가 없어도 모든 방(최근 대화순 100개)
+            // 전체 상담 채팅: 신고가 없어도 모든 방(최근 대화순 100개)
             default => $db->table('starttoo_consultations')->orderByDesc('last_message_at')->limit(100)->pluck('id'),
         };
         $roomIds = $roomIds->map(fn ($v) => (int) $v)->values()->take(100)->all();
@@ -76,7 +76,7 @@ class AdminCommsController extends AdminBaseController
         $flag = fn ($g) => $g && $g->isNotEmpty() ? $reasonLabel($g->first()->reason) . ($g->count() > 1 ? ' 외 ' . ($g->count() - 1) : '') : '신고 없음';
 
         $list = $rooms->map(fn ($r) => [
-            'id' => 'room_' . $r->id, 'customer' => $r->customer ?? '-', 'artist' => $r->artist ?? '-',
+            'id' => Ui::ref('C', $r->id), 'customer' => $r->customer ?? '-', 'artist' => $r->artist ?? '-',
             'customerHref' => Ui::memberUrl($r->customer_id), 'artistHref' => Ui::memberUrl($r->artist_id),
             'stage' => self::CHAT_STAGE[$r->stage][0] ?? '상담', 'stagePill' => Ui::pill(self::CHAT_STAGE[$r->stage][1] ?? 'gray'),
             'last' => Ui::date($r->last_message_at, 'm.d H:i'),
@@ -96,7 +96,7 @@ class AdminCommsController extends AdminBaseController
             // 신고 · 감지 건이 없는 방은 경고 대상이 없다(경고 버튼 숨김)
             $subject = $reports->isNotEmpty() ? (int) $reports->first()->subject_user_id : 0;
             $sel = [
-                'id' => 'room_' . $selId, 'customer' => $room->customer ?? '-', 'artist' => $room->artist ?? '-',
+                'id' => Ui::ref('C', $selId), 'customer' => $room->customer ?? '-', 'artist' => $room->artist ?? '-',
                 'flag' => $flag($reports), 'pill' => Ui::pill($reports->contains('status', 'pending') ? 'red' : 'gray'),
                 'hasReports' => $reports->isNotEmpty(),
                 'msgs' => number_format((int) $counts->sum()), 'files' => number_format((int) ($counts['image'] ?? 0)),
@@ -123,7 +123,7 @@ class AdminCommsController extends AdminBaseController
                     $text = match ($m->kind) {
                         'text' => (string) $m->body,
                         'image' => '(사진)',
-                        'artwork' => '(작품 공유)',
+                        'artwork' => '(콘텐츠 공유)',
                         'request' => '(상담 요청서)' . ($m->body ? "\n" . $m->body : ''),
                         'quote' => '(견적)' . ($m->body ? "\n" . $m->body : ''),
                         default => (string) ($m->body ?? ''),
@@ -133,7 +133,7 @@ class AdminCommsController extends AdminBaseController
                     if ($m->moderation_hidden ?? false) $text = '[운영자가 가림] ' . $text;
                     $flagged = in_array((int) $m->id, $reportedMessageIds, true);
                     $msgs[] = [
-                        'who' => $m->sender_id === null ? '시스템' : ($names[(int) $m->sender_id] ?? 'U-' . $m->sender_id) . ($flagged ? ' · 신고된 메시지' : ''),
+                        'who' => $m->sender_id === null ? '시스템' : ($names[(int) $m->sender_id] ?? Ui::ref('U', $m->sender_id)) . ($flagged ? ' · 신고된 메시지' : ''),
                         't' => Ui::date($m->created_at, 'm.d H:i'), 'text' => $text,
                         'wrap' => 'display: flex; flex-direction: column; gap: 4px; align-items: ' . ($m->sender_id === null ? 'center' : ($isArtist ? 'flex-end' : 'flex-start')),
                         'bubble' => $flagged ? $bubble('#FDE4DE', '#6E2111') : ($m->sender_id === null ? $bubble('#E3EEFF', '#1F4F99')
@@ -196,8 +196,10 @@ class AdminCommsController extends AdminBaseController
         // 경고하면 이 방의 감지 자동 건은 처리됨
         $this->db()->table('starttoo_chat_detection_cases')->where('consultation_id', $id)->where('status', 'pending')
             ->update(['status' => 'resolved', 'resolved_by' => (int) $this->admin($request)->id, 'resolved_at' => now(), 'memo' => '경고']);
-        $name = $this->db()->table('starttoo_users')->where('id', $report->subject_user_id)->value('nickname') ?? ('U-' . $report->subject_user_id);
-        $this->audit($request, '제재', '상담 경고', "room_{$id} · {$name} (U-{$report->subject_user_id})");
+        $nick = $this->db()->table('starttoo_users')->where('id', $report->subject_user_id)->value('nickname');
+        // 감사 로그 대상은 저장 형식(U-12) 그대로, 화면 안내는 「회원 #12」
+        $this->audit($request, '제재', '상담 경고', "room_{$id} · " . ($nick ?? 'U-' . $report->subject_user_id) . " (U-{$report->subject_user_id})");
+        $name = $nick ?? Ui::ref('U', $report->subject_user_id);
 
         return back()->with('status', "{$name}님에게 경고를 보냈어요");
     }
@@ -356,7 +358,8 @@ class AdminCommsController extends AdminBaseController
 
     // ================================================================ M-16 광고 푸시
 
-    private const TARGETS = ['전체 회원' => null, '아티스트' => 'artist'];
+    // 받는 사람 칩 이름이 ?target= 값 · 폼 값이기도 하다(2026-12-16 「아티스트」 → 「작가」)
+    private const TARGETS = ['전체 회원' => null, '작가' => 'artist'];
     private const LANDINGS = ['home' => '홈 피드', 'settings' => '알림 · 개인정보 설정'];
     private const CAMPAIGN_STATE = ['draft' => ['준비', 'gray'], 'running' => ['발송 중', 'blue'], 'paused' => ['일시 중지', 'amber'], 'completed' => ['발송 완료', 'green'], 'cancelled' => ['취소', 'gray']];
     /** PushCampaigns 의 user_ids 상한 */
@@ -368,7 +371,7 @@ class AdminCommsController extends AdminBaseController
 
     /**
      * 대상별 받을 회원(5분 캐시). 광고성: 앱 알림을 켠 회원 중 광고 수신 동의자 · 정보성: 앱 알림을 켠 모든 정상 회원.
-     * ids: 지정 대상(아티스트)일 때 보낼 회원 번호, 전체면 null
+     * ids: 지정 대상(작가)일 때 보낼 회원 번호, 전체면 null
      */
     private function reach(?string $target, bool $info): array
     {
@@ -427,7 +430,7 @@ class AdminCommsController extends AdminBaseController
         $history = $campaigns->map(function ($c) use ($counts, $deliveries, $stateLabel) {
             $n = $counts[$c->id] ?? null;
             $rows = $deliveries[$c->id] ?? collect();
-            $recipients = $rows->take(50)->map(fn ($d) => ['id' => 'U-' . $d->user_id, 'nick' => $d->nickname ?? '-',
+            $recipients = $rows->take(50)->map(fn ($d) => ['id' => Ui::ref('U', $d->user_id), 'nick' => $d->nickname ?? '-',
                 'state' => ($stateLabel[$d->state] ?? $d->state) . ($d->opened_at ? ' · 열어 봄' : '')])->values()->all();
             $sent = (int) ($n->sent ?? 0);
             $users = $c->user_ids ? count(json_decode($c->user_ids, true) ?: []) : null;
@@ -444,9 +447,9 @@ class AdminCommsController extends AdminBaseController
 
         $pushOn = (bool) config('starttoo.push_enabled');
         $autos = array_map(fn ($a) => ['label' => $a[0], 'ch' => $a[1], 'on' => $pushOn, 'aria' => $a[0] . ' 자동 알림', 'track' => Ui::switchTrack($pushOn, true)], [
-            ['상담 · 채팅 메시지', '앱 사용 중 소켓 · 나가 있으면 푸시'],
+            ['상담 채팅 메시지', '앱을 보고 있으면 바로 · 나가 있으면 푸시'],
             ['예약 요청 · 확정 · 24시간 전 안내', '푸시 · 알림함'],
-            ['AI 작업 완료', '앱 사용 중 소켓 · 나가 있으면 푸시'],
+            ['AI 작업 완료', '앱을 보고 있으면 바로 · 나가 있으면 푸시'],
             ['좋아요 · 댓글 · 팔로우', '회원별 알림 설정을 따라요'],
             ['심사 · 신고 처리 결과', '푸시 · 알림함'],
         ]);
@@ -467,12 +470,13 @@ class AdminCommsController extends AdminBaseController
             'landings' => self::LANDINGS,
             'reach' => number_format($reach['eligible']) . '명',
             'reachList' => $this->db()->table('starttoo_users')->whereIn('id', $reach['preview'] ?? [])->orderBy('id')->get(['id', 'nickname'])
-                ->map(fn ($u) => ['id' => 'U-' . $u->id, 'nick' => $u->nickname ?? '-'])->all(),
+                ->map(fn ($u) => ['id' => Ui::ref('U', $u->id), 'nick' => $u->nickname ?? '-'])->all(),
             'reachMore' => max(0, $reach['eligible'] - 50),
             'reachNote' => $info ? '앱 알림을 켠 모든 회원(광고 수신 동의와 무관)' : '앱 알림을 켠 회원 ' . number_format($reach['devices']) . '명 중 광고성 알림 수신 동의자',
             'night' => !$info && ($hour < 9 || $hour >= 20),
             'canSend' => $this->can($request, 'push.send') && $enabled && $reach['eligible'] > 0 && !$tooMany,
-            'blocked' => !$enabled ? ($info ? '서버 설정에서 푸시가 꺼져 있어요(.env STARTTOO_PUSH_ENABLED).' : '서버 설정에서 푸시 · 광고 푸시가 꺼져 있어요(.env STARTTOO_PUSH_ENABLED · STARTTOO_MARKETING_PUSH_ENABLED).')
+            // 설정 이름(.env)은 기술 정보로만(최고 관리자 · 접힘)
+            'blocked' => !$enabled ? ($info ? '서버 설정에서 푸시가 꺼져 있어요.' : '서버 설정에서 푸시 · 광고 푸시가 꺼져 있어요.')
                 : ($tooMany ? '지정 대상은 ' . number_format(self::MAX_USERS) . '명까지 보낼 수 있어요.' : ($reach['eligible'] === 0 ? '받을 수 있는 회원이 없어요.' : null)),
             'sendAction' => route('admin.push.send'),
             'sendLabel' => number_format($reach['eligible']) . '명에게 보내기',
@@ -506,7 +510,7 @@ class AdminCommsController extends AdminBaseController
         $this->audit($request, '설정', $info ? '정보성 푸시 발송' : '광고 푸시 발송', "{$label} · {$data['target']} " . number_format($reach['eligible']) . '명', ['campaign' => $id]);
 
         $hour = (int) now('Asia/Seoul')->format('G');
-        return back()->with('status', !$info && ($hour < 9 || $hour >= 20) ? '발송을 등록했어요 · 오전 9시부터 순서대로 보내요' : '발송을 시작했어요 · 큐에서 순서대로 보내요');
+        return back()->with('status', !$info && ($hour < 9 || $hour >= 20) ? '발송을 등록했어요 · 오전 9시부터 순서대로 보내요' : '발송을 시작했어요 · 순서대로 보내요');
     }
 
     public function cancelPush(Request $request, string $id): RedirectResponse

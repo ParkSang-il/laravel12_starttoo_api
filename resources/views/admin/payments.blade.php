@@ -1,17 +1,17 @@
 @extends('admin.layouts.app')
-@section('title', '예약 · 결제 모니터링')
+@section('title', '결제 예약')
 @section('content')
 
   {{-- 디자인 AdminPayments --}}
   <div style="flex: 999 1 560px; min-width: 0; padding: 28px clamp(16px, 3vw, 40px) 48px; box-sizing: border-box; display: flex; flex-direction: column; gap: 24px">
     <header style="display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px">
       <div style="display: flex; flex-direction: column; gap: 6px">
-        <h1 style="margin: 0; font-size: 26px; font-weight: 900; letter-spacing: -0.5px">예약 · 결제 모니터링</h1>
-        <p style="margin: 0; font-size: 14px; color: #66625B">예약 상태 흐름과 변경 · 취소 · 분쟁을 모니터링해요.</p>
+        <h1 style="margin: 0; font-size: 26px; font-weight: 900; letter-spacing: -0.5px">결제 예약</h1>
+        <p style="margin: 0; font-size: 14px; color: #66625B">앱 결제로 잡힌 예약의 상태 흐름과 변경 · 취소 · 노쇼를 모니터링해요.</p>
       </div>
       <div style="display: flex; flex-wrap: wrap; gap: 8px">
         @if (request('member'))
-          <a href="{{ route('admin.payments', request()->except('member', 'page')) }}" class="btn-a" style="height: 40px; padding: 0 14px; border-radius: 10px; background: #141413; color: #FFFFFF; font-size: 13px; font-weight: 700; display: inline-flex; align-items: center">U-{{ (int) request('member') }} 회원 예약만 · 해제</a>
+          <a href="{{ route('admin.payments', request()->except('member', 'page')) }}" class="btn-a" style="height: 40px; padding: 0 14px; border-radius: 10px; background: #141413; color: #FFFFFF; font-size: 13px; font-weight: 700; display: inline-flex; align-items: center">{{ \App\Support\AdminUi::ref('U', (int) request('member')) }} 예약만 · 해제</a>
         @endif
         @if ($canExport)
           <a href="{{ route('admin.payments.export', request()->only('tab', 'member')) }}" class="btn-a" style="height: 40px; padding: 0 16px; border-radius: 10px; font-size: 14px; font-weight: 700; display: inline-flex; align-items: center; gap: 6px; border: 1px solid #D9D4CB; background: #FFFFFF; color: #141413">엑셀 내보내기</a>

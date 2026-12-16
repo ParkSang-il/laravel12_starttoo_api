@@ -39,10 +39,10 @@ class AdminInquiryController extends AdminBaseController
         $selId = (int) $request->query('sel', 0);
         $late = fn ($i) => $i->status === 'waiting' && $i->asked_at && Carbon::parse($i->asked_at)->lt(now()->subHours(self::LATE_HOURS));
         $list = $rows->map(fn ($i) => [
-            'id' => 'Q-' . $i->id,
+            'id' => Ui::ref('I', $i->id),
             'category' => $svc->categoryLabel($i->category),
             'title' => $i->title,
-            'who' => ($i->nickname ?: $i->display_name ?: '회원') . ' · U-' . $i->user_id,
+            'who' => ($i->nickname ?: $i->display_name ?: '회원') . ' · ' . Ui::ref('U', $i->user_id),
             'whoHref' => Ui::memberUrl($i->user_id),
             'asked' => $i->asked_at ? Ui::ago($i->asked_at) : '-',
             'askedStyle' => $late($i) ? 'color: #B3261E; font-weight: 700' : 'color: #66625B',
@@ -56,8 +56,8 @@ class AdminInquiryController extends AdminBaseController
         if ($selId && ($i = $this->db()->table('starttoo_inquiries as i')->leftJoin('starttoo_users as u', 'u.id', '=', 'i.user_id')
                 ->where('i.id', $selId)->first(['i.*', 'u.nickname', 'u.display_name']))) {
             $sel = [
-                'id' => 'Q-' . $i->id, 'title' => $i->title, 'category' => $svc->categoryLabel($i->category),
-                'who' => ($i->nickname ?: $i->display_name ?: '회원') . ' · U-' . $i->user_id, 'whoHref' => Ui::memberUrl($i->user_id),
+                'id' => Ui::ref('I', $i->id), 'num' => (int) $i->id, 'title' => $i->title, 'category' => $svc->categoryLabel($i->category),
+                'who' => ($i->nickname ?: $i->display_name ?: '회원') . ' · ' . Ui::ref('U', $i->user_id), 'whoHref' => Ui::memberUrl($i->user_id),
                 'created' => Ui::date($i->created_at, 'Y.m.d H:i'),
                 'state' => $i->status === 'waiting' ? '답변 대기' : '답변 완료',
                 'pill' => Ui::pill($i->status === 'waiting' ? ($late($i) ? 'red' : 'amber') : 'green'),
@@ -73,7 +73,7 @@ class AdminInquiryController extends AdminBaseController
         return view('admin.inquiries', [
             'tabs' => Ui::tabs(array_keys(self::TABS), $tab),
             'list' => $list, 'sel' => $sel,
-            'userFilter' => $userId > 0 ? ['label' => 'U-' . $userId . ' 회원의 문의만 보는 중', 'clearHref' => route('admin.inquiries', ['tab' => $tab])] : null,
+            'userFilter' => $userId > 0 ? ['label' => Ui::ref('U', $userId) . '의 문의만 보는 중', 'clearHref' => route('admin.inquiries', ['tab' => $tab])] : null,
             'pages' => Ui::pages($page, false, (int) ceil($total / self::PER_PAGE)),
             'canAnswer' => $this->can($request, 'inquiry.answer'),
             'answerMax' => Inquiries::ANSWER_MAX,
@@ -93,6 +93,6 @@ class AdminInquiryController extends AdminBaseController
         }
         $this->audit($request, '설정', '1:1 문의 답변', "Q-{$id} · U-{$q->user_id} · {$q->title}");
 
-        return back()->with('status', "Q-{$id}에 답변했어요 · 회원에게 앱 알림을 보냈어요");
+        return back()->with('status', Ui::ref('I', $id) . '에 답변했어요 · 회원에게 앱 알림을 보냈어요');
     }
 }

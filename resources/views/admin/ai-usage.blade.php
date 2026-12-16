@@ -1,12 +1,12 @@
 @extends('admin.layouts.app')
-@section('title', 'AI 사용량 · 비용')
+@section('title', 'AI 사용량')
 @section('content')
 
   <div style="flex: 999 1 560px; min-width: 0; padding: 28px clamp(16px, 3vw, 40px) 48px; box-sizing: border-box; display: flex; flex-direction: column; gap: 24px">
     <header style="display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px">
       <div style="display: flex; flex-direction: column; gap: 6px">
-        <h1 style="margin: 0; font-size: 26px; font-weight: 900; letter-spacing: -0.5px">AI 사용량 · 비용</h1>
-        <p style="margin: 0; font-size: 14px; color: #66625B">Nano Banana 호출량과 비용을 보고, 회원별 하루 사용 한도를 정해요.</p>
+        <h1 style="margin: 0; font-size: 26px; font-weight: 900; letter-spacing: -0.5px">AI 사용량</h1>
+        <p style="margin: 0; font-size: 14px; color: #66625B">AI 이미지 생성 횟수와 비용을 보고, 회원별 하루 사용 한도를 정해요.</p>
       </div>
       <div style="display: flex; flex-wrap: wrap; gap: 8px"><span style="height: 40px; padding: 0 14px; border-radius: 10px; background: #FFFFFF; border: 1px solid #E4E0D8; font-size: 13px; font-weight: 500; display: inline-flex; align-items: center; color: #55524C">{{ $today }}</span></div>
     </header>
@@ -61,7 +61,7 @@
             <div style="height: 10px; border-radius: 5px; background: #ECEAE5; overflow: hidden"><span style="{{ $budgetBar }}"></span></div>
             <span style="font-size: 13px; color: #66625B">이번 달 누적 {{ $monthCost }} / 예산 {{ $budget }} · {{ $budgetNote }}</span>
           @else
-            <span style="font-size: 13px; color: #66625B">월 예산이 없어 예산 대비는 보여 주지 않아요(.env STARTTOO_AI_MONTHLY_BUDGET).</span>
+            <span style="font-size: 13px; color: #66625B">월 예산이 없어 예산 대비는 보여 주지 않아요(서버 설정).</span>
           @endif
         </div>
       </div>
@@ -91,12 +91,17 @@
               @endif
             </div>
           @endforeach
-          <div style="height: 1px; background: #F0EDE7"></div>
-          <div style="display: flex; flex-direction: column; gap: 8px">
-            <span style="font-size: 13px; font-weight: 700; color: #3A3731">생성 모델</span>
-            <span style="font-size: 12px; color: #66625B; font-family: ui-monospace, Menlo, monospace">{{ $modelCode }}</span>
-            <span style="font-size: 12px; color: #66625B">바꾸려면 .env STARTTOO_GEMINI_BLEND_MODEL</span>
-          </div>
+          {{-- 생성 모델 코드 · 설정 이름은 최고 관리자에게만 접어서 --}}
+          @if (\App\Support\AdminUi::showTech($admin))
+            <div style="height: 1px; background: #F0EDE7"></div>
+            <details style="font-size: 12px; color: #66625B">
+              <summary style="cursor: pointer; font-size: 13px; font-weight: 700; color: #3A3731">기술 정보</summary>
+              <div style="margin-top: 8px; display: flex; flex-direction: column; gap: 4px">
+                <span>생성 모델 <span style="font-family: ui-monospace, Menlo, monospace">{{ $modelCode }}</span> · 바꾸려면 .env STARTTOO_GEMINI_BLEND_MODEL</span>
+                <span>1회 단가 .env STARTTOO_AI_UNIT_COST · 월 예산 .env STARTTOO_AI_MONTHLY_BUDGET</span>
+              </div>
+            </details>
+          @endif
         </div>
       </div>
       @endif

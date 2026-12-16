@@ -72,7 +72,7 @@
             @csrf
             @error('body')<div style="font-size: 13px; color: #B3261E">{{ $message }}</div>@enderror
             <label style="display: flex; flex-direction: column; gap: 6px"><span style="font-size: 12px; font-weight: 700; color: #3A3731">{{ $sel['waiting'] ? '답변' : '답변 더하기' }} <span style="font-weight: 400; color: #66625B">· {{ number_format($answerMax) }}자까지, 회원 앱에 그대로 보여요</span></span>
-              <textarea name="body" required maxlength="{{ $answerMax }}" rows="6" data-draft="inquiry-answer-{{ $sel['id'] }}" style="border-radius: 10px; border: 1px solid #D9D4CB; padding: 10px 12px; font-size: 14px; line-height: 1.6; color: #141413; background: #FFFFFF; box-sizing: border-box; width: 100%; resize: vertical; font-family: inherit">{{ old('body') }}</textarea>
+              <textarea name="body" required maxlength="{{ $answerMax }}" rows="6" data-draft="inquiry-answer-Q-{{ $sel['num'] }}" style="border-radius: 10px; border: 1px solid #D9D4CB; padding: 10px 12px; font-size: 14px; line-height: 1.6; color: #141413; background: #FFFFFF; box-sizing: border-box; width: 100%; resize: vertical; font-family: inherit">{{ old('body') }}</textarea>
             </label>
             <div style="display: flex; justify-content: flex-end"><button type="submit" data-confirm="이 답변을 보낼까요? 보낸 답변은 고칠 수 없고, 회원에게 앱 알림이 가요." style="height: 40px; padding: 0 20px; border-radius: 10px; font-size: 14px; font-weight: 700; border: 0; background: #141413; color: #FFFFFF">답변 보내기</button></div>
           </form>

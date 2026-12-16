@@ -13,7 +13,8 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\View\View;
 
 /**
- * 운영 콘솔 AI 서비스: M-10 사용량 · 비용 · M-11 작업 모니터 · M-13 가상 모델 라이브러리.
+ * 운영 콘솔 AI 서비스: M-10 AI 사용량 · M-11 작업 상태 · M-13 가상 모델.
+ * .env 이름 · 모델 코드 · 오류 코드는 「기술 정보」(최고 관리자 · 접힘)로만 보여 준다(2026-12-16).
  * 숫자는 starttoo_fit_results(가상 피팅 · 도안 추출 · 필러 · 커버업 공통 작업 표)에서 센다.
  * 비용은 .env STARTTOO_AI_UNIT_COST(1회 추정 단가) × 차감 횟수로 계산한 추정치다.
  */
@@ -78,7 +79,7 @@ class AdminAiController extends AdminBaseController
             ['label' => '오늘 생성 요청', 'value' => number_format($reqToday), 'sub' => $pct($reqToday, $reqYesterday),
                 'subStyle' => Ui::sub($reqToday >= $reqYesterday ? 'up' : 'muted')],
             ['label' => '오늘 비용 (추정)', 'value' => $unit > 0 ? $this->won($unitsToday * $unit) : '-',
-                'sub' => $unit > 0 ? 'AI 이미지 1회 ' . $this->won($unit) . ' 기준 · 실패 포함' : '1회 단가 미설정 (.env STARTTOO_AI_UNIT_COST)', 'subStyle' => Ui::sub('muted')],
+                'sub' => $unit > 0 ? 'AI 이미지 1회 ' . $this->won($unit) . ' 기준 · 실패 포함' : '1회 단가 미설정 (서버 설정)', 'subStyle' => Ui::sub('muted')],
             ['label' => '한도 도달 회원', 'value' => number_format($reached) . '명', 'sub' => '오늘 사용한 회원 ' . number_format($usedRows->count()) . '명 중',
                 'subStyle' => Ui::sub($reached > 0 ? 'down' : 'muted')],
             ['label' => '평균 생성 시간', 'value' => $avgToday === null ? '-' : number_format((float) $avgToday, 1) . '초',
@@ -126,14 +127,14 @@ class AdminAiController extends AdminBaseController
         $canManage = $this->can($request, 'ai.manage');
         $limits = [];
         foreach ([['member', 'fit_daily_limit', '일반 회원 · 하루 한도', '자정(KST)에 초기화 · 실패 건은 횟수에서 빠져요', '일반 회원'],
-                  ['artist', 'fit_artist_daily_limit', '아티스트 · 하루 한도', '승인된 작가 · 상담 중 고객 시안 작업용', '아티스트']] as [$key, $setting, $label, $note, $who]) {
+                  ['artist', 'fit_artist_daily_limit', '작가 · 하루 한도', '승인된 작가 · 상담 중 고객 시안 작업용', '작가']] as [$key, $setting, $label, $note, $who]) {
             $limits[] = ['label' => $label, 'note' => $note, 'value' => $settings->int($setting) > 0 ? $settings->int($setting) . '회' : '제한 없음',
                 'decAria' => "{$who} 한도 줄이기", 'incAria' => "{$who} 한도 늘리기",
                 'decAction' => route('admin.ai-usage.limit', [$key, 'down']), 'incAction' => route('admin.ai-usage.limit', [$key, 'up'])];
         }
         $blockOn = $settings->bool('ai_budget_block');
         $guards = [
-            ['label' => '예산 초과 시 신규 생성 중단', 'note' => $budget > 0 ? '진행 중 작업은 끝까지 처리' : '월 예산 미설정 (.env STARTTOO_AI_MONTHLY_BUDGET)',
+            ['label' => '예산 초과 시 신규 생성 중단', 'note' => $budget > 0 ? '진행 중 작업은 끝까지 처리' : '월 예산 미설정 (서버 설정)',
                 'on' => $blockOn, 'locked' => !$canManage || $budget <= 0, 'track' => Ui::switchTrack($blockOn, !$canManage || $budget <= 0),
                 'action' => route('admin.ai-usage.guard', 'block'), 'aria' => '예산 초과 시 신규 생성 중단'],
             ['label' => '실패 · 안전 차단 시 한도 복구', 'note' => '항상 적용 · 실패 건은 횟수에서 빠져요',
@@ -164,7 +165,7 @@ class AdminAiController extends AdminBaseController
         $after = max(1, min($key === 'member' ? 20 : 50, ($before > 0 ? $before : 0) + ($dir === 'up' ? 1 : -1)));
         if ($after === $before) return back();
         $settings->set($setting, $after, (int) $this->admin($request)->id);
-        $who = $key === 'member' ? '일반 회원' : '아티스트';
+        $who = $key === 'member' ? '일반 회원' : '작가';
         $this->audit($request, '설정', "AI 하루 한도 변경 ({$who} {$before}회 → {$after}회)", 'AI 사용 한도', [$setting => [$before, $after]]);
 
         return back()->with('status', "{$who} 하루 한도를 {$after}회로 바꿨어요");
@@ -174,7 +175,7 @@ class AdminAiController extends AdminBaseController
     {
         $this->need($request, 'ai.manage');
         abort_unless($id === 'block', 404);
-        if ((int) config('starttoo.ai_monthly_budget', 0) <= 0) return back()->withErrors(['guard' => '월 예산(.env STARTTOO_AI_MONTHLY_BUDGET)을 먼저 정해주세요.']);
+        if ((int) config('starttoo.ai_monthly_budget', 0) <= 0) return back()->withErrors(['guard' => '서버 설정에서 월 예산을 먼저 정해주세요.']);
         $settings = app(Settings::class);
         $on = !$settings->bool('ai_budget_block');
         $settings->set('ai_budget_block', $on, (int) $this->admin($request)->id);
@@ -206,14 +207,14 @@ class AdminAiController extends AdminBaseController
             : null;
         $sel ??= $rows->first();
 
-        $who = fn ($r) => ($r->nickname ?? '-') . ($r->artist_status === 'approved' ? ' (아티스트)' : '');
+        $who = fn ($r) => ($r->nickname ?? '-') . ($r->artist_status === 'approved' ? ' (작가)' : '');
         $took = fn ($r) => $r->status === 'processing' ? '-' : number_format(abs(Carbon::parse($r->updated_at)->diffInSeconds(Carbon::parse($r->created_at))), 1) . '초';
         $code = fn ($r) => 'job_' . substr(str_replace('-', '', $r->id), 0, 6);
         $jobs = $rows->map(fn ($r) => [
             'id' => $code($r), 'kind' => self::TYPES[$r->type ?? 'blend'] ?? $r->type, 'who' => $who($r), 'whoHref' => Ui::memberUrl($r->user_id),
             'at' => Ui::date($r->created_at, 'm.d H:i:s'), 'took' => $took($r),
             'state' => self::JOB_STATE[$r->status][0] ?? $r->status, 'pill' => Ui::pill(self::JOB_STATE[$r->status][1] ?? 'gray'),
-            'delivery' => $r->status === 'processing' ? '-' : '소켓 · 푸시', 'dPill' => Ui::pill($r->status === 'processing' ? 'gray' : 'green'),
+            'delivery' => $r->status === 'processing' ? '-' : '앱 · 푸시', 'dPill' => Ui::pill($r->status === 'processing' ? 'gray' : 'green'),
             'rowStyle' => Ui::rowBg($sel && $r->id === $sel->id), 'href' => Ui::url(['sel' => $r->id]),
         ])->all();
 
@@ -236,8 +237,8 @@ class AdminAiController extends AdminBaseController
         $readyToday = $todayQ()->where('status', 'ready')->count();
         $avg = $todayQ()->where('status', 'ready')->selectRaw('AVG(TIMESTAMPDIFF(SECOND, created_at, updated_at)) as s')->value('s');
         $kpis = [
-            ['label' => '대기 중', 'value' => number_format($waiting), 'sub' => $oldest ? '가장 오래 기다린 작업 ' . (int) ceil((time() - (int) $oldest) / 60) . '분' : '큐 비어 있음', 'subStyle' => Ui::sub($delayed ? 'down' : 'muted')],
-            ['label' => '처리 중', 'value' => number_format($db->table('starttoo_fit_results')->where('status', 'processing')->count()), 'sub' => '미디어 큐(chat-media)', 'subStyle' => Ui::sub('muted')],
+            ['label' => '대기 중', 'value' => number_format($waiting), 'sub' => $oldest ? '가장 오래 기다린 작업 ' . (int) ceil((time() - (int) $oldest) / 60) . '분' : '기다리는 작업 없음', 'subStyle' => Ui::sub($delayed ? 'down' : 'muted')],
+            ['label' => '처리 중', 'value' => number_format($db->table('starttoo_fit_results')->where('status', 'processing')->count()), 'sub' => '사진 · AI 작업', 'subStyle' => Ui::sub('muted')],
             ['label' => '오늘 실패', 'value' => number_format($failedToday),
                 'sub' => ($todayAll ? '전체의 ' . number_format($failedToday / $todayAll * 100, 1) . '%' : '오늘 요청 없음') . ' · 안전 차단 ' . $blockedToday, 'subStyle' => Ui::sub($failedToday > 0 ? 'down' : 'muted')],
             ['label' => '오늘 완료', 'value' => number_format($readyToday), 'sub' => $avg === null ? '평균 생성 시간 -' : '평균 ' . number_format((float) $avg, 1) . '초', 'subStyle' => Ui::sub('muted')],
@@ -251,10 +252,10 @@ class AdminAiController extends AdminBaseController
             $end = Ui::date($sel->updated_at, 'H:i:s');
             $labels = [
                 ['요청 접수 · 한도 확인', Ui::date($sel->created_at, 'H:i:s'), true],
-                ['큐 등록 (chat-media)', Ui::date($sel->created_at, 'H:i:s'), true],
+                ['처리 순서 등록', Ui::date($sel->created_at, 'H:i:s'), true],
                 ['AI 생성', $isFail ? '실패' : ($done ? $end : '진행 중'), $done || $isFail],
                 ['결과 저장', $done ? $end : '-', $done],
-                ['결과 알림 (소켓 · 푸시)', $done || $isFail ? $end : '-', $done || $isFail],
+                ['결과 알림 (앱 · 푸시)', $done || $isFail ? $end : '-', $done || $isFail],
             ];
             foreach ($labels as $i => [$label, $t, $reached]) {
                 $failHere = $isFail && $i === 2;
@@ -279,7 +280,9 @@ class AdminAiController extends AdminBaseController
 
         return view('admin.ai-jobs', [
             'kpis' => $kpis, 'jobs' => $jobs, 'steps' => $steps, 'sel' => $selView, 'model' => $this->model(),
-            'queueLabel' => $delayed ? '미디어 큐 지연 · 대기 ' . number_format($waiting) . '건' : '미디어 큐 정상 · 대기 ' . number_format($waiting) . '건',
+            'queueLabel' => $delayed ? '처리 지연 · 대기 ' . number_format($waiting) . '건' : '처리 정상 · 대기 ' . number_format($waiting) . '건',
+            // 큐 이름은 기술 정보(최고 관리자)로만
+            'tech' => '큐 chat-media',
             'queueStyle' => $delayed ? 'background: #FFF1D6; color: #7A4F00' : 'background: #E3F4E9; color: #1D6B3A',
             'queueDot' => $delayed ? '#7A4F00' : '#1D6B3A',
             'tabs' => Ui::tabs(array_keys(self::JOB_TABS), $tab),
@@ -305,7 +308,7 @@ class AdminAiController extends AdminBaseController
         return back()->with('status', ($r->nickname ?? '회원') . '님의 오늘 사용 횟수를 1회 복구했어요');
     }
 
-    // ================================================================ M-13 가상 모델 라이브러리
+    // ================================================================ M-13 가상 모델
 
     private const TONE_LABEL = ['밝은 톤', '밝은 중간 톤', '중간 톤', '중간 갈색 톤', '어두운 톤'];
     private const TONE_BG = ['#E6CDB6', '#D8B596', '#C99E7C', '#A87B5B', '#8A5E43'];
@@ -336,8 +339,8 @@ class AdminAiController extends AdminBaseController
         $models = $list->map(function ($m) use ($sel, $uses, $urls, $canManage) {
             $on = (bool) $m->is_active;
             return [
-                'code' => 'VM-' . $m->id, 'uses' => number_format((int) ($uses[$m->id] ?? 0)),
-                'on' => $on, 'aria' => 'VM-' . $m->id . ' 노출', 'track' => Ui::switchTrack($on, !$canManage), 'canToggle' => $canManage,
+                'code' => Ui::ref('VM', $m->id), 'uses' => number_format((int) ($uses[$m->id] ?? 0)),
+                'on' => $on, 'aria' => Ui::ref('VM', $m->id) . ' 노출', 'track' => Ui::switchTrack($on, !$canManage), 'canToggle' => $canManage,
                 'action' => route('admin.virtual-models.toggle', $m->id),
                 'lm' => $m->status !== 'ready' ? ($m->status === 'failed' ? '생성 실패' : '생성 대기') : ($m->skin_path ? '피부 영역 있음' : '피부 영역 없음'),
                 'lmPill' => Ui::pill($m->status !== 'ready' ? ($m->status === 'failed' ? 'red' : 'blue') : ($m->skin_path ? 'green' : 'amber')),
@@ -356,12 +359,12 @@ class AdminAiController extends AdminBaseController
             $order = $db->table('starttoo_fit_models')->where(['part' => $sel->part, 'face' => $sel->face, 'gender' => $sel->gender])
                 ->where('is_active', true)->where(fn ($w) => $w->where('sort', '<', $sel->sort)->orWhere(fn ($x) => $x->where('sort', $sel->sort)->where('id', '<', $sel->id)))->count() + 1;
             $selView = [
-                'code' => 'VM-' . $sel->id,
+                'code' => Ui::ref('VM', $sel->id),
                 'partLabel' => $sel->part . ' · ' . $sel->face, 'toneLabel' => (self::TONE_LABEL[(int) $sel->tone] ?? $sel->tone) . ' · ' . (self::GENDER_LABEL[$sel->gender] ?? $sel->gender),
                 'state' => $state, 'pill' => Ui::pill($sel->status !== 'ready' ? ($sel->status === 'failed' ? 'red' : 'blue') : ($on ? 'green' : 'gray')),
                 'image' => $sel->status === 'ready' ? $urls->url($sel->image_path, 1200) : null,
-                'skin' => $sel->skin_path ? '만들어짐 · 배치 화면에서 도안을 피부 안으로 자름' : '없음 · 처음 열 때 만들어요(starttoo:fit-model-skins 로 미리 만들기)',
-                'source' => $sel->source_hash ? '운영자가 올린 사진' . ($sel->source_name ? ' · ' . basename((string) $sel->source_name) : '') : 'AI 생성(나노바나나)',
+                'skin' => $sel->skin_path ? '만들어짐 · 배치 화면에서 도안을 피부 안으로 자름' : '없음 · 처음 열 때 만들어요',
+                'source' => $sel->source_hash ? '운영자가 올린 사진' . ($sel->source_name ? ' · ' . basename((string) $sel->source_name) : '') : 'AI 생성',
                 'shot' => "{$sel->kind} · {$sel->light} · 체형 {$sel->build}",
                 'order' => $on ? $order . '번째' : '노출 안 함',
                 'big' => 'position: relative; display: block; aspect-ratio: 4 / 3; overflow: hidden; border-radius: 12px; background: linear-gradient(160deg, ' . (self::TONE_BG[(int) $sel->tone] ?? '#C99E7C') . ', #3A3632)',
@@ -389,7 +392,7 @@ class AdminAiController extends AdminBaseController
         $this->db()->table('starttoo_fit_models')->where('id', $id)->update(['is_active' => $on, 'updated_at' => now()]);
         $this->audit($request, '콘텐츠', $on ? '가상 모델 노출' : '가상 모델 숨김', "VM-{$id} · {$m->part} · {$m->face}", ['is_active' => [(bool) $m->is_active, $on]]);
 
-        return back()->with('status', "VM-{$id} " . ($on ? '노출했어요' : '숨겼어요'));
+        return back()->with('status', Ui::ref('VM', $id) . ' ' . ($on ? '노출했어요' : '숨겼어요'));
     }
 
     /** 사진 교체: AI 로 만든 모델 사진을 같은 조건으로 다시 만든다(starttoo:fit-models --redo 와 같은 처리) */
@@ -398,12 +401,12 @@ class AdminAiController extends AdminBaseController
         $this->need($request, 'ai.manage');
         $m = $this->db()->table('starttoo_fit_models')->where('id', $id)->first();
         abort_unless($m, 404);
-        if ($m->source_hash) return back()->withErrors(['redo' => '운영자가 올린 사진은 여기서 바꿀 수 없어요(서버 명령 starttoo:fit-models-import).']);
+        if ($m->source_hash) return back()->withErrors(['redo' => '운영자가 올린 사진은 여기서 바꿀 수 없어요. 개발 담당에게 사진 교체를 요청해주세요.']);
         if ($m->status === 'pending') return back()->withErrors(['redo' => '이미 다시 만드는 중이에요.']);
         $this->db()->table('starttoo_fit_models')->where('id', $id)->update(['status' => 'pending', 'updated_at' => now()]);
         app(Fittings::class)->dispatchModel($id);
         $this->audit($request, '콘텐츠', '가상 모델 사진 다시 만들기', "VM-{$id} · {$m->part} · {$m->face}");
 
-        return back()->with('status', "VM-{$id} 사진을 다시 만들고 있어요(1~2분)");
+        return back()->with('status', Ui::ref('VM', $id) . ' 사진을 다시 만들고 있어요(1~2분)');
     }
 }

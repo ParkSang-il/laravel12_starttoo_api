@@ -309,8 +309,10 @@ final class AdminUi
     public static function refText(?string $text): string
     {
         if ($text === null || $text === '') return '-';
-        return preg_replace_callback('/(?<![A-Za-z0-9])(OQ|VM|U|B|R|Q|I|C|T|P)-(\d+)(?![A-Za-z0-9-])/',
-            fn ($m) => self::ref($m[1], $m[2]), $text) ?? $text;
+        // 예전 기록의 「회원 U-12」처럼 앞에 같은 이름이 붙어 있으면 「회원 회원 #12」가 되지 않게 이름을 한 번만 쓴다
+        $names = implode('|', array_map(fn ($n) => preg_quote($n, '/'), self::REF));
+        return preg_replace_callback('/(?:(' . $names . ')\s+)?(?<![A-Za-z0-9])(OQ|VM|U|B|R|Q|I|C|T|P)-(\d+)(?![A-Za-z0-9-])/u',
+            fn ($m) => ($m[1] !== '' && $m[1] !== (self::REF[$m[2]] ?? null) ? $m[1] . ' ' : '') . self::ref($m[2], $m[3]), $text) ?? $text;
     }
 
     /**

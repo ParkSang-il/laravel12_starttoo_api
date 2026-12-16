@@ -19,7 +19,7 @@ use Illuminate\Support\Facades\Storage;
 use Illuminate\View\View;
 
 /**
- * 운영 콘솔 처리 화면: M-04 아티스트 심사 · M-05 게시물 · 작품 · M-06 신고 · 차단.
+ * 운영 콘솔 처리 화면: M-04 작가 심사 · M-05 콘텐츠 · M-06 신고함(신고 · 차단).
  * 처리는 서버 명령과 같은 서비스(ArtistApplications::review · Reports::moderate · Moderation)를 부른다.
  */
 class AdminModerationController extends AdminBaseController
@@ -31,11 +31,10 @@ class AdminModerationController extends AdminBaseController
         return mb_substr(preg_replace('/[^\p{L}\p{N}_.@-]+/u', '_', 'admin' . $a->id . '_' . $a->name), 0, 100);
     }
 
-    // ================================================================ M-04 아티스트 심사
+    // ================================================================ M-04 작가 심사
 
     private const ARTIST_TABS = ['대기' => ['submitted', 'reviewing'], '보완' => ['needs_changes'], '처리됨' => ['approved', 'rejected'], '전체' => null];
     private const ARTIST_LABEL = ['submitted' => '대기', 'reviewing' => '검토 중', 'needs_changes' => '보완 요청', 'approved' => '승인', 'rejected' => '반려'];
-    private const ARTIST_CODE = ['submitted' => 'PENDING', 'reviewing' => 'REVIEWING', 'needs_changes' => 'NEEDS_REVISION', 'approved' => 'APPROVED', 'rejected' => 'REJECTED'];
     private const ARTIST_KIND = ['submitted' => 'amber', 'reviewing' => 'blue', 'needs_changes' => 'amber', 'approved' => 'green', 'rejected' => 'red'];
 
     public function artistReview(Request $request): View
@@ -91,7 +90,9 @@ class AdminModerationController extends AdminBaseController
                 ['id' => 'portfolio', 'label' => '포트폴리오 · 상점', 'note' => '작가 승인으로 열림', 'on' => $approved],
                 ['id' => 'consultation', 'label' => '시술 상담', 'note' => config('starttoo.consultation_enabled') ? '작가 승인 + 상담 기능 켜짐' : '상담 기능 꺼짐', 'on' => $approved && config('starttoo.consultation_enabled')],
                 ['id' => 'booking', 'label' => '예약', 'note' => '작가 승인으로 열림', 'on' => $approved],
-                ['id' => 'payment', 'label' => '결제', 'note' => '결제 업체 연결 전', 'on' => false],
+                // 결제를 끈 동안은 회색 + 「결제 켜면 사용」(2026-12-16)
+                ['id' => 'payment', 'label' => '결제', 'note' => Ui::paymentsOn() ? '결제 업체 연결 전' : Ui::PAYMENTS_OFF_NOTE, 'on' => false,
+                    'off' => !Ui::paymentsOn()],
             ]);
             $sel = [
                 'id' => $selId,
@@ -101,15 +102,16 @@ class AdminModerationController extends AdminBaseController
                 // 업체 연동 전 임시 인증(STARTTOO_IDENTITY_DEV_ALLOWED): 입력값을 그대로 인증한 것이라 실명 · 나이가 확인되지 않았다
                 'devIdentity' => app(IdentityVerifications::class)->providerOf((int) $row->user_id) === 'dev',
                 'region' => $regions[$row->region] ?? $row->region,
-                'uid' => 'U-' . $row->user_id,
+                'uid' => Ui::ref('U', $row->user_id),
                 'memberHref' => Ui::memberUrl($row->user_id),
                 'shopHref' => $approved ? Ui::publicUrl('shop', $row->user_id) : null,
                 'photos' => array_map(fn ($p) => $p['url'], $detail['photos'] ?? []),
                 'works' => count($detail['photos'] ?? []),
                 'link' => $row->portfolio_link ?: '-',
                 'bio' => $row->bio,
-                'code' => ($user->artist_status ?? null) === 'revoked' && $row->status === 'rejected' ? '자격 철회 · REVOKED'
-                    : (self::ARTIST_LABEL[$row->status] ?? $row->status) . ' · ' . (self::ARTIST_CODE[$row->status] ?? $row->status),
+                // 영어 상태 코드(PENDING 등)는 화면에서 뺐다(2026-12-16)
+                'code' => ($user->artist_status ?? null) === 'revoked' && $row->status === 'rejected' ? '자격 철회'
+                    : (self::ARTIST_LABEL[$row->status] ?? $row->status),
                 'pill' => Ui::pill(self::ARTIST_KIND[$row->status] ?? 'gray'),
                 'open' => $open,
                 'note' => $row->review_note,
@@ -117,11 +119,11 @@ class AdminModerationController extends AdminBaseController
                 'licNumber' => $row->license_number_enc ? Ui::maskCode(Crypt::decryptString($row->license_number_enc)) : '-',
                 'licUrl' => $showLicense && $row->license_path ? Storage::disk('starttoo')->temporaryUrl($row->license_path, now()->addMinutes(5)) : null,
                 'licHref' => $licensed && $canLicense ? Ui::url(['lic' => 1]) : null,
-                'licCode' => $licensed ? '제출됨 · 검토 필요' : (config('starttoo.artist_license_required') ? '미제출' : 'NOT_AVAILABLE'),
+                'licCode' => $licensed ? '제출됨 · 검토 필요' : (config('starttoo.artist_license_required') ? '미제출' : '제출 받지 않음'),
                 'licPill' => Ui::pill($licensed ? 'amber' : 'gray'),
                 'caps' => $caps,
                 'decideAction' => route('admin.artist-review.decide', $selId),
-                // 승인된 아티스트만 자격 철회 가능 · 철회된 회원은 표시만
+                // 승인된 작가만 자격 철회 가능 · 철회된 회원은 표시만
                 'approved' => $approved,
                 'revoked' => ($user->artist_status ?? null) === 'revoked',
                 'revokeAction' => route('admin.artist-review.revoke', $selId),
@@ -164,14 +166,14 @@ class AdminModerationController extends AdminBaseController
         }
         Ui::forgetBadges();
         Cache::forget('starttoo:admin:dashboard');
-        $what = ['approved' => '아티스트 승인', 'rejected' => '아티스트 반려', 'needs_changes' => '보완 요청'][$status];
+        $what = ['approved' => '작가 승인', 'rejected' => '작가 반려', 'needs_changes' => '보완 요청'][$status];
         $this->audit($request, '심사', $what, "{$row->nickname} (U-{$row->user_id})", ['status' => [$row->status, $status], 'reason' => trim($data['reason'])]);
 
         return back()->with('status', "{$row->nickname}님 · {$what} 처리했어요");
     }
 
     /**
-     * 아티스트 자격 철회 = 소명 요청(작가 약관 제23조 제2항, 예외 없음). 7일 뒤 타이머가 철회를 실행한다:
+     * 작가 자격 철회 = 소명 요청(작가 약관 제23조 제2항, 예외 없음). 7일 뒤 타이머가 철회를 실행한다:
      * 작품 숨김 · 미시술 결제 예약 · 박스페이 전액 환불 · 정산 보류 · 상담 종료 · 광고 중지 · 중고 글 숨김.
      */
     public function revokeArtist(Request $request, int $id): RedirectResponse
@@ -188,7 +190,7 @@ class AdminModerationController extends AdminBaseController
         } catch (\InvalidArgumentException $e) {
             return back()->withErrors(['revoke_reason' => $e->getMessage()]);
         }
-        $this->audit($request, '심사', '아티스트 자격 철회 소명 요청', "{$row->nickname} (U-{$row->user_id})", ['reason' => trim($data['revoke_reason'])] + $done);
+        $this->audit($request, '심사', '작가 자격 철회 소명 요청', "{$row->nickname} (U-{$row->user_id})", ['reason' => trim($data['revoke_reason'])] + $done);
 
         return back()->with('status', "{$row->nickname}님께 소명 요청을 보냈어요. " . Ui::date($done['due_at'], 'm.d H:i') . '까지 소명을 받아들이지 않으면 자동으로 철회돼요');
     }
@@ -208,7 +210,7 @@ class AdminModerationController extends AdminBaseController
         } catch (\InvalidArgumentException $e) {
             return back()->withErrors(['cancel_note' => $e->getMessage()]);
         }
-        $this->audit($request, '심사', '아티스트 자격 철회 요청 거둠', "{$row->nickname} (U-{$row->user_id})", ['note' => trim($data['cancel_note'])]);
+        $this->audit($request, '심사', '작가 자격 철회 요청 거둠', "{$row->nickname} (U-{$row->user_id})", ['note' => trim($data['cancel_note'])]);
 
         return back()->with('status', "{$row->nickname}님 · 철회를 취소했어요. 견적 · 결제 제한을 풀고 작가에게 알렸어요");
     }
@@ -230,12 +232,14 @@ class AdminModerationController extends AdminBaseController
         }
         Ui::forgetBadges();
         Cache::forget('starttoo:admin:dashboard');
-        $this->audit($request, '심사', '아티스트 자격 철회 확정', "{$row->nickname} (U-{$row->user_id})", ['note' => trim($data['confirm_note'])] + $done);
+        $this->audit($request, '심사', '작가 자격 철회 확정', "{$row->nickname} (U-{$row->user_id})", ['note' => trim($data['confirm_note'])] + $done);
 
-        return back()->with('status', "{$row->nickname}님 · 자격 철회를 확정했어요. 환불 예약 {$done['reservations']}건 · 박스페이 {$done['projects']}건 · 정산 보류 {$done['held']}건");
+        // 결제를 끈 동안은 환불 · 박스페이 · 정산 건수를 알림에 넣지 않는다(2026-12-16)
+        return back()->with('status', "{$row->nickname}님 · 자격 철회를 확정했어요"
+            . (Ui::paymentsOn() ? ". 환불 예약 {$done['reservations']}건 · 박스페이 {$done['projects']}건 · 정산 보류 {$done['held']}건" : ''));
     }
 
-    // ================================================================ M-05 게시물 · 작품
+    // ================================================================ M-05 콘텐츠
 
     // 무빙: 영상이 붙은 작품 · 도안 · 게시물(docs/video.md)
     // 중고거래(작가 전용 장비 거래): 기획안 「운영 콘솔」 — 새 메뉴 없이 이 화면의 탭으로
@@ -415,7 +419,7 @@ class AdminModerationController extends AdminBaseController
     }
 
     /**
-     * 게시물 · 작품 상세: 사진 전체 · 본문 · 작성자 · 반응 수 · 노출 상태 · 받은 신고(최근 20건).
+     * 콘텐츠 상세: 사진 전체 · 본문 · 작성자 · 반응 수 · 노출 상태 · 받은 신고(최근 20건).
      * 숨김 · 다시 노출 · 삭제 · 추천 제외는 목록의 일괄 처리(contents.bulk)를 그대로 쓴다.
      */
     public function contentShow(Request $request, string $type, string $id): View
@@ -466,10 +470,10 @@ class AdminModerationController extends AdminBaseController
                 $images = $json($row->images);
                 $artist = $db->table('starttoo_users')->where('id', $row->artist_id)->value('nickname');
                 $meta = [
-                    '아티스트' => ['label' => $artist ?? '-', 'href' => Ui::memberUrl($row->artist_id)],
+                    '작가' => ['label' => $artist ?? '-', 'href' => Ui::memberUrl($row->artist_id)],
                     '시술' => (string) ($row->work ?: '-'),
                     '도움' => number_format((int) $row->helpful_count),
-                    '아티스트 답글' => $row->reply ? mb_strimwidth((string) $row->reply, 0, 200, '…') : '-',
+                    '작가 답글' => $row->reply ? mb_strimwidth((string) $row->reply, 0, 200, '…') : '-',
                 ];
                 break;
             case 'community':
@@ -534,7 +538,7 @@ class AdminModerationController extends AdminBaseController
             'title' => trim($title) ?: '(제목 없음)', 'body' => $body,
             'images' => array_values(array_filter(array_map(fn ($p) => $urls->url($p, 1200), $images))),
             'meta' => $meta,
-            'author' => ($author->nickname ?? '-') . ' (U-' . $authorId . ')' . (($author->status ?? '') === 'withdrawn' ? ' · 탈퇴' : ''),
+            'author' => ($author->nickname ?? '-') . ' (' . Ui::ref('U', $authorId) . ')' . (($author->status ?? '') === 'withdrawn' ? ' · 탈퇴' : ''),
             'authorHref' => Ui::memberUrl($authorId),
             'authorItemsHref' => $type === 'used' ? route('admin.used', ['author' => $authorId])
                 : route('admin.contents', ['tab' => ['artwork' => '전체', 'post' => '게시물', 'review' => '리뷰', 'community' => '커뮤니티'][$type], 'author' => $authorId]),
@@ -548,7 +552,7 @@ class AdminModerationController extends AdminBaseController
             // 중고거래 글은 「중고거래 관리」로 돌아간다
             'backHref' => url()->previous() !== url()->current() && str_contains(url()->previous(), $type === 'used' ? '/used' : '/contents')
                 ? url()->previous() : ($type === 'used' ? route('admin.used') : route('admin.contents')),
-            'backLabel' => $type === 'used' ? '← 중고거래 관리' : '← 게시물 · 작품 목록',
+            'backLabel' => $type === 'used' ? '← 중고거래 관리' : '← 콘텐츠 목록',
             'can' => [
                 'hide' => $this->can($request, 'content.hide'),
                 'delete' => $this->can($request, 'content.delete') && $removed === null,
@@ -598,12 +602,13 @@ class AdminModerationController extends AdminBaseController
         return back()->with('status', $msg);
     }
 
-    // ================================================================ M-06 신고 · 차단
+    // ================================================================ M-06 신고함(신고 · 차단)
 
     private const REPORT_TABS = ['미처리' => ['pending'], '처리됨' => ['resolved', 'dismissed'], '전체' => null];
-    private const REPORT_STATE = ['pending' => ['미처리', 'red'], 'resolved' => ['처리 완료', 'green'], 'dismissed' => ['반려', 'gray']];
+    // 신고 결과 「반려」는 화면에서 「조치 없음」(2026-12-16, 앱 문구는 그대로)
+    private const REPORT_STATE = ['pending' => ['미처리', 'red'], 'resolved' => ['처리 완료', 'green'], 'dismissed' => ['조치 없음', 'gray']];
     private const TYPE_LABEL = ['user' => '회원', 'artwork' => '작품', 'post' => '게시물', 'comment' => '작품 댓글', 'post_comment' => '게시물 댓글',
-        'message' => '채팅', 'consultation' => '상담', 'review' => '리뷰', 'community' => '커뮤니티', 'community_comment' => '커뮤니티 댓글',
+        'message' => '채팅', 'consultation' => '상담 채팅', 'review' => '리뷰', 'community' => '커뮤니티', 'community_comment' => '커뮤니티 댓글',
         'used' => '중고거래', 'used_message' => '거래 채팅', 'reservation' => '결제 예약', 'open_request' => '오픈견적 요청', 'open_quote' => '오픈견적 견적'];
     public const REASON_LABEL = ['child' => '아동 · 청소년 안전(우선 처리)', 'spam' => '스팸 · 광고', 'harassment' => '욕설 · 혐오 · 괴롭힘', 'sexual' => '음란 · 불쾌한 콘텐츠', 'violence' => '폭력적인 내용',
         'illegal' => '불법 정보', 'rights' => '저작권 침해', 'fraud' => '사기 · 외부 거래 유도', 'privacy' => '개인정보 노출', 'other' => '기타',
@@ -621,7 +626,7 @@ class AdminModerationController extends AdminBaseController
 
     /**
      * 중고거래 「금지 품목 · 사기」 신고 처리 기한: 접수 + 영업일 2일(주말 제외). 미처리면 기한 · 지남 표시.
-     * 분쟁 처리 절차(기획안): 거래 채팅 확인 → 판매자 소명(1:1 문의 안내) → 중고거래 정지 또는 반려
+     * 분쟁 처리 절차(기획안): 거래 채팅 확인 → 판매자 소명(1:1 문의 안내) → 중고거래 정지 또는 조치 없음
      */
     private function usedDue(object $r): ?array
     {
@@ -653,7 +658,7 @@ class AdminModerationController extends AdminBaseController
             $messages = $db->table('starttoo_used_messages')->where('room_id', $room->id)->orderByDesc('id')->limit(20)
                 ->get(['sender_id', 'kind', 'body', 'moderation_hidden', 'created_at'])->reverse()->values();
             $out[] = [
-                'title' => '판매자 ' . ($seller ?? '-') . ' ↔ 문의 ' . ($room->buyer ?? '-') . ' (U-' . $room->buyer_id . ')',
+                'title' => '판매자 ' . ($seller ?? '-') . ' ↔ 문의 ' . ($room->buyer ?? '-') . ' (' . Ui::ref('U', $room->buyer_id) . ')',
                 'lines' => $messages->map(fn ($m) => Ui::date($m->created_at, 'm.d H:i') . ' '
                     . ($m->sender_id === null ? '[안내]' : ((int) $m->sender_id === (int) $room->seller_id ? '판매자' : '문의자')) . ': '
                     // 계좌 · 전화번호는 가린다
@@ -663,14 +668,14 @@ class AdminModerationController extends AdminBaseController
         return $out;
     }
 
-    /** 신고 대상으로 가는 콘솔 링크: 콘텐츠는 게시물 · 작품 화면, 회원은 회원 관리 */
+    /** 신고 대상으로 가는 콘솔 링크: 콘텐츠는 콘텐츠 화면, 회원은 회원 관리 */
     private function targetHref(string $type, string $id): ?string
     {
-        // 상담 · 채팅 신고 → 상담 · 채팅 모니터링의 그 방
-        if ($type === 'consultation') return route('admin.chats', ['tab' => '전체', 'sel' => (int) $id]);
+        // 상담 채팅 신고 → 상담 채팅 화면의 그 방(탭 값은 AdminCommsController::CHAT_TABS 의 「전체 상담 채팅」)
+        if ($type === 'consultation') return route('admin.chats', ['tab' => '전체 상담 채팅', 'sel' => (int) $id]);
         if ($type === 'message') {
             $room = $this->db()->table('starttoo_messages')->where('id', (int) $id)->value('consultation_id');
-            return $room ? route('admin.chats', ['tab' => '전체', 'sel' => (int) $room]) : null;
+            return $room ? route('admin.chats', ['tab' => '전체 상담 채팅', 'sel' => (int) $room]) : null;
         }
         // 오픈견적 요청 · 견적 → 오픈견적 운영 화면의 그 요청
         if ($type === 'open_request') return route('admin.open-quotes', ['tab' => '전체', 'sel' => (int) $id]);
@@ -678,7 +683,7 @@ class AdminModerationController extends AdminBaseController
             $req = $this->db()->table('starttoo_open_quotes')->where('id', (int) $id)->value('request_id');
             return $req ? route('admin.open-quotes', ['tab' => '전체', 'sel' => (int) $req]) : null;
         }
-        // 중고거래 글 · 거래 채팅 메시지 → 게시물 · 작품 「중고거래」 탭의 그 글
+        // 중고거래 글 · 거래 채팅 메시지 → 그 글의 콘텐츠 상세
         if ($type === 'used' || $type === 'used_message') {
             $item = $this->usedItemId($type, $id);
             return $item ? Ui::contentUrl('used', $item) : null;
@@ -686,8 +691,13 @@ class AdminModerationController extends AdminBaseController
         return $type === 'user' ? Ui::memberUrl((int) $id) : Ui::contentUrl($type, $id);
     }
 
-    private function targetLabel(string $type, string $id): string
+    /**
+     * 신고 대상 표시: 화면은 「회원 #12」 · 「상담 채팅 #5」 꼴.
+     * $stored = true 면 감사 로그 대상(저장값)용 옛 코드(「회원 U-12」)로 — 예전 기록과 같은 형식으로 검색되게 둔다.
+     */
+    private function targetLabel(string $type, string $id, bool $stored = false): string
     {
+        if (!$stored && in_array($type, ['user', 'consultation'], true)) return Ui::ref($type === 'user' ? 'U' : 'C', $id);
         $code = match ($type) {
             'user' => 'U-' . $id, 'consultation' => 'C-' . $id,
             'artwork', 'post' => '#' . substr($id, 0, 8),
@@ -754,7 +764,7 @@ class AdminModerationController extends AdminBaseController
                 'publicHref' => Ui::publicUrl($selRow->target_type, (string) $selRow->target_id),
                 'authorHref' => Ui::memberUrl($selRow->subject_user_id),
                 'authorReportsHref' => Ui::memberReportsUrl((int) $selRow->subject_user_id),
-                'author' => !$subject ? '-' : (($subject->status === 'withdrawn' ? '(탈퇴 회원)' : ($subject->nickname ?? '-')) . ' · U-' . $selRow->subject_user_id
+                'author' => !$subject ? '-' : (($subject->status === 'withdrawn' ? '(탈퇴 회원)' : ($subject->nickname ?? '-')) . ' · ' . Ui::ref('U', $selRow->subject_user_id)
                     . ($subject->status === 'suspended' ? ' · ' . ($subject->suspended_until ? Ui::date($subject->suspended_until, 'm.d') . '까지 정지 중' : '영구 정지') : '')),
                 'count' => (int) $selRow->same_count, 'reporters' => $reporters,
                 'excerpt' => $this->excerpt($selRow->target_type, $snapshot),
@@ -790,15 +800,17 @@ class AdminModerationController extends AdminBaseController
         ]);
     }
 
-    /** 신고 접수 때 남긴 내용(상담은 신고 시 첨부된 최근 메시지만 · 상담방 전체는 열지 않는다) */
+    /** 신고 접수 때 남긴 내용(상담은 신고 시 첨부된 최근 메시지만 · 상담 채팅 전체는 열지 않는다) */
     private function excerpt(string $type, array $s): string
     {
+        // 메시지 종류는 영어 값(image 등) 대신 한글로 보여 준다
+        $kind = fn (?string $k) => '(' . (['image' => '사진', 'artwork' => '작품 공유', 'system' => '안내'][$k] ?? '메시지') . ')';
         if ($type === 'consultation') {
-            $lines = array_map(fn ($m) => ($m['sender_id'] === null ? '[안내]' : 'U-' . $m['sender_id']) . ': '
-                . ($m['kind'] === 'text' ? (string) $m['body'] : '(' . $m['kind'] . ')'), array_slice($s['messages'] ?? [], -10));
+            $lines = array_map(fn ($m) => ($m['sender_id'] === null ? '[안내]' : Ui::ref('U', $m['sender_id'])) . ': '
+                . ($m['kind'] === 'text' ? (string) $m['body'] : $kind($m['kind'])), array_slice($s['messages'] ?? [], -10));
             return $lines ? implode("\n", $lines) : '(첨부된 메시지 없음)';
         }
-        if ($type === 'message' || $type === 'used_message') return ($s['kind'] ?? 'text') === 'text' ? (string) ($s['body'] ?? '') : '(' . ($s['kind'] ?? '메시지') . ')';
+        if ($type === 'message' || $type === 'used_message') return ($s['kind'] ?? 'text') === 'text' ? (string) ($s['body'] ?? '') : $kind($s['kind'] ?? null);
         // 중고거래 글: 제목 · 품목 · 가격 · 설명
         if ($type === 'used') {
             $price = isset($s['price']) ? ((int) $s['price'] === 0 ? '나눔' : number_format((int) $s['price']) . '원') : null;
@@ -829,7 +841,8 @@ class AdminModerationController extends AdminBaseController
         if (!$dismiss) $this->need($request, $data['penalty'] === '경고' ? 'report.warn' : 'report.suspend');
 
         $operator = $this->operator($request);
-        $target = $this->targetLabel($report->target_type, (string) $report->target_id);
+        // 감사 로그 대상은 저장값이라 옛 코드 형식(U-12)을 그대로 쓴다(표시할 때 바뀐다)
+        $target = $this->targetLabel($report->target_type, (string) $report->target_id, true);
         // 같은 대상의 미처리 신고를 함께 처리한다(신고한 회원마다 처리 결과 알림이 간다)
         $ids = $this->db()->table('starttoo_reports')->where('target_type', $report->target_type)->where('target_id', $report->target_id)
             ->where('status', 'pending')->orderBy('id')->pluck('id')->map(fn ($v) => (int) $v)->all();
@@ -843,13 +856,15 @@ class AdminModerationController extends AdminBaseController
         Ui::forgetBadges();
         Cache::forget('starttoo:admin:dashboard');
 
-        $author = $this->db()->table('starttoo_users')->where('id', $report->subject_user_id)->value('nickname') ?? ('U-' . $report->subject_user_id);
+        $nick = $this->db()->table('starttoo_users')->where('id', $report->subject_user_id)->value('nickname');
         if ($dismiss) {
-            $this->audit($request, '제재', '신고 반려', "{$target} · 신고 " . count($ids) . '건', ['reports' => $ids]);
-            return back()->with('status', '신고 ' . count($ids) . '건을 반려했어요');
+            // 신고 결과 「반려」 → 화면 표기 「조치 없음」(전송값 result=반려 · 저장 상태 dismissed 는 그대로)
+            $this->audit($request, '제재', '신고 조치 없음', "{$target} · 신고 " . count($ids) . '건', ['reports' => $ids]);
+            return back()->with('status', '신고 ' . count($ids) . '건을 조치 없음으로 처리했어요');
         }
-        $this->audit($request, '제재', "콘텐츠 숨김 + {$data['penalty']}", "{$target} · {$author} (U-{$report->subject_user_id})",
+        $this->audit($request, '제재', "콘텐츠 숨김 + {$data['penalty']}", "{$target} · " . ($nick ?? 'U-' . $report->subject_user_id) . " (U-{$report->subject_user_id})",
             ['reports' => $ids, 'penalty' => $data['penalty'], 'until' => $sanction['until'] ?? null]);
+        $author = $nick ?? Ui::ref('U', $report->subject_user_id);
         return back()->with('status', "{$author} · 숨김 + {$data['penalty']} 적용했어요" . (($sanction['applied'] ?? true) ? '' : ' (탈퇴 회원이라 이력만 남겼어요)'));
     }
 }

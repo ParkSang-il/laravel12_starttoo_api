@@ -173,7 +173,8 @@ class AdminController extends AdminBaseController
 
     // ================================================================ M-03 회원
 
-    private const MEMBER_TABS = ['전체', '아티스트', '활성', '정지', '휴면'];
+    // 2026-12-16: 「아티스트」 탭 → 「작가」(화면 용어 통일)
+    private const MEMBER_TABS = ['전체', '작가', '활성', '정지', '휴면'];
     private const PROVIDERS = ['kakao' => '카카오', 'naver' => '네이버', 'apple' => 'Apple', 'google' => 'Google'];
     private const DORMANT_DAYS = 365;
 
@@ -189,14 +190,15 @@ class AdminController extends AdminBaseController
             ->selectRaw('(select i.provider from starttoo_auth_identities i where i.user_id = u.id order by i.id limit 1) as via')
             ->selectRaw('(select count(*) from starttoo_reports r where r.subject_user_id = u.id) as report_count');
         match ($tab) {
-            '아티스트' => $query->where('u.artist_status', 'approved'),
+            '작가' => $query->where('u.artist_status', 'approved'),
             '활성' => $query->where('u.status', 'active')->whereRaw("coalesce($lastSeen, u.created_at) >= ?", [$dormantAt]),
             '정지' => $query->where('u.status', 'suspended'),
             '휴면' => $query->where('u.status', 'active')->whereRaw("coalesce($lastSeen, u.created_at) < ?", [$dormantAt]),
             default => null,
         };
         if ($q !== '') {
-            $id = preg_match('/^(?:U-?)?(\d{1,12})$/i', $q, $m) ? (int) $m[1] : null;
+            // 번호 검색: 새 표기(회원 #12 · #12 · 12)와 옛 표기(U-12) 모두
+            $id = Ui::parseId($q, 'U');
             $like = '%' . addcslashes(mb_substr($q, 0, 40), '%_\\') . '%';
             $query->where(fn ($w) => $id ? $w->where('u.id', $id)->orWhere('u.nickname', 'like', $like) : $w->where('u.nickname', 'like', $like));
         }
@@ -208,9 +210,9 @@ class AdminController extends AdminBaseController
         $dormant = $r->status === 'active' && Carbon::parse($r->last_seen ?? $r->created_at)->lt(now()->subDays(self::DORMANT_DAYS));
         $state = match ($r->status) { 'suspended' => '정지', 'withdrawn' => '탈퇴', default => $dormant ? '휴면' : '활성' };
         return [
-            'id' => 'U-' . $r->id,
+            'id' => Ui::ref('U', $r->id),
             'nick' => $r->status === 'withdrawn' ? '(탈퇴 회원)' : ($r->nickname ?: '(가입 중)'),
-            'type' => $r->artist_status === 'approved' ? '아티스트' : '일반',
+            'type' => $r->artist_status === 'approved' ? '작가' : '일반',
             'via' => self::PROVIDERS[$r->via ?? ''] ?? '-',
             'joined' => Ui::date($r->created_at),
             'last' => $r->status === 'withdrawn' ? '-' : Ui::ago($r->last_seen),
@@ -232,7 +234,7 @@ class AdminController extends AdminBaseController
             $row = $this->memberRow($r);
             $id = (int) $r->id;
             $hidden = $hiddenComments[$id] ?? 0;
-            return $row + ['statePill' => Ui::pill($kind[$row['state']]), 'typePill' => Ui::pill($row['type'] === '아티스트' ? 'ink' : 'gray'),
+            return $row + ['statePill' => Ui::pill($kind[$row['state']]), 'typePill' => Ui::pill($row['type'] === '작가' ? 'ink' : 'gray'),
                 'commentWarn' => $hidden >= AdminCommentsController::WARN_HIDDEN ? "경고 대상 · 댓글 숨김 {$hidden}회" : null,
                 'commentWarnHref' => route('admin.contents.comments', ['author' => $id]),
                 // 이 회원으로 이어지는 링크
@@ -260,7 +262,7 @@ class AdminController extends AdminBaseController
         $rows = $query->orderByDesc('u.id')->limit(50000)->get()->map(fn ($r) => array_values($this->memberRow($r)))->all();
         $this->audit($request, '설정', '회원 목록 내보내기', "{$tab}" . ($q !== '' ? " · 검색 {$q}" : '') . ' · ' . count($rows) . '명');
         return $this->csv('starttoo-members-' . now()->format('Ymd-His') . '.csv',
-            ['회원 ID', '닉네임', '유형', '가입 경로', '가입일', '최근 접속', '신고 누적', '상태'], $rows);
+            ['회원 번호', '닉네임', '유형', '가입 경로', '가입일', '최근 접속', '신고 누적', '상태'], $rows);
     }
 
     // ================================================================ M-03 회원 상세
@@ -269,7 +271,7 @@ class AdminController extends AdminBaseController
         'lift' => ['정지 해제', 'green'], 'removal' => ['댓글 삭제 안내', 'gray'],
         'used_ban' => ['중고거래 정지', 'red'], 'used_lift' => ['중고거래 정지 해제', 'green']];
     private const REPORT_TARGET = ['artwork' => '작품', 'post' => '게시물', 'review' => '리뷰', 'community' => '커뮤니티 글', 'user' => '회원',
-        'comment' => '작품 댓글', 'post_comment' => '게시물 댓글', 'community_comment' => '커뮤니티 댓글', 'consultation' => '상담', 'message' => '메시지', 'video' => '무빙',
+        'comment' => '작품 댓글', 'post_comment' => '게시물 댓글', 'community_comment' => '커뮤니티 댓글', 'consultation' => '상담 채팅', 'message' => '메시지', 'video' => '무빙',
         'used' => '중고거래 글', 'used_message' => '거래 채팅'];
     /** 중고거래 이용 정지 기간(일). 커뮤니티의 다른 카테고리는 그대로 쓸 수 있다 */
     private const USED_BAN_DAYS = [3, 7, 30, 90];
@@ -302,7 +304,7 @@ class AdminController extends AdminBaseController
             ->map(function ($b) use ($id, $bookingState) {
                 $mine = (int) $b->artist_id === $id;
                 [$label, $kind] = $bookingState[$b->status] ?? [$b->status, 'gray'];
-                return ['id' => 'B-' . $b->id, 'role' => $mine ? '작가' : '고객', 'other' => ($mine ? $b->customer_nickname : $b->artist_nickname) ?: '-',
+                return ['id' => Ui::ref('B', $b->id), 'role' => $mine ? '작가' : '고객', 'other' => ($mine ? $b->customer_nickname : $b->artist_nickname) ?: '-',
                     'otherHref' => Ui::memberUrl($mine ? $b->customer_id : $b->artist_id),
                     'at' => Ui::date($b->starts_at, 'Y.m.d H:i'), 'state' => $label, 'pill' => Ui::pill($kind)];
             })->all();
@@ -336,9 +338,9 @@ class AdminController extends AdminBaseController
                 'profileHref' => $u->status === 'active' ? Ui::publicUrl($artist ? 'shop' : 'user', $id) : null,
                 'sessions' => $sessions,
                 'devices' => $devices !== '' ? $devices : '-',
-                // 본인인증: 미인증 · 정식 인증 · 개발용 인증(업체 연동 전 임시, 입력값을 그대로 기록)
+                // 본인인증: 미인증 · 정식 인증 · 테스트 인증(업체 연동 전 임시, 입력값을 그대로 기록 · 2026-12-16 문구 변경)
                 'identity' => match (app(\App\Services\Starttoo\IdentityVerifications::class)->providerOf($id)) {
-                    null => '미인증', 'dev' => '개발용 인증', default => '인증됨',
+                    null => '미인증', 'dev' => '테스트 인증(실명 확인 전)', default => '인증됨',
                 },
             ],
             'app' => $app ? ['state' => $appLabel[0], 'pill' => Ui::pill($appLabel[1]), 'name' => (string) ($app->activity_name ?? ''),
@@ -351,7 +353,7 @@ class AdminController extends AdminBaseController
                 ['중고거래 글', $count('starttoo_used_items', 'user_id'), route('admin.used', ['author' => $id])],
                 ['예약 (고객)', $count('starttoo_bookings', 'customer_id'), Ui::memberBookingsUrl($id)],
                 ['예약 (작가)', $count('starttoo_bookings', 'artist_id'), Ui::memberBookingsUrl($id)],
-                ['상담', $db->table('starttoo_consultations')->where(fn ($w) => $w->where('customer_id', $id)->orWhere('artist_id', $id))->count(), null],
+                ['상담 채팅', $db->table('starttoo_consultations')->where(fn ($w) => $w->where('customer_id', $id)->orWhere('artist_id', $id))->count(), null],
                 ['쓴 리뷰', $count('starttoo_reviews', 'customer_id'), null],
                 ['받은 리뷰', $count('starttoo_reviews', 'artist_id'), null],
                 ['받은 신고', $count('starttoo_reports', 'subject_user_id'), Ui::memberReportsUrl($id)],
@@ -399,7 +401,8 @@ class AdminController extends AdminBaseController
         Ui::forgetBadges();
         $what = $lifting ? '중고거래 정지 해제' : "중고거래 정지 {$days}일";
         $this->audit($request, '제재', $what, $label, ['reason' => trim($data['reason']), 'until' => $until?->toIso8601String()]);
-        return back()->with('status', "{$label} · {$what} 처리했어요");
+        // 감사 로그 대상은 옛 코드(U-12) 그대로 저장, 안내 문구는 새 표기(회원 #12)
+        return back()->with('status', Ui::refText($label) . " · {$what} 처리했어요");
     }
 
     public function sanctionMember(Request $request, int $id): RedirectResponse
@@ -429,7 +432,8 @@ class AdminController extends AdminBaseController
         Ui::forgetBadges();
         Cache::forget('starttoo:admin:dashboard');
         $this->audit($request, '제재', "회원 {$data['penalty']}", $label, ['reason' => trim($data['reason'])]);
-        return back()->with('status', "{$label} · {$data['penalty']} 처리했어요");
+        // 감사 로그 대상은 옛 코드(U-12) 그대로 저장, 안내 문구는 새 표기(회원 #12)
+        return back()->with('status', Ui::refText($label) . " · {$data['penalty']} 처리했어요");
     }
 
     // M-07 예약 · 결제 · 규칙값 · 휴일은 AdminReservationController(2026-12-11 디자인 반영)
@@ -534,8 +538,14 @@ class AdminController extends AdminBaseController
         $admob = app(Ads::class)->admobConfig();
         $artistData = AdminArtistAdsController::viewData($canManage);
         // 설정 항목별 탭(?section=). 등록 · 수정 패널(?sel=)은 광고 목록 탭에서 연다
-        [$section, $sections] = Ui::sections(self::AD_TABS, ['작가 광고 심사' => count($artistData['queue'])],
-            $request->query('sel') !== null ? self::AD_TABS[0] : null);
+        // 결제를 끈 동안은 「프리미엄 구독」 탭을 숨긴다(주소로 바로 열어도 첫 탭으로 · 2026-12-16)
+        $adTabs = Ui::paymentsOn() ? self::AD_TABS : array_values(array_diff(self::AD_TABS, ['프리미엄 구독']));
+        [$section, $sections] = Ui::sections($adTabs, ['작가 광고 심사' => count($artistData['queue'])],
+            $request->query('sel') !== null ? $adTabs[0] : null);
+        // 결제를 끈 동안 「환불 계산」 탭은 회색(계산 버튼도 막는다)
+        if (!Ui::paymentsOn()) {
+            $sections = array_map(fn ($t) => $t['label'] === '환불 계산' ? ['style' => $t['style'] . '; ' . Ui::PAYMENTS_OFF_STYLE] + $t : $t, $sections);
+        }
         return view('admin.ads', [
             'section' => $section, 'sections' => $sections,
             ...($section === '환불 계산' ? $this->refundCalc($request) : []),
@@ -546,7 +556,10 @@ class AdminController extends AdminBaseController
             'admob' => $admob, 'admobOn' => $admob['enabled'],
             'admobTrack' => Ui::switchTrack($admob['enabled'], !$canManage), 'knob' => Ui::KNOB,
             'admobAction' => route('admin.ads.admob'),
-            'artists' => $this->db()->table('starttoo_users')->where('artist_status', 'approved')->where('status', 'active')->count(),
+            // 「프리미엄 구독」 탭에서만 쓰는 숫자(다른 탭에서는 세지 않는다)
+            'artists' => $section === '프리미엄 구독'
+                ? $this->db()->table('starttoo_users')->where('artist_status', 'approved')->where('status', 'active')->count() : 0,
+            'paymentsOn' => Ui::paymentsOn(),
             'canManage' => $canManage,
             'showForm' => $canManage && ($isNew || $edit),
             'artistForm' => $canManage && $artistEdit ? [
@@ -626,7 +639,10 @@ class AdminController extends AdminBaseController
             'slot' => ['required', 'in:' . implode(',', array_keys(self::SLOT_LABELS))],
             'advertiser' => ['required', 'string', 'max:60'],
             'title' => ['required', 'string', 'max:80'],
-            'artist' => ['nullable', 'string', 'regex:/^(U-?)?\d{1,12}$/i'],
+            // 작가 회원 번호: 새 표기(회원 #12 · #12 · 12)와 옛 표기(U-12) 모두
+            'artist' => ['nullable', 'string', function (string $a, $v, \Closure $fail) {
+                if ($v !== null && $v !== '' && Ui::parseId((string) $v, 'U') === null) $fail('작가 회원 번호를 확인해주세요(예: 12 또는 회원 #12).');
+            }],
             'link' => ['nullable', 'string', 'max:200'],
             // 기기별 연결 주소(비우면 공통 링크)
             'link_ios' => ['nullable', 'string', 'max:500'],
@@ -639,7 +655,7 @@ class AdminController extends AdminBaseController
             'video' => ['nullable', 'file', 'max:51200', function (string $a, $f, \Closure $fail) {
                 if ($f && !in_array(strtolower($f->getClientOriginalExtension()), ['mp4', 'mov', 'm4v'], true)) $fail('영상은 MP4 · MOV 파일만 올릴 수 있어요.');
             }],
-        ], ['artist.regex' => '작가 회원 번호를 확인해주세요(예: 12 또는 U-12).', 'image.max' => '이미지는 8MB까지 올릴 수 있어요.',
+        ], ['image.max' => '이미지는 8MB까지 올릴 수 있어요.',
             'video.max' => '영상은 50MB까지 올릴 수 있어요.']);
         if ($request->hasFile('video')) {
             if (!in_array($data['slot'], \App\Services\Starttoo\AdClips::SLOTS, true)) {
@@ -651,7 +667,7 @@ class AdminController extends AdminBaseController
         }
         return [
             'slot' => $data['slot'], 'advertiser' => $data['advertiser'], 'title' => $data['title'],
-            'artist' => ($data['artist'] ?? '') !== '' ? (int) preg_replace('/\D/', '', $data['artist']) : null,
+            'artist' => ($data['artist'] ?? '') !== '' ? Ui::parseId($data['artist'], 'U') : null,
             'link' => ($data['link'] ?? '') !== '' ? $data['link'] : null,
             'link_ios' => ($data['link_ios'] ?? '') !== '' ? $data['link_ios'] : null,
             'link_android' => ($data['link_android'] ?? '') !== '' ? $data['link_android'] : null,
@@ -810,17 +826,24 @@ class AdminController extends AdminBaseController
     public function settings(Request $request): View
     {
         $tab = in_array($request->query('tab'), self::LOG_TABS, true) ? $request->query('tab') : '전체';
+        // 결제를 끈 동안 막힌 탭(결제 · 정산)을 주소로 열면 「전체」로
+        if (!Ui::paymentsOn() && in_array($tab, ['결제', '정산'], true)) $tab = '전체';
         $accounts = app(AdminAccounts::class);
         $settings = app(Settings::class);
         $isSuper = $this->can($request, 'settings.policy');
         $kinds = ['심사' => 'amber', '제재' => 'red', '콘텐츠' => 'blue', '설정' => 'ink', '접속' => 'gray', '결제' => 'green', '정산' => 'green'];
 
+        $paymentsOn = Ui::paymentsOn();
+        // 결제를 끈 동안 정산 역할은 회색 + 「결제 켜면 사용」(2026-12-16)
+        $paymentRoles = ['settlement', 'settlement_approver'];
         $admins = $this->db()->table('starttoo_admins')->orderBy('id')->get()->map(fn ($a) => [
             'name' => $a->name . ($a->disabled_at ? ' (사용 중지)' : ''),
             'role' => $accounts->roleLabel($a->role),
+            'roleOff' => !$paymentsOn && in_array($a->role, $paymentRoles, true),
             'mfa' => $a->otp_secret ? '사용' : '미설정',
             'last' => Ui::ago($a->last_login_at),
-            'rolePill' => Ui::pill($a->role === 'super' ? 'ink' : 'gray'),
+            'rolePill' => Ui::pill($a->role === 'super' ? 'ink' : 'gray')
+                . (!$paymentsOn && in_array($a->role, $paymentRoles, true) ? '; ' . Ui::PAYMENTS_OFF_STYLE : ''),
             'mfaPill' => Ui::pill($a->otp_secret ? 'green' : 'red'),
         ])->all();
 
@@ -843,7 +866,9 @@ class AdminController extends AdminBaseController
         return view('admin.settings', [
             'section' => $section, 'sections' => $sections,
             'admins' => $admins, 'policies' => $policies, 'logs' => $logs,
-            'tabs' => Ui::tabs(self::LOG_TABS, $tab),
+            // 결제를 끈 동안 「결제」 · 「정산」 분류 탭은 회색으로 막는다(기록은 「전체」에서 보인다)
+            'tabs' => array_map(fn ($t) => $t + ['off' => !$paymentsOn && in_array($t['label'], ['결제', '정산'], true)],
+                Ui::tabs(self::LOG_TABS, $tab)),
             'pages' => Ui::pages($page, false, (int) ceil($total / self::PER_PAGE)),
             'canExport' => $this->can($request, 'export'),
         ]);

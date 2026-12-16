@@ -26,7 +26,8 @@ class AdminVideoController extends AdminBaseController
         'uploading' => ['업로드 중', 'gray'], 'processing' => ['변환 중', 'blue'], 'ready' => ['게시 대기', 'amber'],
         'published' => ['게시됨', 'green'], 'upload_failed' => ['업로드 실패', 'red'], 'encode_failed' => ['변환 실패', 'red'], 'rejected' => ['반려', 'red'],
     ];
-    private const STAGES = ['probe' => '확인 (ffprobe)', 'transcode' => '변환 (HLS)', 'thumbnail' => '포스터', 'done' => '저장'];
+    // 단계 이름은 운영자용 한글만(도구 이름 ffprobe · HLS 는 빼기, 2026-12-16)
+    private const STAGES = ['probe' => '영상 확인', 'transcode' => '화질별 변환', 'thumbnail' => '포스터', 'done' => '저장'];
     private const KIND = ['work' => '작품', 'design' => '도안'];
 
     private function videos(): Videos { return app(Videos::class); }
@@ -47,7 +48,7 @@ class AdminVideoController extends AdminBaseController
             : null;
         $sel ??= $rows->first();
 
-        $who = fn ($r) => ($r->nickname ?? '-') . ($r->artist_status === 'approved' ? ' (아티스트)' : '');
+        $who = fn ($r) => ($r->nickname ?? '-') . ($r->artist_status === 'approved' ? ' (작가)' : '');
         $kind = function ($r) {
             $p = json_decode((string) $r->payload, true) ?: [];
             return '무빙 · ' . ($r->target === 'post' ? '게시물' : (self::KIND[$p['kind'] ?? 'work'] ?? '작품'));
@@ -83,7 +84,7 @@ class AdminVideoController extends AdminBaseController
         $avg = $today()->whereNotNull('uploaded_at')->whereNotNull('processed_at')->whereIn('status', ['ready', 'published'])
             ->selectRaw('AVG(TIMESTAMPDIFF(SECOND, uploaded_at, processed_at)) as s')->value('s');
         $kpis = [
-            ['label' => '대기 중', 'value' => number_format($waiting), 'sub' => $oldest ? '가장 오래 기다린 작업 ' . (int) ceil((time() - (int) $oldest) / 60) . '분' : '큐 비어 있음', 'subStyle' => Ui::sub($delayed ? 'down' : 'muted')],
+            ['label' => '대기 중', 'value' => number_format($waiting), 'sub' => $oldest ? '가장 오래 기다린 작업 ' . (int) ceil((time() - (int) $oldest) / 60) . '분' : '기다리는 작업 없음', 'subStyle' => Ui::sub($delayed ? 'down' : 'muted')],
             ['label' => '변환 중', 'value' => number_format($db->table('starttoo_videos')->where('status', 'processing')->count()),
                 'sub' => '업로드 중 ' . number_format($db->table('starttoo_videos')->where('status', 'uploading')->count()), 'subStyle' => Ui::sub('muted')],
             ['label' => '오늘 실패', 'value' => number_format($failedToday), 'sub' => $failedToday ? '아래 「실패」 탭에서 이유 확인' : '없음', 'subStyle' => Ui::sub($failedToday > 0 ? 'down' : 'muted')],
@@ -103,13 +104,13 @@ class AdminVideoController extends AdminBaseController
             $order = ['probe', 'transcode', 'thumbnail', 'done'];
             $reachedStage = $sel->stage ? array_search($sel->stage, $order, true) : ($sel->processed_at ? 3 : -1);
             $labels = [
-                ['업로드 세션 · 조각 주소', $at('uploading'), true],
-                ['나눠 올리기 완료 (폰 → 저장소)', $at('processing') ?? ($sel->uploaded_at ? Ui::date($sel->uploaded_at, 'H:i:s') : null), (bool) $sel->uploaded_at],
+                ['올리기 시작', $at('uploading'), true],
+                ['올리기 완료 (폰 → 서버)', $at('processing') ?? ($sel->uploaded_at ? Ui::date($sel->uploaded_at, 'H:i:s') : null), (bool) $sel->uploaded_at],
             ];
             foreach (['probe', 'transcode', 'thumbnail'] as $i => $stage) {
                 $labels[] = [self::STAGES[$stage], $at('processing', $stage), $reachedStage !== false && $reachedStage >= $i];
             }
-            $labels[] = ['게시 · 알림 (소켓 · 푸시)', $at('published') ?? $at('ready'), in_array($sel->status, ['ready', 'published'], true)];
+            $labels[] = ['게시 · 알림 (앱 · 푸시)', $at('published') ?? $at('ready'), in_array($sel->status, ['ready', 'published'], true)];
             $failAt = $isFail ? (int) collect($labels)->search(fn ($l) => !$l[2]) : -1;
             foreach ($labels as $i => [$label, $t, $reached]) {
                 $failHere = $isFail && $i === $failAt;
@@ -126,7 +127,7 @@ class AdminVideoController extends AdminBaseController
                 'id' => $code($sel), 'kind' => $kind($sel), 'who' => $who($sel), 'whoHref' => Ui::memberUrl($sel->user_id),
                 'state' => self::STATE[$sel->status][0] ?? $sel->status, 'pill' => Ui::pill(self::STATE[$sel->status][1] ?? 'gray'),
                 'isFail' => $isFail, 'code' => $sel->error_code ?? '-',
-                'reason' => $sel->error_code ? (Videos::ERRORS[$sel->error_code] ?? Videos::ERRORS['UNKNOWN']) : '',
+                'reason' => $sel->error_code ? (Videos::ERRORS[$sel->error_code] ?? Videos::ERRORS['UNKNOWN']) : ($sel->status === 'rejected' ? '반려된 영상이에요.' : ''),
                 'file' => round($sel->size_bytes / 1048576, 1) . 'MB · ' . ($sel->width && $sel->height ? "{$sel->width}×{$sel->height}" : '-')
                     . ' · ' . ($sel->duration_ms ? round($sel->duration_ms / 1000, 1) . '초' : '-') . ($sel->muted ? ' · 소리 끔' : ''),
                 'renditions' => $renditions ? implode(' · ', $renditions) : '-',
@@ -141,7 +142,9 @@ class AdminVideoController extends AdminBaseController
 
         return view('admin.ai-jobs', [
             'video' => true, 'kpis' => $kpis, 'jobs' => $jobs, 'steps' => $steps, 'sel' => $selView, 'model' => 'ffmpeg (HLS · H.264 + AAC)',
-            'queueLabel' => ($delayed ? '영상 큐 지연' : '영상 큐 정상') . ' · 대기 ' . number_format($waiting) . '건',
+            'queueLabel' => ($delayed ? '변환 지연' : '변환 정상') . ' · 대기 ' . number_format($waiting) . '건',
+            // 큐 이름은 기술 정보(최고 관리자)로만
+            'tech' => '큐 video-transcode',
             'queueStyle' => $delayed ? 'background: #FFF1D6; color: #7A4F00' : 'background: #E3F4E9; color: #1D6B3A',
             'queueDot' => $delayed ? '#7A4F00' : '#1D6B3A',
             'tabs' => Ui::tabs(array_keys(self::TABS), $tab),

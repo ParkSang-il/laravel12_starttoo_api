@@ -1,11 +1,11 @@
 @extends('admin.layouts.app')
-@section('title', '운영 설정 · 감사 로그')
+@section('title', '설정 · 감사 로그')
 @section('content')
 
   <div style="flex: 999 1 560px; min-width: 0; padding: 28px clamp(16px, 3vw, 40px) 48px; box-sizing: border-box; display: flex; flex-direction: column; gap: 24px">
     <header style="display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px">
       <div style="display: flex; flex-direction: column; gap: 6px">
-        <h1 style="margin: 0; font-size: 26px; font-weight: 900; letter-spacing: -0.5px">운영 설정 · 감사 로그</h1>
+        <h1 style="margin: 0; font-size: 26px; font-weight: 900; letter-spacing: -0.5px">설정 · 감사 로그</h1>
         <p style="margin: 0; font-size: 14px; color: #66625B">관리자 권한과 운영 정책을 설정하고, 모든 관리자 작업 이력을 확인해요.</p>
       </div>
       @if ($canExport && $section === '감사 로그')
@@ -13,7 +13,7 @@
       @endif
     </header>
 
-    @include('admin.partials.sections', ['sectionsLabel' => '운영 설정 항목'])
+    @include('admin.partials.sections', ['sectionsLabel' => '설정 항목'])
 
     @if ($section === '관리자 계정 · 권한')
       <div style="background: #FFFFFF; border: 1px solid #E4E0D8; border-radius: 16px; min-width: 0; overflow: hidden">
@@ -25,7 +25,7 @@
             <thead><tr><th style="text-align: left; padding: 12px 16px; font-size: 12px; color: #66625B; border-bottom: 1px solid #E4E0D8; white-space: nowrap">이름</th><th style="text-align: left; padding: 12px 16px; font-size: 12px; color: #66625B; border-bottom: 1px solid #E4E0D8; white-space: nowrap">역할</th><th style="text-align: left; padding: 12px 16px; font-size: 12px; color: #66625B; border-bottom: 1px solid #E4E0D8; white-space: nowrap">2단계 인증</th><th style="text-align: left; padding: 12px 16px; font-size: 12px; color: #66625B; border-bottom: 1px solid #E4E0D8; white-space: nowrap">최근 접속</th></tr></thead>
             <tbody>
               @foreach ($admins as $a)
-                <tr><td style="padding: 14px 16px; font-size: 14px; border-bottom: 1px solid #F0EDE7; white-space: nowrap; font-weight: 700">{{ $a['name'] }}</td><td style="padding: 14px 16px; font-size: 14px; border-bottom: 1px solid #F0EDE7; white-space: nowrap"><span style="{{ $a['rolePill'] }}">{{ $a['role'] }}</span></td><td style="padding: 14px 16px; font-size: 14px; border-bottom: 1px solid #F0EDE7; white-space: nowrap"><span style="{{ $a['mfaPill'] }}">{{ $a['mfa'] }}</span></td><td style="padding: 14px 16px; font-size: 14px; border-bottom: 1px solid #F0EDE7; white-space: nowrap; color: #66625B">{{ $a['last'] }}</td></tr>
+                <tr><td style="padding: 14px 16px; font-size: 14px; border-bottom: 1px solid #F0EDE7; white-space: nowrap; font-weight: 700">{{ $a['name'] }}</td><td style="padding: 14px 16px; font-size: 14px; border-bottom: 1px solid #F0EDE7; white-space: nowrap"><span style="{{ $a['rolePill'] }}">{{ $a['role'] }}</span>@if ($a['roleOff'])<span style="margin-left: 6px; font-size: 12px; color: #66625B">{{ \App\Support\AdminUi::PAYMENTS_OFF_NOTE }}</span>@endif</td><td style="padding: 14px 16px; font-size: 14px; border-bottom: 1px solid #F0EDE7; white-space: nowrap"><span style="{{ $a['mfaPill'] }}">{{ $a['mfa'] }}</span></td><td style="padding: 14px 16px; font-size: 14px; border-bottom: 1px solid #F0EDE7; white-space: nowrap; color: #66625B">{{ $a['last'] }}</td></tr>
               @endforeach
             </tbody>
           </table>
@@ -55,8 +55,14 @@
         <h2 style="margin: 0; font-size: 17px; font-weight: 700">감사 로그</h2>
         <div style="display: flex; flex-wrap: wrap; gap: 6px">
           @foreach ($tabs as $t)
-            <a href="{{ $t['href'] }}" class="btn-a" style="{{ $t['style'] }}">{{ $t['label'] }}</a>
+            @if ($t['off'])
+              {{-- 결제를 끈 동안: 회색 + 누를 수 없음 --}}
+              <span class="btn-a" aria-disabled="true" title="{{ \App\Support\AdminUi::PAYMENTS_OFF_NOTE }}" style="{{ $t['style'] }}; {{ \App\Support\AdminUi::PAYMENTS_OFF_STYLE }}; cursor: not-allowed">{{ $t['label'] }}</span>
+            @else
+              <a href="{{ $t['href'] }}" class="btn-a" style="{{ $t['style'] }}">{{ $t['label'] }}</a>
+            @endif
           @endforeach
+          @if (! \App\Support\AdminUi::paymentsOn())<span style="align-self: center; font-size: 12px; color: #66625B">결제 · 정산: {{ \App\Support\AdminUi::PAYMENTS_OFF_NOTE }}</span>@endif
         </div>
       </div>
       <div style="overflow-x: auto">

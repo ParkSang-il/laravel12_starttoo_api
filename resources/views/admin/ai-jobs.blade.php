@@ -1,13 +1,14 @@
 @extends('admin.layouts.app')
-@section('title', 'AI · 미디어 작업')
+@section('title', '작업 상태')
 @section('content')
 @php($isVideo = !empty($video))
+@php($showTech = \App\Support\AdminUi::showTech($admin))
 
   <div style="flex: 999 1 560px; min-width: 0; padding: 28px clamp(16px, 3vw, 40px) 48px; box-sizing: border-box; display: flex; flex-direction: column; gap: 24px">
     <header style="display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px">
       <div style="display: flex; flex-direction: column; gap: 6px">
-        <h1 style="margin: 0; font-size: 26px; font-weight: 900; letter-spacing: -0.5px">AI · 미디어 작업</h1>
-        <p style="margin: 0; font-size: 14px; color: #66625B">{{ $isVideo ? '무빙 영상 변환의 큐 상태 · 단계 · 실패 원인을 보고, 다시 변환해요.' : '생성 작업의 큐 상태와 실패 원인을 보고, 사용 한도를 되돌려요.' }}</p>
+        <h1 style="margin: 0; font-size: 26px; font-weight: 900; letter-spacing: -0.5px">작업 상태</h1>
+        <p style="margin: 0; font-size: 14px; color: #66625B">{{ $isVideo ? '무빙 영상 변환의 대기 상태 · 단계 · 실패 원인을 보고, 다시 변환해요.' : 'AI 생성 작업의 대기 상태와 실패 원인을 보고, 사용 한도를 되돌려요.' }}</p>
         {{-- 종류: AI 생성 · 영상 변환(무빙) --}}
         <nav aria-label="작업 종류" style="display: flex; gap: 6px; margin-top: 6px">
           @foreach ([['AI 생성', route('admin.ai-jobs'), !$isVideo], ['영상 변환', route('admin.ai-jobs.videos'), $isVideo]] as [$label, $href, $on])
@@ -71,14 +72,12 @@
         </ol>
         @if ($sel['isFail'])
           <div style="border-radius: 12px; background: #FDE4DE; color: #6E2111; padding: 14px; display: flex; flex-direction: column; gap: 4px">
-            <span style="font-size: 12px; font-weight: 700; font-family: ui-monospace, Menlo, monospace">{{ $sel['code'] }}</span>
-            <span style="font-size: 14px; line-height: 1.5">{{ $sel['reason'] }}</span>
+            <span style="font-size: 14px; line-height: 1.5">{{ $sel['reason'] ?: '처리하지 못했어요.' }}</span>
           </div>
         @endif
         @if ($isVideo)
           {{-- 무빙 영상 변환 상세 --}}
           <dl style="margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 8px 14px; font-size: 13px">
-            <dt style="color: #66625B">변환</dt><dd style="margin: 0; font-weight: 500; font-family: ui-monospace, Menlo, monospace">{{ $model }}</dd>
             <dt style="color: #66625B">파일</dt><dd style="margin: 0; font-weight: 500">{{ $sel['file'] }}</dd>
             <dt style="color: #66625B">화질</dt><dd style="margin: 0; font-weight: 500">{{ $sel['renditions'] }}</dd>
             <dt style="color: #66625B">시도</dt><dd style="margin: 0; font-weight: 500">{{ $sel['attempts'] }}</dd>
@@ -86,7 +85,7 @@
           </dl>
           <div style="display: flex; flex-wrap: wrap; gap: 8px">
             @if ($sel['playHref'])<a href="{{ $sel['playHref'] }}" target="_blank" rel="noopener" style="height: 40px; padding: 0 16px; border-radius: 10px; font-size: 14px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; border: 1px solid #D9D4CB; background: #FFFFFF; color: #141413; text-decoration: none; flex: 1 1 120px">▶ 영상 보기</a>@endif
-            @if ($sel['targetHref'])<a href="{{ $sel['targetHref'] }}" target="_blank" rel="noopener" style="height: 40px; padding: 0 16px; border-radius: 10px; font-size: 14px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; border: 1px solid #D9D4CB; background: #FFFFFF; color: #141413; text-decoration: none; flex: 1 1 120px">게시물 보기</a>@endif
+            @if ($sel['targetHref'])<a href="{{ $sel['targetHref'] }}" target="_blank" rel="noopener" style="height: 40px; padding: 0 16px; border-radius: 10px; font-size: 14px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; border: 1px solid #D9D4CB; background: #FFFFFF; color: #141413; text-decoration: none; flex: 1 1 120px">콘텐츠 보기</a>@endif
             @if ($sel['canRetry'])
               <button type="submit" form="f-retry" data-confirm="이 영상을 처음부터 다시 변환할까요? 끝나면 회원에게 알림이 가요." style="height: 40px; padding: 0 16px; border-radius: 10px; font-size: 14px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; border: 1px solid #141413; background: #141413; color: #FFFFFF; flex: 1 1 120px">다시 변환</button>
             @endif
@@ -96,7 +95,6 @@
           <span style="font-size: 12px; color: #66625B; line-height: 1.5">소요 = 다 올린 뒤부터 변환 끝까지(폰에서 올리는 시간 제외). 원본은 {{ config('starttoo.video_source_keep_days') }}일 보관 후 지워져 그 뒤에는 다시 변환할 수 없어요.</span>
         @else
         <dl style="margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 8px 14px; font-size: 13px">
-          <dt style="color: #66625B">모델</dt><dd style="margin: 0; font-weight: 500; font-family: ui-monospace, Menlo, monospace">{{ $model }}</dd>
           <dt style="color: #66625B">사진</dt><dd style="margin: 0; font-weight: 500">{{ $sel['source'] }}</dd>
           <dt style="color: #66625B">한도</dt><dd style="margin: 0; font-weight: 500">{{ $sel['quota'] }}</dd>
           <dt style="color: #66625B">원본 보관</dt><dd style="margin: 0; font-weight: 500">처리 후 바로 삭제 (신체 사진 원본은 보관하지 않아요)</dd>
@@ -108,6 +106,17 @@
           <form id="f-restore" method="POST" action="{{ $sel['restoreAction'] }}" hidden>@csrf</form>
         @endif
         <span style="font-size: 12px; color: #66625B; line-height: 1.5">실패한 작업은 원본 사진을 남기지 않아 다시 실행할 수 없어요. 회원이 앱에서 다시 시도하면 돼요.</span>
+        @endif
+        {{-- 오류 코드 · 모델 · 큐 이름은 최고 관리자에게만 접어서 --}}
+        @if ($showTech)
+          <details style="font-size: 12px; color: #66625B">
+            <summary style="cursor: pointer; font-weight: 700">기술 정보</summary>
+            <div style="margin-top: 6px; display: flex; flex-direction: column; gap: 4px; font-family: ui-monospace, Menlo, monospace">
+              @if ($sel['isFail'])<span>오류 코드 {{ $sel['code'] }}</span>@endif
+              <span>{{ $isVideo ? '변환' : '모델' }} {{ $model }}</span>
+              <span>{{ $tech }}</span>
+            </div>
+          </details>
         @endif
       </div>
       @endif
