@@ -31,7 +31,7 @@ class BookingCases
         'accepted' => '노쇼 인정', 'pending' => '운영 확인', 'requested' => '작가에게 반환 요청', 'returned' => '반환 확인', 'unreturned' => '미반환 · 제재',
         'rejected' => '기각',
     ];
-    private const OPEN = ['waiting', 'escalated', 'appeal', 'review', 'pending', 'requested'];
+    public const OPEN = ['waiting', 'escalated', 'appeal', 'review', 'pending', 'requested'];
     public const APPEAL_REASONS = ['제시간에 갔는데 작가를 만나지 못했어요', '작가와 일정 변경을 합의했어요', '사고 · 질병 등 피할 수 없는 사정이 있었어요', '기타'];
 
     private function db() { return app(ProjectDatabase::class)->database(); }
@@ -67,16 +67,19 @@ class BookingCases
         $past = $at->isPast();
         $noshow = $open('noshow');
         $claim = $open('done_claim');
+        // 12-16: 운영 판정 대기(분쟁 접수 · 노쇼 운영 판정)면 작가 · 고객 모두 상태를 바꾸는 동작을 막는다
+        $review = $cases->contains(fn ($c) => in_array($c->status, self::OPERATOR_REVIEW[$c->kind] ?? [], true));
         [$noshowFrom, $noshowUntil] = $this->noShowWindow($b);
         return [
             'cases' => $cases->map(fn ($c) => $this->view($c))->values()->all(),
+            'operator_review' => $review,
             // 작가의 확정 후 취소: 노쇼 신고 · 「시술 받았어요」 확인이 진행 중이면 막는다(Bookings::artistCancel 도 같은 기준)
             'can_artist_cancel' => $asArtist && $held && !$noshow && !$claim,
             'can_done_claim' => !$asArtist && $held && $past && !$claim && !$noshow,
             // 「시술 받았어요」에 작가 응답(R4): 완료 맞아요 = 기존 「시술 완료」, 분쟁 접수 = 운영 큐
             'can_done_dispute' => $asArtist && $held && $claim !== null && $claim->status === 'waiting',
             // 노쇼 신고(R3): 시술 시각 30분 뒤부터 시술일 + 7일(그날 끝)까지, 증빙 사진 1장 이상
-            'can_noshow_report' => $asArtist && $held && !$any('noshow') && now()->between($noshowFrom, $noshowUntil),
+            'can_noshow_report' => $asArtist && $held && !$review && !$any('noshow') && now()->between($noshowFrom, $noshowUntil),
             'noshow_report_from' => $noshowFrom->toIso8601String(), 'noshow_report_until' => $noshowUntil->toIso8601String(),
             // 「확인 필요」 탭: 노쇼 신고 기한까지 지난 확정 예약은 「기한 지남」으로 따로 보인다(시술 완료만 남음)
             'check_overdue' => $held && now()->gt($noshowUntil),
@@ -87,6 +90,18 @@ class BookingCases
             'can_deposit_report' => $this->depositEnabled() && !$asArtist && (int) $b->deposit > 0 && $b->status === 'cancelled'
                 && in_array($b->cancelled_by, ['artist', 'operator'], true) && !$open('deposit'),
         ];
+    }
+
+    /** 운영 판정 대기 상태(종류별): 이 상태의 건이 있으면 판정 전까지 예약 상태를 바꾸지 않는다 */
+    public const OPERATOR_REVIEW = ['done_claim' => ['escalated'], 'noshow' => ['review']];
+
+    public const REVIEW_MESSAGE = '운영이 확인하고 있어요. 판정이 나오면 알려 드려요.';
+
+    /** 운영 판정 대기 건이 있는지. 상태를 바꾸는 처리에서 예약 행을 잠근 뒤 부르고, 건 줄도 잠가 판정과 겹치지 않게 한다 */
+    public function underOperatorReview(int $bookingId): bool
+    {
+        return $this->db()->table('starttoo_booking_cases')->where('booking_id', $bookingId)->lockForUpdate()->get(['kind', 'status'])
+            ->contains(fn ($c) => in_array($c->status, self::OPERATOR_REVIEW[$c->kind] ?? [], true));
     }
 
     /** 이 예약에 진행 중인 확인 건이 있는지(작가 확정 후 취소 막기) */
@@ -173,6 +188,7 @@ class BookingCases
         }
         $this->db()->transaction(function () use ($viewer, $id, $input, $media) {
             $b = $this->booking($viewer, $id, 'artist');
+            if ($this->underOperatorReview((int) $b->id)) $this->fail(409, 'BOOKING_CASE_REVIEW', self::REVIEW_MESSAGE);
             if (!$this->forBooking($b, true)['can_noshow_report']) {
                 $this->fail(409, 'BOOKING_STATE', '노쇼 신고는 시술 시각 30분 뒤부터 시술일로부터 7일까지 할 수 있어요.');
             }

@@ -669,7 +669,13 @@ class Reservations
     {
         $q = $this->db()->table('starttoo_rsv_reservations')->where($artist ? 'artist_id' : 'customer_id', $viewer);
         match ($tab) {
-            'upcoming', 'confirmed' => $q->whereIn('status', ['awaiting_deposit', 'confirmed', 'no_show_pending', 'performed']),
+            'upcoming' => $q->whereIn('status', ['awaiting_deposit', 'confirmed', 'no_show_pending', 'performed']),
+            // 12-16 작가 「예약 확정」: 시술 시각 전만, 「확인 필요」(고객 변경 요청 · 오늘 시술)와 겹치지 않게
+            'confirmed' => $q->whereIn('status', ['awaiting_deposit', 'confirmed'])->where('starts_at', '>', now())
+                // change_by 는 NULL 일 수 있어 NOT(...) 대신 풀어서 쓴다(NULL 비교로 빠지지 않게)
+                ->where(fn ($y) => $y->where('status', 'awaiting_deposit')
+                    ->orWhere(fn ($z) => $z->where(fn ($c) => $c->whereNull('change_by')->orWhere('change_by', '<>', 'customer'))
+                        ->where('starts_at', '>', now()->endOfDay()))),
             'past' => $q->whereIn('status', ['completed', 'no_show', 'balance_unpaid']),
             'cancelled' => $q->whereIn('status', ['cancelled_customer', 'cancelled_artist', 'cancelled_admin', 'expired']),
             // 작가 「처리 필요」 · 「확인 필요」: 고객 일정 변경 요청 · 오늘(지난) 시술

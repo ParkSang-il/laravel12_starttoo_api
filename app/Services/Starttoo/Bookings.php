@@ -505,6 +505,7 @@ class Bookings
             $this->assertResponder($b, $viewer);
             $at = Carbon::parse($b->change_starts_at);
             if ($at->isPast()) $this->fail(409, 'BOOKING_STATE', '제안된 시간이 이미 지났어요.');
+            if (app(BookingCases::class)->underOperatorReview((int) $b->id)) $this->fail(409, 'BOOKING_CASE_REVIEW', BookingCases::REVIEW_MESSAGE);
             if ($b->status === 'pending') {
                 // 작가 제안을 고객이 수락 → 그 시간으로 바로 확정
                 $this->hold($b, $at, $viewer, '제안한 시간으로 예약이 확정됐어요 · '.$this->label($at));
@@ -543,6 +544,8 @@ class Bookings
     {
         return $this->mutate($viewer, $id, 'artist', function ($b) use ($viewer) {
             if (!in_array($b->status, self::HOLDING, true)) $this->fail(409, 'BOOKING_STATE', '확정된 예약만 완료할 수 있어요.');
+            // 분쟁 접수 · 노쇼 운영 판정 중이면 판정 결과대로(작가가 먼저 완료하지 않는다)
+            if (app(BookingCases::class)->underOperatorReview((int) $b->id)) $this->fail(409, 'BOOKING_CASE_REVIEW', BookingCases::REVIEW_MESSAGE);
             // 테스트용 설정(STARTTOO_BOOKING_COMPLETE_ANYTIME=true)이면 시술 시각 전에도 완료할 수 있다.
             if (!config('starttoo.booking_complete_anytime', false) && Carbon::parse($b->starts_at)->isFuture()) {
                 $this->fail(409, 'BOOKING_STATE', '시술 시간이 지난 뒤에 완료할 수 있어요.');
@@ -640,6 +643,13 @@ class Bookings
             'has_more' => $rows->count() > 20, 'page' => $page, 'counts' => $counts];
     }
 
+    /** 이 예약에 진행 중인 확인 건(노쇼 · 「시술 받았어요」 등)이 있는지: whereExists 용(booking_cases.booking_id 인덱스) */
+    private function openCase(): \Closure
+    {
+        return fn ($c) => $c->selectRaw('1')->from('starttoo_booking_cases as oc')->whereColumn('oc.booking_id', 'starttoo_bookings.id')
+            ->whereIn('oc.status', BookingCases::OPEN);
+    }
+
     private function scoped(int $viewer, string $role, string $tab)
     {
         $q = $this->db()->table('starttoo_bookings')->where($role === 'artist' ? 'artist_id' : 'customer_id', $viewer);
@@ -653,8 +663,11 @@ class Bookings
             // 4-08 「확인 필요」: 처리할 요청 + 시술 시각이 지난 확정 예약(시술 완료 · 노쇼 신고 · 「시술 받았어요」 응답 · 노쇼 소명 대기)
             'check' => $q->where(fn ($w) => $w->where(fn ($a) => $a->whereIn('status', ['pending', 'change_requested'])
                     ->where(fn ($x) => $x->whereNull('change_by')->orWhere('change_by', '<>', 'artist')))
-                ->orWhere(fn ($p) => $p->whereIn('status', self::HOLDING)->where('starts_at', '<=', now()))),
-            'confirmed' => $q->where('status', 'confirmed'),
+                ->orWhere(fn ($p) => $p->whereIn('status', self::HOLDING)->where('starts_at', '<=', now()))
+                // 진행 중 확인 건이 있는 예약(시각과 상관없이)
+                ->orWhere(fn ($p) => $p->whereIn('status', self::HOLDING)->whereExists($this->openCase()))),
+            // 12-16 「예약 확정」: 시술 시각 전 · 진행 중 확인 건 없는 예약 확정만(「확인 필요」와 겹치지 않게)
+            'confirmed' => $q->where('status', 'confirmed')->where('starts_at', '>', now())->whereNotExists($this->openCase()),
             default => null,
         };
         return $q;
@@ -989,6 +1002,8 @@ class Bookings
         $parts = $ctx['parts'];
         // Phase 5 인증 리뷰: 시술 완료 예약의 고객만 쓸 수 있고 예약당 한 건
         $reviewId = $b->status === 'completed' && isset($ctx['reviews'][(int) $b->id]) ? (int) $ctx['reviews'][(int) $b->id] : null;
+        // 직접 거래 확인 건(「시술 받았어요」 · 노쇼 신고 · 예약금 미반환 신고)과 지금 할 수 있는 것
+        $caseFlags = app(BookingCases::class)->forBooking($b, $asArtist, $cases);
         return [
             'review_id' => $reviewId,
             'can_review' => !$asArtist && $b->status === 'completed' && $reviewId === null,
@@ -997,7 +1012,7 @@ class Bookings
             'change_count' => (int) $b->change_count, 'free_days' => $freeDays, 'max_changes' => $maxChanges,
             // 변경 희망 시간을 낸 쪽(customer 변경 요청 · artist 일정 제안)과, 지금 보는 사람이 응답할 차례인지
             'change_by' => $b->change_starts_at ? ($b->change_by ?? 'customer') : null,
-            'can_respond' => (bool) $b->change_starts_at && in_array($b->status, ['pending', 'change_requested'], true)
+            'can_respond' => (bool) $b->change_starts_at && in_array($b->status, ['pending', 'change_requested'], true) && !$caseFlags['operator_review']
                 && (($b->change_by ?? 'customer') === 'artist' ? !$asArtist : $asArtist),
             'can_propose' => $asArtist && in_array($b->status, ['pending', 'confirmed'], true) && !$b->change_starts_at && $at->isFuture(),
             'can_change' => !$asArtist && $b->status === 'confirmed' && (int) $b->change_count < $maxChanges && $daysLeft >= $freeDays
@@ -1009,14 +1024,14 @@ class Bookings
             // 12-16: 직접 거래 환불은 견적의 취소 · 환불 기준만 따른다 → 새 앱은 안 쓴다.
             // 이미 설치된 앱(필드가 없으면 true 로 보고 「(전액)」 표시)이 전액 환불을 말하지 않게 항상 false
             'free_cancel' => false,
-            'can_complete' => $asArtist && in_array($b->status, self::HOLDING, true)
+            // 분쟁 접수 · 노쇼 운영 판정 중이면 판정 결과대로(complete 도 같은 기준으로 409)
+            'can_complete' => $asArtist && in_array($b->status, self::HOLDING, true) && !$caseFlags['operator_review']
                 && ($at->isPast() || config('starttoo.booking_complete_anytime', false)),
             // 시술 시각이 지난 확정 예약: 작가가 「시술 완료」를 누르기 전(자동 완료 없음)
             'awaiting_complete' => in_array($b->status, self::HOLDING, true) && $at->isPast(),
             // 작가의 확정 후 취소 가능 여부(can_artist_cancel)는 확인 건과 함께 forBooking 이 정한다 · 취소 사유
             'cancel_note' => $b->cancel_note ?? null,
-            // 직접 거래 확인 건(「시술 받았어요」 · 노쇼 신고 · 예약금 미반환 신고)과 지금 할 수 있는 것
-            ...app(BookingCases::class)->forBooking($b, $asArtist, $cases),
+            ...$caseFlags,
             'subject' => $b->subject, 'total' => (int) $b->total, 'deposit' => (int) $b->deposit, 'duration' => $b->duration,
             // 예약한 견적의 취소 · 환불 기준(기존 견적에는 없을 수 있다)
             ...$this->quoteTerms($ctx['quotes'][(int) $b->quote_id] ?? null),
