@@ -1,84 +1,63 @@
 @extends('admin.layouts.app')
 @section('title', '오늘 할 일')
 @section('content')
-
-  <div style="flex: 999 1 560px; min-width: 0; padding: 28px clamp(16px, 3vw, 40px) 48px; box-sizing: border-box; display: flex; flex-direction: column; gap: 24px">
-    <header style="display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px">
-      <div style="display: flex; flex-direction: column; gap: 6px">
-        <h1 style="margin: 0; font-size: 26px; font-weight: 900; letter-spacing: -0.5px">오늘 할 일</h1>
-        <p style="margin: 0; font-size: 14px; color: #66625B">처리를 기다리는 일과 서비스 핵심 지표를 한눈에 확인해요.</p>
-      </div>
-      <div style="display: flex; flex-wrap: wrap; gap: 8px"><span style="height: 40px; padding: 0 14px; border-radius: 10px; background: #FFFFFF; border: 1px solid #E4E0D8; font-size: 13px; font-weight: 500; display: inline-flex; align-items: center; color: #55524C">{{ $today }}</span></div>
+  {{-- 디자인 M-25 AdminToday: 오늘 지표 5칸 + 급한 순서 7묶음. 처리할 일이 없는 묶음은 접는다(숫자는 사이드바 배지와 같은 계산) --}}
+  @php
+    $dot = ['red' => '#D9442A', 'amber' => '#E0A100', 'blue' => '#3B74D4', 'gray' => '#9C978F'];
+    $pill = fn (string $bg, string $fg) => "display: inline-flex; align-items: center; height: 24px; padding: 0 9px; border-radius: 12px; font-size: 12px; font-weight: 700; white-space: nowrap; background: {$bg}; color: {$fg}";
+  @endphp
+  <div style="flex: 999 1 560px; min-width: 0; padding: 28px clamp(16px, 3vw, 40px) 48px; box-sizing: border-box; display: flex; flex-direction: column; gap: 22px">
+    <header style="display: flex; flex-direction: column; gap: 6px">
+      <h1 style="margin: 0; font-size: 26px; font-weight: 900; letter-spacing: -0.5px">오늘 할 일</h1>
+      <p style="margin: 0; font-size: 14px; color: #66625B">급한 순서로 묶었어요. 처리할 일이 없는 묶음은 접혀요.</p>
     </header>
-    <section style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); gap: 14px">
+
+    <section aria-label="오늘 지표" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px">
       @foreach ($kpis as $k)
-        <div style="background: #FFFFFF; border: 1px solid #E4E0D8; border-radius: 16px; padding: 18px 20px; display: flex; flex-direction: column; gap: 10px">
-          <span style="font-size: 13px; color: #66625B; font-weight: 500">{{ $k['label'] }}</span>
-          <strong style="font-family: Unbounded, 'Arial Black', sans-serif; font-size: 28px; font-weight: 700; letter-spacing: -1px">{{ $k['value'] }}</strong>
-          <span style="{{ $k['deltaStyle'] }}">{{ $k['delta'] }}</span>
+        <div style="background: #FFFFFF; border: 1px solid #E4E0D8; border-radius: 16px; padding: 16px; display: flex; flex-direction: column; gap: 6px">
+          <span style="font-size: 12px; color: #66625B">{{ $k['label'] }}</span>
+          <strong style="font-size: 24px; font-weight: 900">{{ $k['value'] }}</strong>
+          <span style="font-size: 12px; color: #66625B">{{ $k['sub'] }}</span>
         </div>
       @endforeach
     </section>
 
-    <section style="display: flex; flex-wrap: wrap; gap: 14px">
-      <div style="background: #FFFFFF; border: 1px solid #E4E0D8; border-radius: 16px; padding: 20px; flex: 2 1 480px; min-width: 0; display: flex; flex-direction: column; gap: 18px">
-        <div style="display: flex; justify-content: space-between; align-items: baseline">
-          <h2 style="margin: 0; font-size: 16px; font-weight: 700">일별 작품 업로드</h2>
-          <span style="font-size: 12px; color: #66625B">최근 7일</span>
+    @foreach ($groups as $g)
+      @php $open = $g['total'] > 0; @endphp
+      <section aria-label="{{ $g['title'] }}" style="background: #FFFFFF; border: 1px solid {{ $open && $g['tone'] === 'red' ? '#F2B8AA' : '#E4E0D8' }}; border-radius: 16px; padding: {{ $open ? '16px 18px' : '12px 18px' }}; display: flex; flex-direction: column; gap: 12px">
+        <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px">
+          <span aria-hidden="true" style="width: 10px; height: 10px; border-radius: 50%; background: {{ $open ? $dot[$g['tone']] : '#C9C4BB' }}"></span>
+          <h2 style="margin: 0; font-size: 16px; font-weight: 700">{{ $g['title'] }}</h2>
+          @if ($open)
+            <span style="{{ $g['tone'] === 'red' ? $pill('#FDE4DE', '#A3301A') : $pill('#ECEAE5', '#55524C') }}">{{ $g['total'] }}건</span>
+            @if ($g['due'])<span style="{{ $pill('#FDE4DE', '#A3301A') }}">{{ $g['due'] }}</span>@endif
+            @if ($g['hint'])<span style="margin-left: auto; font-size: 12px; color: #66625B">{{ $g['hint'] }}</span>@endif
+          @else
+            <span style="{{ $pill('#E3F4E9', '#1D6B3A') }}">처리할 일 없음</span>
+          @endif
         </div>
-        <div style="height: 200px; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 14px; align-items: end">
-          @foreach ($bars as $b)
-            <div style="display: flex; flex-direction: column; align-items: center; gap: 8px; height: 100%; justify-content: flex-end">
-              <span style="font-size: 12px; font-weight: 700">{{ $b['v'] }}</span>
-              <span style="{{ $b['style'] }}"></span>
-              <span style="font-size: 12px; color: #66625B">{{ $b['d'] }}</span>
-            </div>
-          @endforeach
-        </div>
-      </div>
-      <div style="background: #FFFFFF; border: 1px solid #E4E0D8; border-radius: 16px; padding: 20px; flex: 1 1 300px; min-width: 0; display: flex; flex-direction: column; gap: 6px">
-        <h2 style="margin: 0 0 8px; font-size: 16px; font-weight: 700">처리할 일</h2>
-        @forelse ($queue as $q)
-          <a href="{{ $q['href'] }}" style="min-height: 56px; display: flex; align-items: center; gap: 12px; border-bottom: 1px solid #F0EDE7">
-            <span style="flex: 1; font-size: 14px; font-weight: 500">{{ $q['label'] }}</span>
-            <span style="{{ $q['pill'] }}">{{ $q['count'] }}</span>
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#66625B" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
-          </a>
-        @empty
-          <p style="margin: 0; padding: 16px 0; font-size: 14px; color: #66625B">지금 처리할 일이 없어요.</p>
-        @endforelse
-        {{-- 0건 항목은 접어 둔다 --}}
-        @if ($empty)
-          <details style="margin-top: 6px">
-            <summary style="cursor: pointer; padding: 10px 0; font-size: 13px; color: #66625B">처리할 것 없음 {{ count($empty) }}개</summary>
-            @foreach ($empty as $q)
-              <a href="{{ $q['href'] }}" style="height: 40px; display: flex; align-items: center; gap: 12px; border-bottom: 1px solid #F0EDE7; color: #66625B">
-                <span style="flex: 1; font-size: 13px">{{ $q['label'] }}</span>
-                <span style="font-size: 12px">{{ $q['count'] }}</span>
+        @if ($open)
+          <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 8px">
+            @foreach ($g['rows'] as $r)
+              <a href="{{ $r['href'] }}" style="min-height: 64px; padding: 12px 14px; border-radius: 12px; border: 1px solid #ECE8E1; background: #FBFAF8; display: flex; align-items: center; gap: 12px">
+                <span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px">
+                  <span style="font-size: 14px; font-weight: 700">{{ $r['label'] }}</span>
+                  @if ($r['sub'])<span style="font-size: 12px; color: #66625B">{{ $r['sub'] }}</span>@endif
+                  @if ($r['chips'])
+                    <span style="display: flex; flex-wrap: wrap; gap: 4px">
+                      @foreach ($r['chips'] as $c)
+                        <span style="height: 22px; padding: 0 8px; border-radius: 11px; background: #F4F2EE; font-size: 11px; font-weight: 700; color: #55524C; display: inline-flex; align-items: center">{{ $c }}</span>
+                      @endforeach
+                    </span>
+                  @endif
+                </span>
+                <strong style="font-size: 20px; font-weight: 900; color: {{ $g['tone'] === 'red' ? '#A3301A' : '#141413' }}">{{ $r['count'] }}</strong>
               </a>
             @endforeach
-          </details>
+          </div>
         @endif
-      </div>
-    </section>
-
-    <section style="background: #FFFFFF; border: 1px solid #E4E0D8; border-radius: 16px; overflow: hidden">
-      <div style="padding: 18px 20px; display: flex; justify-content: space-between; align-items: baseline">
-        <h2 style="margin: 0; font-size: 16px; font-weight: 700">최근 운영 활동</h2>
-        <a href="{{ route('admin.settings') }}" style="font-size: 13px; color: #66625B">감사 로그 전체</a>
-      </div>
-      <div style="overflow-x: auto">
-        <table style="width: 100%; min-width: 760px; border-collapse: collapse">
-          <thead><tr><th style="text-align: left; padding: 12px 16px; font-size: 12px; color: #66625B; border-bottom: 1px solid #E4E0D8; white-space: nowrap">시간</th><th style="text-align: left; padding: 12px 16px; font-size: 12px; color: #66625B; border-bottom: 1px solid #E4E0D8; white-space: nowrap">관리자</th><th style="text-align: left; padding: 12px 16px; font-size: 12px; color: #66625B; border-bottom: 1px solid #E4E0D8; white-space: nowrap">작업</th><th style="text-align: left; padding: 12px 16px; font-size: 12px; color: #66625B; border-bottom: 1px solid #E4E0D8; white-space: nowrap">대상</th></tr></thead>
-          <tbody>
-            @forelse ($logs as $l)
-              <tr><td style="padding: 14px 16px; font-size: 14px; border-bottom: 1px solid #F0EDE7; white-space: nowrap; color: #66625B">{{ $l['t'] }}</td><td style="padding: 14px 16px; font-size: 14px; border-bottom: 1px solid #F0EDE7; white-space: nowrap">{{ $l['who'] }}</td><td style="padding: 14px 16px; font-size: 14px; border-bottom: 1px solid #F0EDE7; white-space: nowrap; font-weight: 700">{{ $l['what'] }}</td><td style="padding: 14px 16px; font-size: 14px; border-bottom: 1px solid #F0EDE7; white-space: nowrap">{{ $l['target'] }}</td></tr>
-            @empty
-              <tr><td colspan="4" style="padding: 24px 16px; font-size: 14px; color: #66625B; text-align: center">아직 운영 활동 기록이 없어요.</td></tr>
-            @endforelse
-          </tbody>
-        </table>
-      </div>
-    </section>
+      </section>
+    @endforeach
+    @includeIf('admin.partials.terms', ['screen' => 'dashboard'])
   </div>
 @endsection

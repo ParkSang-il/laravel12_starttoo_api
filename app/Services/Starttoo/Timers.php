@@ -188,7 +188,8 @@ class Timers
     private function handleArtistRevoke(object $timer, array $payload): void
     {
         app(ArtistApplications::class)->executeRevoke((int) $timer->subject_id);
-        \Illuminate\Support\Facades\Cache::forget('starttoo:admin:dashboard');
+        // 처리 대기 숫자는 배지 계산 하나(오늘 할 일과 같은 숫자)
+        \App\Support\AdminUi::forgetBadges();
     }
 
     private function handleSelfTest(object $timer, array $payload): void

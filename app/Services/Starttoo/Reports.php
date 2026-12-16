@@ -226,15 +226,18 @@ class Reports
         ];
     }
 
-    /** 공개 HTTP 엔드포인트 없이 서버 운영 명령에서만 호출한다. */
-    public function moderate(int $id, string $action, string $operator, string $reason): array
+    /**
+     * 공개 HTTP 엔드포인트 없이 서버 운영 명령 · 운영 콘솔에서만 호출한다.
+     * $notify = false 면 신고자 결과 알림(report_result)을 보내지 않는다(콘솔 신고함 「신고자에게 결과 알림」 끔). 문구는 그대로.
+     */
+    public function moderate(int $id, string $action, string $operator, string $reason, bool $notify = true): array
     {
         if (Validator::make(compact('id', 'action', 'operator', 'reason'), [
             'id' => ['required', 'integer', 'min:1'], 'action' => ['required', Rule::in(['hide', 'release', 'dismiss'])],
             'operator' => ['required', 'string', 'max:100', 'regex:/^[\p{L}\p{N}_.@-]+$/u'], 'reason' => ['required', 'string', 'max:1000'],
         ])->fails() || trim($reason) === '') throw new \InvalidArgumentException('처리 동작, 작업자 식별자와 사유를 확인해주세요.');
         $db = app(ProjectDatabase::class)->database();
-        return $db->transaction(function () use ($db, $id, $action, $operator, $reason) {
+        return $db->transaction(function () use ($db, $id, $action, $operator, $reason, $notify) {
             $record = $db->table('starttoo_reports')->where('id', $id)->first();
             if (!$record) throw new \InvalidArgumentException('신고를 찾을 수 없습니다.');
             // 앱 변경 작업과 회원 -> 작품 -> 신고 순서로 잠금을 맞춘다.
@@ -242,7 +245,8 @@ class Reports
             $table = self::table($record->target_type);
             // 대화 전체 신고는 가릴 대상이 없다: 처리(resolved)·기각만 기록하고, 조치는 메시지·회원 단위로 한다.
             // 결제 예약 신고도 같다(판정은 예약 · 정산 쪽 조치로, 신고는 처리 · 기각만 기록 → 정산 보류가 풀린다)
-            $conversation = in_array($record->target_type, ['consultation', 'reservation'], true);
+            // 오픈견적 요청 · 견적은 moderation_hidden 칸이 없다: 숨김은 OpenRequests::moderate(hidden_at · 알림)가 하고 여기서는 신고만 기록한다
+            $conversation = in_array($record->target_type, ['consultation', 'reservation', 'open_request', 'open_quote'], true);
             $target = $db->table($table)->where('id', $record->target_id)->lockForUpdate()->first();
             $report = $db->table('starttoo_reports')->where('id', $id)->lockForUpdate()->first();
             if (!$target) throw new \InvalidArgumentException('대상을 찾을 수 없습니다.');
@@ -264,7 +268,7 @@ class Reports
                 'target_type' => $record->target_type, 'target_id' => $record->target_id, 'action' => $action, 'reason' => trim($reason),
                 'changes' => json_encode(['moderation_hidden' => [$before, $hidden], 'status' => [$report->status, $status]], JSON_THROW_ON_ERROR)]);
             // 신고한 회원에게 처리 결과 알림(검토 중 → 처리 완료 · 검토 완료로 처음 바뀔 때 한 번). 상대 정보는 담지 않는다.
-            if ($report->status === 'pending') {
+            if ($report->status === 'pending' && $notify) {
                 app(Notifications::class)->notice((int) $report->reporter_id, 'report_result', 'report', (string) $id, $status);
             }
             return ['report_id' => $id, 'status' => $status, 'moderation_hidden' => $hidden];

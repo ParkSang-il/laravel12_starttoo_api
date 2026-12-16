@@ -11,7 +11,7 @@
     <header style="display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px">
       <div style="display: flex; flex-direction: column; gap: 6px">
         <h1 style="margin: 0; font-size: 26px; font-weight: 900; letter-spacing: -0.5px">오픈견적</h1>
-        <p style="margin: 0; font-size: 14px; color: #66625B">고객이 올린 오픈견적과 작가가 보낸 견적을 보고, 신고 · 커버업 판정 · 숨김을 처리해요.</p>
+        <p style="margin: 0; font-size: 14px; color: #66625B">고객이 올린 오픈견적과 작가가 보낸 견적을 보고, 커버업 판정 · 숨김 · 마감을 처리해요. 신고는 신고함에서 처리해요.</p>
       </div>
       <div style="display: flex; flex-wrap: wrap; gap: 8px">
         <a href="{{ \App\Support\AdminUi::url(['days' => $days === 7 ? 30 : null]) }}" class="btn-a" style="{{ $btn }}; border: 1px solid #D9D4CB; background: #FFFFFF; color: #141413">최근 {{ $days }}일 ▾</a>
@@ -48,7 +48,7 @@
               @forelse ($rows as $r)
                 <tr style="{{ $r['rowStyle'] }}">
                   <td style="{{ $td }}; color: #66625B">{{ $r['date'] }}</td>
-                  <td style="{{ $td }}; font-size: 14px"><a href="{{ $r['href'] }}" class="btn-a" style="padding: 0; border: 0; background: none; font-size: 14px; font-weight: 700; color: #141413; text-align: left">{{ $r['title'] }}</a>@if ($r['report']) <span style="{{ \App\Support\AdminUi::pill('red') }}">{{ $r['report'] }}</span>@endif @if ($r['urgent']) <span style="{{ $r['urgentPill'] }}">{{ $r['urgent'] }}</span>@endif</td>
+                  <td style="{{ $td }}; font-size: 14px"><a href="{{ $r['href'] }}" class="btn-a" style="padding: 0; border: 0; background: none; font-size: 14px; font-weight: 700; color: #141413; text-align: left">{{ $r['title'] }}</a>@if ($r['report']) <a href="{{ $r['report']['href'] }}" style="height: 26px; padding: 0 10px; border-radius: 13px; background: #FDE4DE; color: #A3301A; font-size: 12px; font-weight: 700; display: inline-flex; align-items: center; text-decoration: none">{{ $r['report']['label'] }}</a>@endif @if ($r['urgent']) <span style="{{ $r['urgentPill'] }}">{{ $r['urgent'] }}</span>@endif</td>
                   <td style="{{ $td }}">{{ $r['region'] }}</td>
                   <td style="{{ $td }}">{{ $r['customer'] }}</td>
                   <td style="{{ $td }}">{{ $r['quotes'] }}</td>
@@ -74,7 +74,7 @@
           <dt style="color: #66625B">고객</dt><dd style="margin: 0">@if ($sel['customerHref'])<a href="{{ $sel['customerHref'] }}" style="color: #141413; text-decoration: underline">{{ $sel['customer'] }}</a>@else{{ $sel['customer'] }} <span style="color: #66625B">(원문 보기는 사유 입력)</span>@endif</dd>
           <dt style="color: #66625B">기간</dt><dd style="margin: 0">{{ $sel['period'] }}</dd>
           @if ($sel['cover'])<dt style="color: #66625B">커버업 판정</dt><dd style="margin: 0">{{ $sel['cover'] }}</dd>@endif
-          <dt style="color: #66625B">신고</dt><dd style="margin: 0; color: {{ $sel['reportColor'] }}">{{ $sel['report'] }}@if ($sel['reportsHref']) · <a href="{{ $sel['reportsHref'] }}" style="color: #A3301A; text-decoration: underline">신고 목록</a>@endif</dd>
+          <dt style="color: #66625B">신고</dt><dd style="margin: 0">@if ($sel['report'])<a href="{{ $sel['report']['href'] }}" style="height: 30px; padding: 0 12px; border-radius: 15px; background: #FDE4DE; color: #A3301A; font-size: 12px; font-weight: 700; display: inline-flex; align-items: center; text-decoration: none">{{ $sel['report']['label'] }}</a>@else<span style="color: #66625B">없음</span>@endif</dd>
           @if ($sel['hiddenReason'])<dt style="color: #66625B">숨김 사유</dt><dd style="margin: 0">{{ $sel['hiddenReason'] }}</dd>@endif
         </dl>
 

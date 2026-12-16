@@ -11,104 +11,86 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 
 /**
- * 결제를 끈 동안의 직접 거래 예약(starttoo_bookings) 운영(2026-12-15 요청 7). 메뉴 이름 「예약」(2026-12-16).
- * - 「오늘 처리할 일」: 노쇼 판정(소명 들어옴) · 시술 완료 확인(작가 이의 · 「시술 받았어요」 7일 무응답) · 예약금 미반환 신고
- * - 예약 상세: 견적의 예약금 · 받는 방법 · 취소 기준, 「시술 받았어요」 기록, 노쇼 신고 · 소명, 작가 취소 사유 · 90일 작가 취소 수, 고객 1년 노쇼 수
+ * 결제를 끈 동안의 직접 거래 예약(starttoo_bookings) 목록 「예약」(관리자 개편 2단계 · 디자인 M-29).
+ * - 상태 칩(?st=) · 검색(?q= 예약 # · 회원 # · 상점 이름) · 회원 필터(?member=, 회원 상세에서)
+ * - 예약 상세(?sel=): 견적의 예약금 · 받는 방법 · 취소 기준, 90일 작가 취소 수, 고객 1년 노쇼 수, 확인 건 링크, 운영 취소
+ * - 노쇼 판정 · 시술 완료 확인 · 예약금 반환은 「예약 확인 건」(AdminBookingChecksController), 판정 POST(decide)는 이 컨트롤러에 그대로 둔다
+ * - 예약 제한 · 작가 취소 누적 처리(restrict · restrictDecide · restrictLift · artistCancel)는 「제재 현황」 화면이 같은 라우트를 쓴다
  */
 class AdminDirectBookingsController extends AdminBaseController
 {
-    private const TABS = ['오늘 처리할 일', '시술 완료 대기', '확정', '취소 · 노쇼', '전체'];
+    /** 상태 칩(디자인 순서) */
+    private const STATES = ['전체', '확정 대기', '확정', '변경 요청', '시술 완료 대기', '시술 완료', '취소', '거절', '요청 만료', '노쇼'];
     /** 직접 거래 예약 상태 라벨 · 색(회원 상세 「최근 예약」도 같은 기준으로 쓴다) */
-    public const STATUS = ['pending' => ['확정 대기', 'amber'], 'confirmed' => ['확정', 'blue'], 'change_requested' => ['변경 요청', 'amber'],
+    public const STATUS = ['pending' => ['확정 대기', 'amber'], 'confirmed' => ['확정', 'green'], 'change_requested' => ['변경 요청', 'amber'],
         'completed' => ['시술 완료', 'green'], 'cancelled' => ['취소', 'gray'], 'rejected' => ['거절', 'gray'], 'expired' => ['요청 만료', 'gray'], 'no_show' => ['노쇼', 'red']];
-    private const DECIDABLE = ['done_claim' => ['escalated'], 'noshow' => ['review'], 'deposit' => ['pending', 'requested']];
-    private const VERDICTS = [
-        'done_claim' => ['complete' => '완료 처리', 'reject' => '기각'],
-        'noshow' => ['accept' => '노쇼 인정', 'reject' => '기각(집계 제외)'],
-        'deposit' => ['request' => '작가에게 반환 요청', 'returned' => '반환 확인 · 종결', 'unreturned' => '미반환 · 작가 제재(경고)', 'reject' => '기각'],
-    ];
-    // 콘솔 용어(2026-12-16): BookingCases 라벨은 앱 API 응답에도 나가므로 콘솔 화면에서만 덮어쓴다
-    private const CASE_KIND_LABEL = ['done_claim' => '시술 완료 확인', 'noshow' => '노쇼 판정'];
-    private const CASE_STATUS_LABEL = ['escalated' => '판정 대기', 'review' => '판정 대기', 'pending' => '판정 대기'];
+
+    /** 화면 상태: 시술 시각이 지난 확정 예약은 「시술 완료 대기」(칩 필터와 같은 기준) */
+    private static function state(object $b): array
+    {
+        if ($b->status === 'confirmed' && Carbon::parse($b->starts_at)->isPast()) return ['시술 완료 대기', 'blue'];
+        return self::STATUS[$b->status] ?? [$b->status, 'gray'];
+    }
 
     public function index(Request $request)
     {
-        // 회원 필터(회원 상세 「예약」에서): 고객이나 작가로 그 회원이 낀 예약만. 탭을 안 고르고 왔으면 「전체」
+        // 회원 필터(회원 상세 「예약」에서): 고객이나 작가로 그 회원이 낀 예약만
         $member = ctype_digit((string) $request->query('member', '')) ? (int) $request->query('member') : null;
-        $tab = in_array($request->query('tab'), self::TABS, true) ? $request->query('tab') : ($member ? '전체' : '오늘 처리할 일');
+        // 상태 칩(?st=). 예전 ?tab= 링크(대시보드 · 회원 상세 · 오픈견적)도 받는다: 칩에 있는 이름이면 그 칩, 아니면 「전체」
+        $st = $request->query('st', $request->query('tab'));
+        $st = is_string($st) && in_array($st, self::STATES, true) ? $st : '전체';
+        $term = mb_substr(trim((string) $request->query('q', '')), 0, 40);
         $db = $this->db();
-        $q = $db->table('starttoo_bookings as b')->leftJoin('starttoo_users as c', 'c.id', '=', 'b.customer_id')->leftJoin('starttoo_users as a', 'a.id', '=', 'b.artist_id');
+        $q = $db->table('starttoo_bookings as b')->leftJoin('starttoo_shops as s', 's.user_id', '=', 'b.artist_id');
         if ($member) $q->where(fn ($w) => $w->where('b.customer_id', $member)->orWhere('b.artist_id', $member));
-        $openCase = fn ($w) => $w->selectRaw('1')->from('starttoo_booking_cases as k')->whereColumn('k.booking_id', 'b.id')
-            ->where(fn ($s) => $s->where(fn ($x) => $x->where('k.kind', 'noshow')->where('k.status', 'review'))
-                ->orWhere(fn ($x) => $x->where('k.kind', 'done_claim')->where('k.status', 'escalated'))
-                ->orWhere(fn ($x) => $x->where('k.kind', 'deposit')->whereIn('k.status', ['pending', 'requested'])
-                    ->whereRaw(app(BookingCases::class)->depositEnabled() ? '1 = 1' : '1 = 0')));
-        match ($tab) {
-            '오늘 처리할 일' => $q->whereExists($openCase),
-            '시술 완료 대기' => $q->whereIn('b.status', Bookings::HOLDING)->where('b.starts_at', '<', now()),
-            '확정' => $q->whereIn('b.status', Bookings::HOLDING)->where('b.starts_at', '>=', now()),
-            '취소 · 노쇼' => $q->whereIn('b.status', ['cancelled', 'no_show']),
+        if ($term !== '') {
+            // 「34」 · 「#34」 · 「예약 #34」 · 「B-34」는 예약 번호, 「회원 #12」 · 「U-12」는 그 회원(고객 · 작가)의 예약, 나머지는 상점 이름
+            $bookingId = Ui::parseId($term, 'B');
+            $userId = Ui::parseId($term, 'U');
+            if ($bookingId !== null) $q->where('b.id', $bookingId);
+            elseif ($userId !== null) $q->where(fn ($w) => $w->where('b.customer_id', $userId)->orWhere('b.artist_id', $userId));
+            else {
+                $like = '%' . addcslashes($term, '%_\\') . '%';
+                $q->where(fn ($w) => $w->where('s.studio_name', 'like', $like)->orWhere('s.activity_name', 'like', $like));
+            }
+        }
+        $now = now();
+        match ($st) {
+            '확정 대기' => $q->where('b.status', 'pending'),
+            '확정' => $q->where('b.status', 'confirmed')->where('b.starts_at', '>=', $now),
+            '변경 요청' => $q->where('b.status', 'change_requested'),
+            '시술 완료 대기' => $q->where('b.status', 'confirmed')->where('b.starts_at', '<', $now),
+            '시술 완료' => $q->where('b.status', 'completed'),
+            '취소' => $q->where('b.status', 'cancelled'),
+            '거절' => $q->where('b.status', 'rejected'),
+            '요청 만료' => $q->where('b.status', 'expired'),
+            '노쇼' => $q->where('b.status', 'no_show'),
             default => null,
         };
-        $page = max(1, (int) $request->query('page', 1));
-        $rows = $q->orderByDesc('b.updated_at')->offset(($page - 1) * 30)->limit(31)->get(['b.*', 'c.nickname as customer', 'a.nickname as artist']);
+        $page = $this->page($request);
+        $rows = $q->orderByDesc('b.id')->offset(($page - 1) * self::PER_PAGE)->limit(self::PER_PAGE + 1)
+            ->get(['b.id', 'b.status', 'b.starts_at', 'b.subject', 'b.customer_id', 'b.artist_id', 's.studio_name', 's.activity_name']);
+        $more = $rows->count() > self::PER_PAGE;
+        $rows = $rows->take(self::PER_PAGE);
+        // 「확인 건」 칸: 이 페이지 예약의 끝나지 않은 확인 건을 한 번에(결제를 끈 동안 예약금 건은 빼고)
+        $openCases = $rows->isEmpty() ? collect() : $db->table('starttoo_booking_cases')->whereIn('booking_id', $rows->pluck('id')->all())
+            ->whereIn('status', AdminBookingChecksController::OPEN)->when(!Ui::paymentsOn(), fn ($w) => $w->where('kind', '<>', 'deposit'))
+            ->orderBy('id')->get(['id', 'booking_id', 'kind'])->keyBy('booking_id');
         $selId = (int) $request->query('sel', $rows->first()->id ?? 0);
-        $counts = app(BookingCases::class)->queueCounts();
-        $list = $rows->take(30)->map(function ($b) use ($selId) {
-            $s = self::STATUS[$b->status] ?? [$b->status, 'gray'];
-            if (in_array($b->status, Bookings::HOLDING, true) && Carbon::parse($b->starts_at)->isPast()) $s = ['시술 완료 대기', 'amber'];
-            return ['id' => Ui::ref('B', $b->id), 'when' => Ui::date($b->starts_at, 'm.d H:i'), 'subject' => $b->subject,
-                'customer' => Ui::maskName($b->customer), 'artist' => $b->artist ?? '-', 'total' => Ui::won((int) $b->total), 'deposit' => Ui::won((int) $b->deposit),
-                'state' => $s[0], 'pill' => Ui::pill($s[1]), 'href' => Ui::url(['sel' => $b->id]),
-                'rowStyle' => (int) $b->id === $selId ? 'background: #F4F2EE' : 'background: #FFFFFF'];
+        $list = $rows->map(function ($b) use ($selId, $openCases) {
+            [$label, $color] = self::state($b);
+            $case = $openCases->get($b->id);
+            return ['id' => Ui::ref('B', $b->id), 'href' => Ui::url(['sel' => $b->id]), 'work' => $b->subject,
+                'artist' => Ui::ref('U', $b->artist_id), 'shop' => $b->studio_name ?: ($b->activity_name ?: '-'), 'customer' => Ui::ref('U', $b->customer_id),
+                'when' => Ui::date($b->starts_at, 'm.d H:i'), 'state' => $label, 'pill' => Ui::pill($color),
+                'check' => $case ? '확인 #' . $case->id : null, 'checkHref' => $case ? AdminBookingChecksController::caseUrl((int) $case->id, $case->kind) : null,
+                'rowStyle' => Ui::rowBg((int) $b->id === $selId)];
         })->values()->all();
-        // 작가 제22조 작가 취소 누적 큐(D9): 운영자가 경고 · 노출 제한을 적용
-        $nicks = [];
-        $cancelQueue = app(BookingCases::class)->artistCancelQueue();
-        if ($cancelQueue) $nicks = $db->table('starttoo_users')->whereIn('id', array_column($cancelQueue, 'artist_id'))->pluck('nickname', 'id');
-        $cancelQueue = array_map(fn ($c) => $c + ['artist' => ($nicks[$c['artist_id']] ?? '-') . ' (' . Ui::ref('U', $c['artist_id']) . ')',
-            'href' => Ui::memberUrl($c['artist_id']), 'action' => route('admin.direct-bookings.artist-cancel', $c['artist_id']),
-            'label' => $c['level'] === 'limit' ? '노출 제한 대상' : '경고 대상'], $cancelQueue);
-        // 노쇼 예약 제한 후보(R1, 자동 적용 없음) · 적용 예정(S1 소명 대기 → 확정 · 철회) · 지금 걸린 제한
-        $cases = app(BookingCases::class);
-        $restrictQueue = $cases->noShowRestrictionQueue();
-        $planned = $cases->plannedRestrictions();
-        $active = $cases->activeRestrictions();
-        $liftCandidates = array_flip($cases->liftCandidates());
-        $ids = [...array_column($restrictQueue, 'customer_id'), ...array_column($planned, 'customer_id'), ...array_column($active, 'customer_id')];
-        $names = $ids ? $db->table('starttoo_users')->whereIn('id', $ids)->pluck('nickname', 'id') : collect();
-        $who = fn (int $id) => ($names[$id] ?? '-') . ' (' . Ui::ref('U', $id) . ')';
-        $what = fn (array $r) => $r['kind'] === 'exposure' ? '작가 노출 제한(작가 취소 ' . $r['count'] . '건)' : "예약 제한 {$r['days']}일(노쇼 {$r['count']}회)";
-        // 소명: 예정 알림 뒤 대상이 남긴 1:1 문의(한 번에 읽는다)
-        $appeals = collect();
-        if ($planned) {
-            $since = min(array_column($planned, 'created_at'));
-            $appeals = $db->table('starttoo_inquiries as i')->whereIn('i.user_id', array_column($planned, 'customer_id'))->where('i.created_at', '>=', $since)
-                ->orderBy('i.id')->get(['i.id', 'i.user_id', 'i.title', 'i.created_at'])->groupBy('user_id');
-            $firstBodies = $appeals->flatten()->isEmpty() ? collect() : $db->table('starttoo_inquiry_messages')->whereIn('inquiry_id', $appeals->flatten()->pluck('id'))
-                ->where('author', 'user')->orderBy('id')->get(['inquiry_id', 'body'])->unique('inquiry_id')->pluck('body', 'inquiry_id');
-        }
-        $restrictQueue = array_map(fn ($r) => $r + ['customer' => $who($r['customer_id']), 'href' => Ui::memberUrl($r['customer_id']),
-            'action' => route('admin.direct-bookings.restrict', $r['customer_id']), 'lastAt' => Ui::date($r['last_at'], 'm.d')], $restrictQueue);
-        $planned = array_map(fn ($r) => $r + ['customer' => $who($r['customer_id']), 'href' => Ui::memberUrl($r['customer_id']), 'what' => $what($r),
-            // 제재 단계 이름(2026-12-16): 소명 기한 전은 「적용 예정」, 기한이 지나면 「확정 대기」
-            'state' => $r['appeal_open'] ? '적용 예정 · 소명 대기 · ' . Ui::date($r['appeal_until'], 'm.d H:i') . '까지' : '확정 대기 · 소명 기한 지남',
-            'action' => route('admin.direct-bookings.restrict-decide', $r['id']),
-            'appeals' => collect($appeals->get($r['customer_id'], []))->filter(fn ($i) => $i->created_at >= $r['created_at'])
-                ->map(fn ($i) => ['title' => $i->title, 'at' => Ui::date($i->created_at, 'm.d H:i'),
-                    'body' => mb_strimwidth((string) ($firstBodies[$i->id] ?? ''), 0, 300, '…'),
-                    'href' => route('admin.inquiries', ['tab' => '전체', 'user' => $r['customer_id'], 'sel' => $i->id])])->values()->all()], $planned);
-        $active = array_map(fn ($r) => $r + ['customer' => $who($r['customer_id']), 'href' => Ui::memberUrl($r['customer_id']), 'what' => $what($r),
-            'liftCandidate' => isset($liftCandidates[$r['id']]),
-            'action' => route('admin.direct-bookings.restrict-lift', $r['id']), 'untilLabel' => $r['until'] ? Ui::date($r['until'], 'Y.m.d H:i') : '해제할 때까지'], $active);
-        $planned = array_map(fn ($r) => $r + ['liftCandidate' => isset($liftCandidates[$r['id']])], $planned);
         return view('admin.direct-bookings', [
-            'restrictQueue' => $restrictQueue, 'plannedRestrictions' => $planned, 'activeRestrictions' => $active, 'depositOn' => $cases->depositEnabled(),
-            'cancelQueue' => $cancelQueue,
-            'tabs' => Ui::tabs(self::TABS, $tab), 'rows' => $list, 'counts' => $counts, 'sel' => $selId ? $this->detail($selId) : null,
+            'states' => Ui::chips(self::STATES, $st, 'st', ['sel', 'page', 'tab']), 'st' => $st, 'q' => $term,
+            'rows' => $list, 'sel' => $selId ? $this->detail($selId) : null,
             'canDecide' => $this->can($request, 'case.decide'), 'member' => $member,
-            'pages' => Ui::pages($page, $rows->count() > 30, $page + ($rows->count() > 30 ? 1 : 0)),
+            'pages' => Ui::pages($page, $more, $page + ($more ? 1 : 0)),
         ]);
     }
 
@@ -116,12 +98,14 @@ class AdminDirectBookingsController extends AdminBaseController
     {
         $db = $this->db();
         $b = $db->table('starttoo_bookings as b')->leftJoin('starttoo_users as c', 'c.id', '=', 'b.customer_id')->leftJoin('starttoo_users as a', 'a.id', '=', 'b.artist_id')
-            ->where('b.id', $id)->first(['b.*', 'c.nickname as customer', 'a.nickname as artist']);
+            ->leftJoin('starttoo_shops as s', 's.user_id', '=', 'b.artist_id')
+            ->where('b.id', $id)->first(['b.*', 'c.nickname as customer', 'a.nickname as artist', 's.studio_name', 's.activity_name']);
         if (!$b) return null;
         $quote = $db->table('starttoo_quotes')->where('id', $b->quote_id)->first(['deposit', 'deposit_method', 'deposit_method_note', 'cancel_terms', 'total']);
         $cases = app(BookingCases::class);
-        $s = self::STATUS[$b->status] ?? [$b->status, 'gray'];
+        $s = self::state($b);
         return ['id' => Ui::ref('B', $b->id), 'rawId' => (int) $b->id, 'subject' => $b->subject, 'state' => $s[0], 'pill' => Ui::pill($s[1]),
+            'shop' => $b->studio_name ?: ($b->activity_name ?: '-'),
             'customer' => ($b->customer ?? '-') . ' (' . Ui::ref('U', $b->customer_id) . ')', 'customerHref' => Ui::memberUrl((int) $b->customer_id),
             'artist' => ($b->artist ?? '-') . ' (' . Ui::ref('U', $b->artist_id) . ')', 'artistHref' => Ui::memberUrl((int) $b->artist_id),
             'when' => Ui::date($b->starts_at, 'Y.m.d H:i'), 'total' => Ui::won((int) $b->total), 'deposit' => Ui::won((int) ($quote->deposit ?? $b->deposit)),
@@ -135,30 +119,48 @@ class AdminDirectBookingsController extends AdminBaseController
             'customerNoShows' => $cases->customerNoShowCount((int) $b->customer_id) . '회(최근 1년, 인정만)',
             'chatHref' => \Illuminate\Support\Facades\Route::has('admin.chats') ? route('admin.chats', ['sel' => $b->consultation_id]) : null,
             'restrictedUntil' => ($u = $cases->noShowRestrictedUntil((int) $b->customer_id)) ? Ui::date($u, 'Y.m.d H:i') . '까지 예약 제한 중' : null,
-            // 결제를 끈 동안 예약금 건은 보이지 않는다(R2)
-            'cases' => $db->table('starttoo_booking_cases')->where('booking_id', $id)->when(!$cases->depositEnabled(), fn ($q) => $q->where('kind', '<>', 'deposit'))
-                ->orderBy('id')->get()->map(fn ($c) => array_filter([
-                    // 콘솔 용어로 덮어쓴 종류 · 상태 이름(앱 API 라벨은 그대로, 없으면 view() 라벨)
-                    'kind_label' => self::CASE_KIND_LABEL[$c->kind] ?? null, 'status_label' => self::CASE_STATUS_LABEL[$c->status] ?? null,
-                ]) + $cases->view($c) + [
-                // 판정은 운영 차례일 때만: 시술 완료 확인은 판정 대기(escalated: 작가 이의 · 7일 무응답, 기한 없음), 노쇼는 소명이 들어온 뒤(review), 예약금은 접수 · 반환 요청 중
-                'verdicts' => in_array($c->status, self::DECIDABLE[$c->kind] ?? [], true) ? (self::VERDICTS[$c->kind] ?? []) : [],
-                'action' => route('admin.direct-bookings.decide', $c->id), 'at' => Ui::date($c->created_at, 'm.d H:i'),
-                'due' => $c->due_at ? Ui::date($c->due_at, 'm.d H:i') : null])->all()];
+            // 확인 건은 「예약 확인 건」에서 판정한다: 여기서는 번호 · 종류 · 상태와 그 건으로 가는 링크만(결제를 끈 동안 예약금 건은 빼고, R2)
+            'cases' => $db->table('starttoo_booking_cases')->where('booking_id', $id)->when(!Ui::paymentsOn(), fn ($q) => $q->where('kind', '<>', 'deposit'))
+                ->orderBy('id')->get(['id', 'kind', 'status', 'created_at'])->map(function ($c) {
+                    [$label, $color] = AdminBookingChecksController::stateOf($c->status);
+                    return ['id' => '확인 #' . $c->id, 'type' => array_search($c->kind, AdminBookingChecksController::TABS, true) ?: $c->kind,
+                        'state' => $label, 'pill' => Ui::pill($color), 'at' => Ui::date($c->created_at, 'm.d H:i'),
+                        'href' => AdminBookingChecksController::caseUrl((int) $c->id, $c->kind)];
+                })->all()];
     }
 
+    /**
+     * 확인 건 판정(「예약 확인 건」 상세의 두 버튼). 처리 뒤 같은 탭 · 상태 · 페이지의 그 건으로 돌아간다.
+     * 화면을 연 때의 상태(expect)와 지금 상태가 다르면 거절한다(다른 운영자 처리 · 소명 접수 · 기한 경과).
+     * 판정은 운영 차례(DECIDABLE)일 때만, 실제 전이는 BookingCases::decide 가 건 행을 잠그고 다시 확인한다.
+     */
     public function decide(Request $request, int $id): RedirectResponse
     {
         $this->need($request, 'case.decide');
-        $data = $request->validate(['verdict' => ['required', 'string', 'max:20'], 'memo' => ['required', 'string', 'max:500']]);
+        $data = $request->validate(['verdict' => ['required', 'string', 'max:20'], 'memo' => ['required', 'string', 'max:500'],
+            'expect' => ['required', 'string', 'max:12'], 'tab' => ['nullable', 'string', 'max:20'], 'st' => ['nullable', 'string', 'max:20'],
+            'page' => ['nullable', 'integer', 'min:1']]);
+        $back = redirect()->route('admin.booking-checks', array_filter(['tab' => $data['tab'] ?? null, 'st' => $data['st'] ?? null,
+            'page' => $data['page'] ?? null, 'sel' => $id], fn ($v) => $v !== null && $v !== ''));
+        $c = $this->db()->table('starttoo_booking_cases')->where('id', $id)->first(['kind', 'status']);
+        $error = match (true) {
+            !$c => '확인 건을 찾을 수 없어요.',
+            $c->status !== $data['expect'] => '그사이 상태가 바뀌었어요(다른 운영자 처리 · 소명 접수 · 기한 경과). 화면을 다시 확인해주세요.',
+            $c->kind === 'deposit' && !Ui::paymentsOn() => '예약금 반환은 결제를 켜면 쓸 수 있어요.',
+            !in_array($c->status, AdminBookingChecksController::DECIDABLE[$c->kind] ?? [], true) => '지금은 판정할 차례가 아니에요.',
+            !isset(AdminBookingChecksController::VERDICTS[$c->kind][$data['verdict']]) => '판정을 확인해주세요.',
+            default => null,
+        };
+        if ($error !== null) return $back->withErrors(['verdict' => $error]);
         try {
             app(BookingCases::class)->decide($id, $data['verdict'], trim($data['memo']), (int) $this->admin($request)->id);
         } catch (\InvalidArgumentException $e) {
-            return back()->withErrors(['verdict' => $e->getMessage()]);
+            return $back->withErrors(['verdict' => $e->getMessage()]);
         }
-        $this->audit($request, '제재', '직접 거래 확인 건 판정 · ' . $data['verdict'] . ' · ' . trim($data['memo']), "booking_case_{$id}");
+        $label = AdminBookingChecksController::VERDICTS[$c->kind][$data['verdict']];
+        $this->audit($request, '제재', '직접 거래 확인 건 판정 · ' . $label . ' · ' . trim($data['memo']), "booking_case_{$id}");
         Ui::forgetBadges();
-        return back()->with('status', '처리했어요.');
+        return $back->with('status', $label . ' 처리했어요.');
     }
 
     /** 노쇼 예약 제한 「적용 예정」(30 · 90일, 소명 기간 뒤 확정) 또는 「적용 안 함」(0) — R1 · S1 */

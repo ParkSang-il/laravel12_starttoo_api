@@ -327,7 +327,6 @@ class AdminCommentsController extends AdminBaseController
 
         $what = ['hide' => '댓글 숨김', 'show' => '댓글 복구', 'delete' => '댓글 삭제'][$data['action']];
         if ($changed) {
-            Cache::forget('starttoo:admin:dashboard');
             Cache::forget('starttoo:admin:comment-stats');
             Ui::forgetBadges();
             $this->audit($request, '콘텐츠', $what, mb_strimwidth(implode(', ', $changed), 0, 200, '…'),

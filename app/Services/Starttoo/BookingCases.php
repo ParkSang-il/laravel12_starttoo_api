@@ -564,22 +564,31 @@ class BookingCases
         $rules = app(RuleValues::class);
         $warn = $rules->int('sanction.artist_cancel_warn');
         $limit = $rules->int('sanction.artist_cancel_limit');
-        $ids = $this->db()->table('starttoo_bookings')->where('cancelled_by', 'artist')->where('cancel_reason', 'artist')->whereNotNull('confirmed_at')
-            ->where('cancelled_at', '>=', $since)->distinct()->pluck('artist_id')
-            ->merge($this->db()->table('starttoo_rsv_reservations')->where('status', 'cancelled_artist')->where('updated_at', '>=', $since)->distinct()->pluck('artist_id'))
-            ->map(fn ($v) => (int) $v)->unique();
+        // 작가별 취소 수를 한 번에 센다(Bookings::artistCancelCount 와 같은 기준: 직접 거래 확정 후 작가 취소 + 결제 예약 작가 취소)
+        $counts = [];
+        foreach ([
+            $this->db()->table('starttoo_bookings')->where('cancelled_by', 'artist')->where('cancel_reason', 'artist')->whereNotNull('confirmed_at')
+                ->where('cancelled_at', '>=', $since)->groupBy('artist_id')->selectRaw('artist_id, count(*) as n')->pluck('n', 'artist_id'),
+            $this->db()->table('starttoo_rsv_reservations')->where('status', 'cancelled_artist')->where('updated_at', '>=', $since)
+                ->groupBy('artist_id')->selectRaw('artist_id, count(*) as n')->pluck('n', 'artist_id'),
+        ] as $rows) {
+            foreach ($rows as $artist => $n) $counts[(int) $artist] = ($counts[(int) $artist] ?? 0) + (int) $n;
+        }
+        $counts = array_filter($counts, fn ($n) => $n >= $warn);
         $out = [];
-        // 노출 제한 예정 · 적용 중인 작가(한 번에 읽는다)
-        $exposure = $ids->isEmpty() ? collect() : $this->restrictions()->where('kind', 'exposure')->whereIn('status', ['planned', 'active'])
-            ->whereIn('customer_id', $ids->all())->pluck('customer_id')->map(fn ($v) => (int) $v)->flip();
-        foreach ($ids as $artist) {
-            $n = $this->bookings()->artistCancelCount($artist);
-            if ($n < $warn) continue;
+        if (!$counts) return $out;
+        $ids = array_keys($counts);
+        // 노출 제한 예정 · 적용 중인 작가, 90일 안에 이미 처리한(경고 · 노출 제한 태그) 작가를 한 번에 읽는다
+        $exposure = $this->restrictions()->where('kind', 'exposure')->whereIn('status', ['planned', 'active'])
+            ->whereIn('customer_id', $ids)->pluck('customer_id')->map(fn ($v) => (int) $v)->flip();
+        $handled = $this->db()->table('starttoo_user_sanctions')->whereIn('user_id', $ids)->where('created_at', '>=', $since)
+            ->where(fn ($w) => $w->where('reason', 'like', self::CANCEL_LIMIT_TAG.'%')->orWhere('reason', 'like', self::CANCEL_WARN_TAG.'%'))
+            ->get(['user_id', 'reason']);
+        foreach ($counts as $artist => $n) {
             $level = $n >= $limit ? 'limit' : 'warn';
             if ($level === 'limit' && $exposure->has($artist)) continue;
             $tag = $level === 'limit' ? self::CANCEL_LIMIT_TAG : self::CANCEL_WARN_TAG;
-            $done = $this->db()->table('starttoo_user_sanctions')->where('user_id', $artist)->where('created_at', '>=', $since)
-                ->where('reason', 'like', $tag.'%')->exists();
+            $done = $handled->contains(fn ($s) => (int) $s->user_id === $artist && str_starts_with((string) $s->reason, $tag));
             if (!$done) $out[] = ['artist_id' => $artist, 'count' => $n, 'level' => $level];
         }
         usort($out, fn ($a, $b) => $b['count'] <=> $a['count']);

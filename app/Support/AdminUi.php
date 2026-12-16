@@ -156,21 +156,30 @@ final class AdminUi
             ] : ['restrictCandidates' => 0, 'restrictReady' => 0, 'artistCancel' => 0];
             return [
                 'artistReview' => $db->table('starttoo_artist_applications')->whereIn('status', ['submitted', 'reviewing'])->count(),
-                'reports' => $db->table('starttoo_reports')->where('status', 'pending')->count(),
-                // 신고함 몫: 다른 메뉴에서 세는 신고를 뺀 미처리 신고
-                'reportsInbox' => $db->table('starttoo_reports')->where('status', 'pending')
-                    ->whereNotIn('target_type', ['open_request', 'open_quote', 'consultation', 'message'])
-                    ->whereRaw("not (target_type in ('used', 'used_message') and reason in ('banned_item', 'fraud'))")->count(),
-                // 예약(직접 거래) 판정 대기: 노쇼 판정 · 시술 완료 확인 · 예약금 미반환 + 제한 후보 · 확정 대기 · 작가 취소 누적
+                // 2단계: 모든 신고는 신고함 하나에서 처리한다(다른 화면은 「신고 N건 → 신고함」 링크만). 대상 종류별 수는 오늘 할 일 칩
+                'reportsInbox' => $db->table('starttoo_reports')->where('status', 'pending')->count(),
+                // 오늘 할 일 「신고」 묶음 칩(긴급 신고는 「긴급 안전」 묶음에서만 센다)
+                'reportKinds' => $db->table('starttoo_reports')->where('status', 'pending')
+                    ->whereNotIn('reason', \App\Services\Starttoo\OpenRequests::URGENT_REPORT_REASONS)->groupBy('target_type')
+                    ->selectRaw('target_type, count(*) as n')->pluck('n', 'target_type')->map(fn ($n) => (int) $n)->all(),
+                // 긴급 안전(미성년자 · 성적 · 사진 · 개인정보): 모든 대상, 접수 뒤 24시간 기한. 신고함과 같은 기준
+                ...(function () use ($db) {
+                    $u = $db->table('starttoo_reports')->where('status', 'pending')
+                        ->whereIn('reason', \App\Services\Starttoo\OpenRequests::URGENT_REPORT_REASONS)
+                        ->selectRaw('reason, count(*) as n, min(created_at) as first_at')->groupBy('reason')->get();
+                    return ['urgentReports' => (int) $u->sum('n'), 'urgentChild' => (int) $u->where('reason', 'child')->sum('n'),
+                        'urgentFirstAt' => $u->min('first_at')];
+                })(),
+                // 예약 확인 건: 노쇼 판정 · 시술 완료 확인(+ 결제 켜면 예약금 반환)
                 'direct' => $direct, ...$restrict,
-                'directCases' => array_sum($direct) + array_sum($restrict),
-                // F17 오픈견적 미처리 신고(요청 · 견적)
-                'openQuotes' => \Illuminate\Support\Facades\Schema::connection($db->getName())->hasTable('starttoo_open_requests')
-                    ? $db->table('starttoo_reports')->where('status', 'pending')->whereIn('target_type', ['open_request', 'open_quote'])->count() : 0,
-                // 미처리 상담 · 메시지 신고 + 채팅 감지 자동 건(같은 방 3회 이상)
-                'chats' => $db->table('starttoo_reports')->where('status', 'pending')->whereIn('target_type', ['consultation', 'message'])->count()
-                    + (\Illuminate\Support\Facades\Schema::connection($db->getName())->hasTable('starttoo_chat_detection_cases')
-                        ? $db->table('starttoo_chat_detection_cases')->where('status', 'pending')->count() : 0),
+                'bookingChecks' => (int) $direct['noshow'] + (int) $direct['done_claim'] + (self::paymentsOn() ? (int) $direct['deposit'] : 0),
+                // 제재 현황: 예약 제한 후보 + 확정 대기 + 작가 취소 누적 후보
+                'sanctions' => array_sum($restrict),
+                // 예약: 작가 응답을 기다리는 변경 요청
+                'bookingChanges' => $db->table('starttoo_bookings')->where('status', 'change_requested')->count(),
+                // 채팅 감지 자동 건(같은 상담 채팅 3회 이상). 상담 · 메시지 신고는 신고함에서 센다
+                'chatDetect' => \Illuminate\Support\Facades\Schema::connection($db->getName())->hasTable('starttoo_chat_detection_cases')
+                    ? $db->table('starttoo_chat_detection_cases')->where('status', 'pending')->count() : 0,
                 // 노쇼 · 분쟁 판정 대기(이의 · 신고)
                 'cases' => \Illuminate\Support\Facades\Schema::connection($db->getName())->hasTable('starttoo_rsv_appeals')
                     ? $db->table('starttoo_rsv_appeals')->where('status', 'pending')->count() : 0,
@@ -201,11 +210,9 @@ final class AdminUi
                         ->orWhereExists(fn ($q) => $q->selectRaw('1')->from('starttoo_posts as p')->where('v.published_type', 'post')->whereColumn('p.id', 'v.published_id')->where('p.moderation_hidden', true)->whereNull('p.moderation_removed_at')))
                     ->count(),
             ] : ['videoFailed' => 0, 'videoHeld' => 0]) + [
-                // 중고거래 처리 대기: 검토 필요 글(금지 품목 단어 · 중복) + 미처리 「금지 품목 · 사기」 신고
+                // 중고거래 검토 필요 글(감시어 · 중복). 신고는 신고함에서 센다
                 'used' => \Illuminate\Support\Facades\Schema::connection($db->getName())->hasColumn('starttoo_used_items', 'review_flag')
-                    ? $db->table('starttoo_used_items')->whereIn('review_flag', ['banned_word', 'duplicate'])->where('moderation_hidden', false)->count()
-                        + $db->table('starttoo_reports')->where('status', 'pending')->whereIn('target_type', ['used', 'used_message'])
-                            ->whereIn('reason', ['banned_item', 'fraud'])->count() : 0,
+                    ? $db->table('starttoo_used_items')->whereIn('review_flag', ['banned_word', 'duplicate'])->where('moderation_hidden', false)->count() : 0,
             ] + [
                 // 특집: 게시 중 · 예약 특집 가운데 블록 최소 개수가 모자란 특집(작가가 빼거나 원본이 숨겨짐)
                 'features' => \Illuminate\Support\Facades\Schema::connection($db->getName())->hasTable('starttoo_features')

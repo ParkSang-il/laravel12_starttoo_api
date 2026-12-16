@@ -13,10 +13,10 @@
     <header style="display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px">
       <div style="display: flex; flex-direction: column; gap: 6px">
         <h1 style="margin: 0; font-size: 26px; font-weight: 900; letter-spacing: -0.5px">중고거래</h1>
-        <p style="margin: 0; font-size: 14px; color: #66625B">작가 전용 장비 거래의 판매 글 · 검토 · 사기 의심 · 거래 채팅을 봐요. 처리 대기 {{ $pending }}건 · 이용 정지는 회원 상세에서 해요.</p>
+        <p style="margin: 0; font-size: 14px; color: #66625B">작가 전용 장비 거래의 판매 글 · 검토 · 사기 의심 · 거래 채팅을 봐요. 검토 대기 {{ $pending }}건 · 신고(금지 품목 · 사기 포함)는 신고함에서 처리해요.</p>
       </div>
       <div style="display: flex; flex-wrap: wrap; gap: 8px">
-        <a href="{{ route('admin.reports') }}" style="{{ $btn }}; height: 40px; border: 1px solid #D9D4CB; background: #FFFFFF; color: #141413">신고 · 차단</a>
+        <a href="{{ route('admin.reports', ['tg' => '중고']) }}" style="{{ $btn }}; height: 40px; border: 1px solid #D9D4CB; background: #FFFFFF; color: #141413">중고 신고 · 신고함</a>
       </div>
     </header>
 
@@ -67,7 +67,8 @@
                   <span style="font-size: 12px; color: #66625B">{{ $it['kind'] }} · {{ $it['code'] }}</span>
                   <a href="{{ $it['href'] }}" style="font-size: 14px; font-weight: 700; line-height: 1.4; color: #141413; text-decoration: none">{{ $it['title'] }}</a>
                   <span style="font-size: 12px; color: #66625B"><a href="{{ $it['authorHref'] }}" style="color: #141413; font-weight: 700">{{ $it['author'] }}</a> · {{ $it['date'] }}</span>
-                  <span style="font-size: 12px; color: #55524C">{{ $it['meta'] }} · @if ($it['reportsHref'])<a href="{{ $it['reportsHref'] }}" style="color: #A3301A; font-weight: 700">신고 {{ $it['reports'] }}</a>@else 신고 {{ $it['reports'] }}@endif</span>
+                  <span style="font-size: 12px; color: #55524C">{{ $it['meta'] }} · @if ($it['reportsHref'])<a href="{{ $it['reportsHref'] }}" style="color: #55524C; font-weight: 700">신고 {{ $it['reports'] }}</a>@else 신고 {{ $it['reports'] }}@endif</span>
+                  @if ($it['report'])<a href="{{ $it['report']['href'] }}" style="align-self: flex-start; height: 30px; padding: 0 12px; border-radius: 15px; background: #FDE4DE; color: #A3301A; font-size: 12px; font-weight: 700; display: inline-flex; align-items: center; text-decoration: none">{{ $it['report']['label'] }}</a>@endif
                 </div>
               </article>
             @empty
@@ -132,7 +133,7 @@
               <tbody>
                 @forelse ($rooms as $r)
                   <tr style="{{ $r['rowStyle'] }}">
-                    <td style="{{ $td }}; font-family: ui-monospace, Menlo, monospace; font-size: 13px"><a href="{{ $r['href'] }}" style="color: #141413; font-weight: 700">{{ $r['id'] }}</a>@if ($r['reported']) <span style="padding: 1px 6px; border-radius: 999px; background: #FBEBEB; color: #A3301A; font-size: 11px; font-weight: 700">신고</span>@endif</td>
+                    <td style="{{ $td }}; font-family: ui-monospace, Menlo, monospace; font-size: 13px"><a href="{{ $r['href'] }}" style="color: #141413; font-weight: 700">{{ $r['id'] }}</a>@if ($r['report']) <a href="{{ $r['report']['href'] }}" style="height: 24px; padding: 0 10px; border-radius: 12px; background: #FDE4DE; color: #A3301A; font-family: 'Noto Sans KR', system-ui, sans-serif; font-size: 11px; font-weight: 700; display: inline-flex; align-items: center; text-decoration: none">{{ $r['report']['label'] }}</a>@endif</td>
                     <td style="{{ $td }}"><a href="{{ $r['itemHref'] }}" style="color: #141413; text-decoration: underline">{{ $r['title'] }}</a></td>
                     <td style="{{ $td }}"><a href="{{ $r['sellerHref'] }}" style="color: #141413">{{ $r['seller'] }}</a></td>
                     <td style="{{ $td }}"><a href="{{ $r['buyerHref'] }}" style="color: #141413">{{ $r['buyer'] }}</a></td>

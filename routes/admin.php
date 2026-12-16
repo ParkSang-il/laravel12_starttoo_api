@@ -75,6 +75,10 @@ Route::prefix('admin')->name('admin.')->group(function () {
         Route::post('direct-bookings/restrictions/{id}/decide', [\App\Http\Controllers\Admin\AdminDirectBookingsController::class, 'restrictDecide'])->whereNumber('id')->name('direct-bookings.restrict-decide');
         Route::post('direct-bookings/restrictions/{id}/lift', [\App\Http\Controllers\Admin\AdminDirectBookingsController::class, 'restrictLift'])->whereNumber('id')->name('direct-bookings.restrict-lift');
 
+        // 2단계(디자인 M-28 예약 확인 건 · M-27 제재 현황): 판정 · 제한 처리는 위 direct-bookings.* 동작을 그대로 쓴다
+        Route::get('booking-checks', [\App\Http\Controllers\Admin\AdminBookingChecksController::class, 'index'])->name('booking-checks');
+        Route::get('sanctions', [\App\Http\Controllers\Admin\AdminSanctionsController::class, 'index'])->name('sanctions');
+
         // F17 오픈견적(M-OQ-01): 목록 · 상세 · 원문 열람(사유 · 30분) · 조치
         Route::get('open-quotes', [\App\Http\Controllers\Admin\AdminOpenQuotesController::class, 'index'])->name('open-quotes');
         Route::post('open-quotes/{id}/open', [\App\Http\Controllers\Admin\AdminOpenQuotesController::class, 'open'])->whereNumber('id')->name('open-quotes.open');

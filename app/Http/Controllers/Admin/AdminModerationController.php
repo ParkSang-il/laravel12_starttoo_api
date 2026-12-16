@@ -6,14 +6,15 @@ use App\Services\Starttoo\ArtistApplications;
 use App\Services\Starttoo\IdentityVerifications;
 use App\Services\Starttoo\MediaUrls;
 use App\Services\Starttoo\Moderation;
+use App\Services\Starttoo\OpenRequests;
 use App\Services\Starttoo\Profiles;
 use App\Services\Starttoo\Reports;
 use App\Services\Starttoo\Sanctions;
+use App\Services\Starttoo\UsedOperations;
 use App\Support\AdminUi as Ui;
 use Carbon\Carbon;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\View\View;
@@ -165,7 +166,6 @@ class AdminModerationController extends AdminBaseController
             return back()->withErrors(['reason' => $e->getMessage()]);
         }
         Ui::forgetBadges();
-        Cache::forget('starttoo:admin:dashboard');
         $what = ['approved' => '작가 승인', 'rejected' => '작가 반려', 'needs_changes' => '보완 요청'][$status];
         $this->audit($request, '심사', $what, "{$row->nickname} (U-{$row->user_id})", ['status' => [$row->status, $status], 'reason' => trim($data['reason'])]);
 
@@ -231,7 +231,6 @@ class AdminModerationController extends AdminBaseController
             return back()->withErrors(['confirm_note' => $e->getMessage()]);
         }
         Ui::forgetBadges();
-        Cache::forget('starttoo:admin:dashboard');
         $this->audit($request, '심사', '작가 자격 철회 확정', "{$row->nickname} (U-{$row->user_id})", ['note' => trim($data['confirm_note'])] + $done);
 
         // 결제를 끈 동안은 환불 · 박스페이 · 정산 건수를 알림에 넣지 않는다(2026-12-16)
@@ -388,7 +387,7 @@ class AdminModerationController extends AdminBaseController
                 'state' => $label, 'pill' => Ui::pill($kinds[$label] ?? 'gray'),
                 'likesLabel' => ($isFit ? '피팅 ' . number_format((int) $x->fits) . '회' : ($x->ctype === 'review' ? '도움 ' : '좋아요 ') . number_format((int) $x->likes)),
                 'reports' => number_format((int) $x->reports),
-                'reportsHref' => (int) $x->reports > 0 ? route('admin.reports', ['tab' => '전체', 'target' => "{$x->ctype}:{$x->cid}"]) : null,
+                'reportsHref' => (int) $x->reports > 0 ? route('admin.reports', ['st' => '전체', 'target' => "{$x->ctype}:{$x->cid}"]) : null,
                 'aria' => mb_strimwidth($title, 0, 40, '…') . ' 선택',
                 'href' => route('admin.contents.show', [$x->ctype, $x->cid]),
                 'image' => $urls->url($path, 600),
@@ -526,7 +525,7 @@ class AdminModerationController extends AdminBaseController
                 'reason' => self::REASON_LABEL[$r->reason] ?? $r->reason, 'details' => mb_strimwidth((string) $r->details, 0, 160, '…'),
                 'who' => $r->nickname ?? '-', 'at' => Ui::date($r->created_at, 'm.d H:i'),
                 'state' => self::REPORT_STATE[$r->status][0] ?? $r->status, 'pill' => Ui::pill(self::REPORT_STATE[$r->status][1] ?? 'gray'),
-                'href' => route('admin.reports', ['tab' => '전체', 'sel' => $r->id]),
+                'href' => route('admin.reports', ['st' => '전체', 'sel' => $r->id]),
             ])->all();
         // 영상(무빙)
         $video = in_array($type, ['artwork', 'post'], true)
@@ -590,7 +589,6 @@ class AdminModerationController extends AdminBaseController
         $what = ['hide' => '콘텐츠 숨김', 'show' => '콘텐츠 다시 노출', 'delete' => '콘텐츠 삭제', 'unrecommend' => '추천 제외',
             'fit_block' => '피팅 차단', 'fit_allow' => '피팅 허용'][$data['action']];
         if ($changed) {
-            Cache::forget('starttoo:admin:dashboard');
             Ui::forgetBadges();
             $this->audit($request, '콘텐츠', $what, mb_strimwidth(implode(', ', $changed), 0, 200, '…'), ['ids' => $changed]);
         }
@@ -602,11 +600,43 @@ class AdminModerationController extends AdminBaseController
         return back()->with('status', $msg);
     }
 
-    // ================================================================ M-06 신고함(신고 · 차단)
+    // ================================================================ M-26 신고함(모든 신고를 한곳에서 · 2026-12-16)
+    // 오픈견적 · 상담 채팅 · 중고거래 화면은 신고를 직접 처리하지 않고 「신고 N건 → 신고함」으로 이어 준다.
 
-    private const REPORT_TABS = ['미처리' => ['pending'], '처리됨' => ['resolved', 'dismissed'], '전체' => null];
-    // 신고 결과 「반려」는 화면에서 「조치 없음」(2026-12-16, 앱 문구는 그대로)
-    private const REPORT_STATE = ['pending' => ['미처리', 'red'], 'resolved' => ['처리 완료', 'green'], 'dismissed' => ['조치 없음', 'gray']];
+    /** 상태 탭(?st=). 예전 주소의 ?tab=(전체 등)도 같은 이름이면 받는다. 저장값 dismissed 는 화면에서 「조치 없음」 */
+    private const REPORT_STATES = ['미처리' => ['pending'], '처리 완료' => ['resolved'], '조치 없음' => ['dismissed'], '전체' => null];
+    private const REPORT_STATE = ['pending' => ['미처리', 'amber'], 'resolved' => ['처리 완료', 'green'], 'dismissed' => ['조치 없음', 'gray']];
+    /** 대상 종류 칩(?tg=). 회원 · 작가는 신고된 회원이 승인 작가인지로 나눈다(결제 예약 신고도 상대 회원 기준) */
+    private const REPORT_KINDS = ['콘텐츠' => ['artwork', 'post', 'review', 'community'], '댓글' => ['comment', 'post_comment', 'community_comment'],
+        '상담 채팅' => ['consultation', 'message'], '중고' => ['used', 'used_message'], '오픈견적' => ['open_request'], '오픈견적 견적' => ['open_quote'],
+        '회원' => ['user', 'reservation'], '작가' => ['user', 'reservation']];
+    /** 처리 방법 · 안내(디자인 M-26, 제재 안내는 2026-12-16 결정 A안 문구) */
+    private const REPORT_ACTS = ['hide' => '숨김', 'sanction' => '제재', 'dismiss' => '조치 없음'];
+    private const REPORT_ACT_HINT = [
+        'hide' => '대상 글 · 사진을 숨겨요. 작성자는 이의를 낼 수 있어요.',
+        'sanction' => '종류 · 기간을 골라 바로 적용해요. 소명은 1:1 문의로 받아 제재 현황에서 해제해요.',
+        'dismiss' => '신고는 「조치 없음」으로 닫고 대상은 그대로 둬요.',
+    ];
+    /** 신고자 결과 알림 미리보기: 앱 알림(PushSender report_result)과 같은 문구. 알림 문구를 바꾸면 여기도 맞춘다 */
+    private const REPORT_RESULT_TEXT = [
+        'resolved' => '신고가 처리됐어요 · 운영팀이 확인하고 조치했어요. 신고 내역에서 확인할 수 있어요.',
+        'dismissed' => '신고 검토가 끝났어요 · 운영 정책 위반이 확인되지 않아 조치 없이 종료됐어요.',
+    ];
+    /** 가릴 대상이 없는 신고(대화 전체 · 결제 예약): 숨김 대신 제재 · 조치 없음 */
+    private const REPORT_NO_HIDE = ['consultation', 'reservation'];
+    /** 종류별로 더 필요한 권한(예전 화면과 같은 기준). 없으면 행은 보이고 처리만 막는다 */
+    private const REPORT_KIND_ABILITY = [
+        'consultation' => ['chat.view', '상담 채팅 신고는 채팅 열람 권한이 있는 운영자만 처리할 수 있어요.'],
+        'message' => ['chat.view', '상담 채팅 신고는 채팅 열람 권한이 있는 운영자만 처리할 수 있어요.'],
+        'used' => ['used.review', '중고거래 신고는 중고거래 검토 권한이 있어야 처리할 수 있어요.'],
+        'used_message' => ['used.review', '중고거래 신고는 중고거래 검토 권한이 있어야 처리할 수 있어요.'],
+        'open_request' => ['report.hide', '오픈견적 신고는 숨김 권한이 있어야 처리할 수 있어요.'],
+        'open_quote' => ['report.hide', '오픈견적 신고는 숨김 권한이 있어야 처리할 수 있어요.'],
+    ];
+    /** 중고거래 이용 정지 기간(회원 상세 「중고거래 정지」와 같은 값) */
+    private const USED_BAN_DAYS = [3, 7, 30, 90];
+    /** 상담 채팅 · 오픈견적 원문 열람 유효 시간(각 화면의 열람과 같은 30분 · 같은 세션 키) */
+    private const VIEW_GRANT_MINUTES = 30;
     private const TYPE_LABEL = ['user' => '회원', 'artwork' => '작품', 'post' => '게시물', 'comment' => '작품 댓글', 'post_comment' => '게시물 댓글',
         'message' => '채팅', 'consultation' => '상담 채팅', 'review' => '리뷰', 'community' => '커뮤니티', 'community_comment' => '커뮤니티 댓글',
         'used' => '중고거래', 'used_message' => '거래 채팅', 'reservation' => '결제 예약', 'open_request' => '오픈견적 요청', 'open_quote' => '오픈견적 견적'];
@@ -662,7 +692,7 @@ class AdminModerationController extends AdminBaseController
                 'lines' => $messages->map(fn ($m) => Ui::date($m->created_at, 'm.d H:i') . ' '
                     . ($m->sender_id === null ? '[안내]' : ((int) $m->sender_id === (int) $room->seller_id ? '판매자' : '문의자')) . ': '
                     // 계좌 · 전화번호는 가린다
-                    . ($m->kind === 'image' ? '(사진)' : \App\Services\Starttoo\UsedOperations::maskContacts((string) $m->body)) . ($m->moderation_hidden ? ' (숨김)' : ''))->all(),
+                    . ($m->kind === 'image' ? '(사진)' : UsedOperations::maskContacts((string) $m->body)) . ($m->moderation_hidden ? ' (숨김)' : ''))->all(),
             ];
         }
         return $out;
@@ -671,11 +701,11 @@ class AdminModerationController extends AdminBaseController
     /** 신고 대상으로 가는 콘솔 링크: 콘텐츠는 콘텐츠 화면, 회원은 회원 관리 */
     private function targetHref(string $type, string $id): ?string
     {
-        // 상담 채팅 신고 → 상담 채팅 화면의 그 방(탭 값은 AdminCommsController::CHAT_TABS 의 「전체 상담 채팅」)
-        if ($type === 'consultation') return route('admin.chats', ['tab' => '전체 상담 채팅', 'sel' => (int) $id]);
+        // 상담 채팅 신고 → 상담 채팅 화면의 그 방(탭 없이 = 전체 상담 채팅)
+        if ($type === 'consultation') return route('admin.chats', ['sel' => (int) $id]);
         if ($type === 'message') {
             $room = $this->db()->table('starttoo_messages')->where('id', (int) $id)->value('consultation_id');
-            return $room ? route('admin.chats', ['tab' => '전체 상담 채팅', 'sel' => (int) $room]) : null;
+            return $room ? route('admin.chats', ['sel' => (int) $room]) : null;
         }
         // 오픈견적 요청 · 견적 → 오픈견적 운영 화면의 그 요청
         if ($type === 'open_request') return route('admin.open-quotes', ['tab' => '전체', 'sel' => (int) $id]);
@@ -706,111 +736,246 @@ class AdminModerationController extends AdminBaseController
         return (self::TYPE_LABEL[$type] ?? $type) . ' ' . $code;
     }
 
+    /** 대상 종류 칩 이름(회원 · 작가는 신고된 회원이 승인 작가인지로) */
+    private function reportKind(string $type, bool $artist): string
+    {
+        if (in_array($type, ['user', 'reservation'], true)) return $artist ? '작가' : '회원';
+        foreach (self::REPORT_KINDS as $label => $types) {
+            if (in_array($type, $types, true)) return $label;
+        }
+        return '콘텐츠';
+    }
+
+    /** 긴급 안전 신고: 미성년자 · 사진 · 개인정보(오픈견적 24시간 기준과 같은 사유 · 기한) — 모든 대상 종류 */
+    private function reportUrgency(object $r): ?string
+    {
+        if ($r->status !== 'pending' || !in_array($r->reason, OpenRequests::URGENT_REPORT_REASONS, true)) return null;
+        $mins = now()->diffInMinutes(Carbon::parse($r->created_at)->addHours(OpenRequests::URGENT_REPORT_HOURS), false);
+        return $mins <= 0 ? '긴급 · 기한 지남' : '긴급 · ' . max(1, (int) ceil($mins / 60)) . '시간 남음';
+    }
+
+    /** 이 종류의 신고를 처리할 권한이 없으면 짧은 이유(행은 보이고 처리만 막는다) */
+    private function reportKindBlock(Request $request, string $type): ?string
+    {
+        [$ability, $note] = self::REPORT_KIND_ABILITY[$type] ?? [null, null];
+        return $ability && !$this->can($request, $ability) ? $note : null;
+    }
+
+    /** 제재 종류 · 기간 고르기: 일반 제재 + 중고거래 신고면 중고거래 정지 */
+    private function reportPenaltyOptions(Request $request, string $type): array
+    {
+        $out = [];
+        foreach (array_keys(Sanctions::PENALTIES) as $p) {
+            $out[] = ['value' => $p, 'label' => $p, 'ok' => $this->can($request, $p === '경고' ? 'report.warn' : 'report.suspend')];
+        }
+        if (in_array($type, ['used', 'used_message'], true)) {
+            foreach (self::USED_BAN_DAYS as $d) $out[] = ['value' => "used:{$d}", 'label' => "중고거래 정지 {$d}일", 'ok' => $this->can($request, 'used.ban')];
+        }
+        return $out;
+    }
+
     public function reports(Request $request): View
     {
-        $tab = array_key_exists((string) $request->query('tab'), self::REPORT_TABS) ? (string) $request->query('tab') : '미처리';
+        $db = $this->db();
+        $stQuery = (string) $request->query('st', (string) $request->query('tab', ''));
+        $st = array_key_exists($stQuery, self::REPORT_STATES) ? $stQuery : '미처리';
+        $tg = array_key_exists((string) $request->query('tg'), self::REPORT_KINDS) ? (string) $request->query('tg') : '전체';
         $page = $this->page($request);
-        $canSuspend = $this->can($request, 'report.suspend');
-        $pen = in_array($request->query('pen'), array_keys(Sanctions::PENALTIES), true) ? $request->query('pen') : '경고';
-        if ($pen !== '경고' && !$canSuspend) $pen = '경고';
+        $urgentIn = "'" . implode("', '", OpenRequests::URGENT_REPORT_REASONS) . "'";
+        $isArtist = "(su.artist_status = 'approved')";
+        $base = fn () => $db->table('starttoo_reports as r')->leftJoin('starttoo_users as su', 'su.id', '=', 'r.subject_user_id');
 
         $sameTarget = '(select count(*) from starttoo_reports s where s.target_type = r.target_type and s.target_id = r.target_id)';
-        $q = $this->db()->table('starttoo_reports as r')->select('r.*')->selectRaw("$sameTarget as same_count");
-        if (self::REPORT_TABS[$tab]) $q->whereIn('r.status', self::REPORT_TABS[$tab]);
-        // 콘텐츠 화면에서 「신고 N」으로 들어왔을 때: 그 대상의 신고만
+        $q = $base()->select('r.*')->selectRaw("$isArtist as subject_is_artist, $sameTarget as same_count");
+        if (self::REPORT_STATES[$st]) $q->whereIn('r.status', self::REPORT_STATES[$st]);
+        if ($tg !== '전체') {
+            $q->whereIn('r.target_type', self::REPORT_KINDS[$tg]);
+            if ($tg === '작가') $q->where('su.artist_status', 'approved');
+            if ($tg === '회원') $q->where(fn ($w) => $w->whereNull('su.artist_status')->orWhere('su.artist_status', '!=', 'approved'));
+        }
+        // 콘텐츠 · 댓글 화면에서 「신고 N」으로 들어왔을 때: 그 대상의 신고만
         if ($target = app(Moderation::class)->parseKey((string) $request->query('target', ''))) {
             $q->where('r.target_type', $target[0])->where('r.target_id', (string) $target[1]);
         }
         // 회원 관리 「신고 누적」에서 오면: 그 회원이 받은 신고만
         if (ctype_digit((string) $request->query('subject', ''))) $q->where('r.subject_user_id', (int) $request->query('subject'));
         $total = (clone $q)->count();
-        // 아동 · 청소년 안전 신고(미처리)는 맨 위에(Google Play 아동 안전 표준 — 우선 처리)
+        // 긴급(미성년자 · 사진 · 개인정보, 24시간) 미처리 신고는 맨 위에 · 기한이 가까운 순,
         // 그다음 중고거래 「금지 품목」 · 「사기」 신고(기획안: 사기 신고는 운영 콘솔에서 먼저 확인)
-        $list = $q->orderByRaw("(r.reason = 'child' and r.status = 'pending') desc")
+        $urgentExpr = "(r.status = 'pending' and r.reason in ($urgentIn))";
+        $list = $q->orderByRaw("$urgentExpr desc")
+            ->orderByRaw("case when $urgentExpr then r.created_at end asc")
             ->orderByRaw("(r.target_type in ('used', 'used_message') and r.reason in ('banned_item', 'fraud') and r.status = 'pending') desc")
             ->orderByDesc('r.id')->offset(($page - 1) * self::PER_PAGE)->limit(self::PER_PAGE)->get();
 
-        $selId = (int) $request->query('sel', 0);
-        $selRow = $selId ? $this->db()->table('starttoo_reports as r')->select('r.*')->selectRaw("$sameTarget as same_count")->where('r.id', $selId)->first() : null;
-        $selRow ??= $list->first();
+        // 칩 숫자: 종류별 미처리 신고(쿼리 1번)
+        $kindCounts = array_fill_keys(['전체', ...array_keys(self::REPORT_KINDS)], 0);
+        foreach ($base()->where('r.status', 'pending')->groupBy('r.target_type')->groupByRaw($isArtist)
+            ->selectRaw("r.target_type, $isArtist as subject_is_artist, count(*) as n")->get() as $g) {
+            $kindCounts[$this->reportKind($g->target_type, (bool) $g->subject_is_artist)] += (int) $g->n;
+            $kindCounts['전체'] += (int) $g->n;
+        }
+        $kinds = array_map(fn ($k) => [
+            'label' => $k . ($kindCounts[$k] ? ' ' . $kindCounts[$k] : ''),
+            'href' => Ui::url(['tg' => $k === '전체' ? null : $k, 'sel' => null, 'page' => null]),
+            'on' => $k === $tg,
+            'style' => 'height: 32px; padding: 0 12px; border-radius: 16px; font-size: 12px; font-weight: 700; display: inline-flex; align-items: center; '
+                . ($k === $tg ? 'background: #FFF1D6; color: #7A4F00; border: 1px solid #E8C36A' : 'background: #FFFFFF; color: #55524C; border: 1px solid #E4E0D8'),
+        ], array_keys($kindCounts));
 
+        // 선택한 신고(?sel=, 없으면 목록 첫 줄). 목록 필터와 관계없이 연다
+        $selId = (int) $request->query('sel', 0) ?: (int) ($list->first()->id ?? 0);
+        $selRow = $selId ? $base()->select('r.*', 'su.nickname as subject_name', 'su.status as subject_status', 'su.suspended_until as subject_until')
+            ->selectRaw("$isArtist as subject_is_artist")->where('r.id', $selId)->first() : null;
+
+        $subjectRef = fn ($r) => ((bool) $r->subject_is_artist ? '작가 ' : '') . Ui::ref('U', $r->subject_user_id);
         $rows = $list->map(fn ($r) => [
             'date' => Ui::date($r->created_at, 'm.d H:i'),
-            'type' => self::TYPE_LABEL[$r->target_type] ?? $r->target_type,
             'reason' => self::REASON_LABEL[$r->reason] ?? $r->reason,
+            'target' => $r->target_type === 'user' ? $subjectRef($r) : $this->targetLabel($r->target_type, (string) $r->target_id) . ' · ' . $subjectRef($r),
+            'kind' => $this->reportKind($r->target_type, (bool) $r->subject_is_artist),
+            'count' => (int) $r->same_count . '건',
+            'urgent' => $this->reportUrgency($r),
             'badge' => $this->usedBadge($r->target_type, (string) $r->reason),
             'due' => $this->usedDue($r),
-            'target' => $this->targetLabel($r->target_type, (string) $r->target_id),
-            'targetHref' => $this->targetHref($r->target_type, (string) $r->target_id),
-            'count' => (int) $r->same_count,
             'state' => self::REPORT_STATE[$r->status][0] ?? $r->status,
             'pill' => Ui::pill(self::REPORT_STATE[$r->status][1] ?? 'gray'),
-            'href' => Ui::url(['sel' => $r->id, 'pen' => null]),
-            'rowStyle' => $selRow && (int) $r->id === (int) $selRow->id ? 'background: #F4F2EE' : 'background: #FFFFFF',
+            'href' => Ui::url(['sel' => $r->id]),
+            'rowStyle' => Ui::rowBg($selRow && (int) $r->id === (int) $selRow->id),
         ])->all();
 
-        $sel = null;
-        if ($selRow) {
-            $subject = $this->db()->table('starttoo_users')->where('id', $selRow->subject_user_id)->first(['nickname', 'status', 'suspended_until']);
-            $snapshot = json_decode((string) $selRow->snapshot, true) ?: [];
-            $reporters = $this->db()->table('starttoo_reports')->where('target_type', $selRow->target_type)->where('target_id', $selRow->target_id)
-                ->distinct()->count('reporter_id');
-            $sel = [
-                'id' => (int) $selRow->id,
-                'reason' => self::REASON_LABEL[$selRow->reason] ?? $selRow->reason,
-                'moneyNote' => $selRow->reason === 'deposit_unreturned' ? self::MONEY_NOTE : null,
-                'target' => $this->targetLabel($selRow->target_type, (string) $selRow->target_id),
-                'targetHref' => $this->targetHref($selRow->target_type, (string) $selRow->target_id),
-                'publicHref' => Ui::publicUrl($selRow->target_type, (string) $selRow->target_id),
-                'authorHref' => Ui::memberUrl($selRow->subject_user_id),
-                'authorReportsHref' => Ui::memberReportsUrl((int) $selRow->subject_user_id),
-                'author' => !$subject ? '-' : (($subject->status === 'withdrawn' ? '(탈퇴 회원)' : ($subject->nickname ?? '-')) . ' · ' . Ui::ref('U', $selRow->subject_user_id)
-                    . ($subject->status === 'suspended' ? ' · ' . ($subject->suspended_until ? Ui::date($subject->suspended_until, 'm.d') . '까지 정지 중' : '영구 정지') : '')),
-                'count' => (int) $selRow->same_count, 'reporters' => $reporters,
-                'excerpt' => $this->excerpt($selRow->target_type, $snapshot),
-                // 중고거래: 배지 · 거래 채팅 기록 · 작성자 중고거래 이용 정지 바로가기
-                'badge' => $this->usedBadge($selRow->target_type, (string) $selRow->reason),
-                'due' => $this->usedDue($selRow),
-                'tradeLog' => ($item = $this->usedItemId($selRow->target_type, (string) $selRow->target_id))
-                    ? $this->usedTradeLog($item, $selRow->target_type === 'used_message' ? ($snapshot['room_id'] ?? null) : null) : [],
-                'usedBanHref' => in_array($selRow->target_type, ['used', 'used_message'], true) ? Ui::memberUrl($selRow->subject_user_id) . '#used-ban' : null,
-                'details' => trim((string) $selRow->details),
-                'state' => self::REPORT_STATE[$selRow->status][0] ?? $selRow->status,
-                'pill' => Ui::pill(self::REPORT_STATE[$selRow->status][1] ?? 'gray'),
-                'open' => $selRow->status === 'pending',
-                'resolveAction' => route('admin.reports.resolve', $selRow->id),
-            ];
-        }
-
-        $penalties = array_map(fn ($label) => [
-            'label' => $label, 'on' => $label === $pen,
-            'locked' => $label !== '경고' && !$canSuspend,
-            'href' => Ui::url(['pen' => $label]),
-            'style' => 'height: 40px; border-radius: 8px; font-size: 13px; font-weight: 700; '
-                . ($label === $pen ? 'background: #141413; color: #FFFFFF; border: 1px solid #141413' : 'background: #FFFFFF; color: #141413; border: 1px solid #D9D4CB')
-                . ($label !== '경고' && !$canSuspend ? '; opacity: 0.45' : ''),
-        ], array_keys(Sanctions::PENALTIES));
-
         return view('admin.reports', [
-            'tabs' => Ui::tabs(array_keys(self::REPORT_TABS), $tab, 'tab', ['sel', 'pen', 'page']),
-            'rows' => $rows, 'penalties' => $penalties, 'pen' => $pen, 'sel' => $sel,
-            'canDismiss' => $this->can($request, 'report.dismiss'),
-            'canResolve' => $this->can($request, 'report.hide') && $this->can($request, $pen === '경고' ? 'report.warn' : 'report.suspend'),
+            'states' => Ui::tabs(array_keys(self::REPORT_STATES), $st, 'st', ['sel', 'page', 'tab']),
+            'kinds' => $kinds, 'rows' => $rows,
+            'sel' => $selRow ? $this->reportPanel($request, $selRow) : null,
+            'filtered' => $request->query('target') || $request->query('subject'),
             'pages' => Ui::pages($page, false, (int) ceil($total / self::PER_PAGE)),
         ]);
     }
 
-    /** 신고 접수 때 남긴 내용(상담은 신고 시 첨부된 최근 메시지만 · 상담 채팅 전체는 열지 않는다) */
+    /** 오른쪽 신고 상세 · 처리 패널 */
+    private function reportPanel(Request $request, object $r): array
+    {
+        $db = $this->db();
+        $type = $r->target_type;
+        $tid = (string) $r->target_id;
+        $snapshot = json_decode((string) $r->snapshot, true) ?: [];
+        // 같은 대상의 신고(이 신고 포함, 신고자 이름까지 쿼리 1번)
+        $same = $db->table('starttoo_reports as o')->leftJoin('starttoo_users as u', 'u.id', '=', 'o.reporter_id')
+            ->where('o.target_type', $type)->where('o.target_id', $tid)->orderByDesc('o.id')->limit(200)
+            ->get(['o.id', 'o.reporter_id', 'o.reason', 'o.status', 'o.created_at', 'u.nickname']);
+        $me = $same->first(fn ($o) => (int) $o->id === (int) $r->id);
+        $others = $same->filter(fn ($o) => (int) $o->id !== (int) $r->id)->values();
+
+        // 상담 채팅 · 오픈견적 원문은 각 화면과 같게 열람 사유를 남긴 뒤 30분만 본다(같은 세션 키 · 같은 열람 주소 → 감사 로그)
+        $granted = function (string $key) use ($request): bool {
+            $g = $request->session()->get($key);
+            return $g && time() - (int) $g['at'] <= self::VIEW_GRANT_MINUTES * 60;
+        };
+        $lock = null;
+        if (in_array($type, ['consultation', 'message'], true)) {
+            $room = $type === 'consultation' ? (int) $tid : (int) ($snapshot['consultation_id'] ?? 0);
+            if ($room && !$granted('admin_chat_open.' . $room)) {
+                $lock = ['what' => '상담 채팅 내용', 'action' => route('admin.chats.open', $room), 'can' => $this->can($request, 'chat.view')];
+            }
+        } elseif ($type === 'open_request' && !$granted('admin_openq_open.' . (int) $tid)) {
+            $lock = ['what' => '오픈견적 사진 · 고객 원문', 'action' => route('admin.open-quotes.open', (int) $tid), 'can' => $this->can($request, 'chat.view')];
+        }
+
+        $block = $this->reportKindBlock($request, $type);
+        $penalties = $this->reportPenaltyOptions($request, $type);
+        $canHide = !$block && $this->can($request, 'report.hide');
+        $noHide = in_array($type, self::REPORT_NO_HIDE, true);
+        $acts = [
+            'hide' => ['ok' => $canHide && !$noHide, 'off' => $noHide ? '숨길 대상이 없어요' : '권한 없음'],
+            'sanction' => ['ok' => $canHide && collect($penalties)->contains('ok', true), 'off' => '권한 없음'],
+            'dismiss' => ['ok' => !$block && $this->can($request, 'report.dismiss'), 'off' => '권한 없음'],
+        ];
+        $default = collect($acts)->filter(fn ($a) => $a['ok'])->keys()->first();
+        $acts = array_map(fn ($key) => $acts[$key] + ['key' => $key, 'label' => self::REPORT_ACTS[$key], 'on' => $key === $default,
+            'hint' => self::REPORT_ACT_HINT[$key]], array_keys($acts));
+        $subjectName = $r->subject_status === 'withdrawn' ? '(탈퇴 회원)' : ($r->subject_name ?? '-');
+        $item = $this->usedItemId($type, $tid);
+
+        return [
+            'id' => '신고 #' . $r->id,
+            'reason' => self::REASON_LABEL[$r->reason] ?? $r->reason,
+            'urgent' => $this->reportUrgency($r),
+            'badge' => $this->usedBadge($type, (string) $r->reason),
+            'due' => $this->usedDue($r),
+            'moneyNote' => $r->reason === 'deposit_unreturned' ? self::MONEY_NOTE : null,
+            'state' => self::REPORT_STATE[$r->status][0] ?? $r->status,
+            'pill' => Ui::pill(self::REPORT_STATE[$r->status][1] ?? 'gray'),
+            'target' => $type === 'user' ? Ui::ref('U', $tid) : $this->targetLabel($type, $tid),
+            'author' => ((bool) $r->subject_is_artist ? '작가 ' : '') . $subjectName . ' · ' . Ui::ref('U', $r->subject_user_id)
+                . ($r->subject_status === 'suspended' ? ' · ' . ($r->subject_until ? Ui::date($r->subject_until, 'm.d') . '까지 정지 중' : '영구 정지') : ''),
+            'authorHref' => Ui::memberUrl($r->subject_user_id),
+            'authorReportsHref' => Ui::memberReportsUrl((int) $r->subject_user_id),
+            'reporter' => ($me->nickname ?? '-') . ' · ' . Ui::ref('U', $r->reporter_id),
+            'reporterHref' => Ui::memberUrl($r->reporter_id),
+            'details' => trim((string) $r->details) !== '' ? trim((string) $r->details) : '(신고자가 적은 내용 없음)',
+            'lock' => $lock,
+            'excerpt' => $lock ? null : $this->excerpt($type, $snapshot),
+            'images' => $lock ? [] : $this->reportImages($type, $tid, $snapshot),
+            'targetHref' => $this->targetHref($type, $tid),
+            'publicHref' => Ui::publicUrl($type, $tid),
+            // 중고거래: 그 글의 거래 채팅 기록(계좌 · 전화번호 가림 · 분쟁 판단용)
+            'tradeLog' => $item && !$block ? $this->usedTradeLog($item, $type === 'used_message' ? ($snapshot['room_id'] ?? null) : null) : [],
+            'otherCount' => $others->count(),
+            'others' => $others->take(10)->map(fn ($o) => Ui::date($o->created_at, 'm.d H:i') . ' · ' . ($o->nickname ?? '-') . ' (' . Ui::ref('U', $o->reporter_id) . ') · '
+                . (self::REASON_LABEL[$o->reason] ?? $o->reason) . ' · ' . (self::REPORT_STATE[$o->status][0] ?? $o->status))->all(),
+            'pendingCount' => $same->where('status', 'pending')->count(),
+            'open' => $r->status === 'pending',
+            'block' => $block,
+            'acts' => $acts, 'canAct' => $default !== null,
+            'penalties' => $penalties,
+            'openNote' => in_array($type, ['open_request', 'open_quote'], true) ? '오픈견적을 숨기면 이 사유가 숨김 사유로 남고 고객 · 관련 작가에게 알림이 가요.' : null,
+            'resultText' => self::REPORT_RESULT_TEXT,
+            'resolveAction' => route('admin.reports.resolve', $r->id),
+        ];
+    }
+
+    /** 대상 미리보기 사진(최대 3장): 중고거래 글은 접수 때 사진, 오픈견적 요청은 지금 남은 사진(열람한 뒤에만) */
+    private function reportImages(string $type, string $id, array $s): array
+    {
+        $paths = match ($type) {
+            'used' => is_array($s['images'] ?? null) ? $s['images'] : [],
+            'open_request' => ($req = $this->db()->table('starttoo_open_requests')->where('id', (int) $id)->first(['ref_images', 'body_images']))
+                ? [...(json_decode($req->ref_images ?? '[]', true) ?: []), ...(json_decode($req->body_images ?? '[]', true) ?: [])] : [],
+            default => [],
+        };
+        $urls = app(MediaUrls::class);
+        return array_values(array_filter(array_map(fn ($p) => is_string($p) ? $urls->url($p, 300) : null, array_slice($paths, 0, 3))));
+    }
+
+    /**
+     * 신고 접수 때 남긴 내용(상담은 신고 시 첨부된 최근 메시지만 · 상담 채팅 전체는 열지 않는다).
+     * 채팅 메시지의 계좌 · 전화번호는 운영자에게도 가린다(상담 채팅 · 거래 채팅 열람과 같게).
+     */
     private function excerpt(string $type, array $s): string
     {
         // 메시지 종류는 영어 값(image 등) 대신 한글로 보여 준다
         $kind = fn (?string $k) => '(' . (['image' => '사진', 'artwork' => '작품 공유', 'system' => '안내'][$k] ?? '메시지') . ')';
         if ($type === 'consultation') {
             $lines = array_map(fn ($m) => ($m['sender_id'] === null ? '[안내]' : Ui::ref('U', $m['sender_id'])) . ': '
-                . ($m['kind'] === 'text' ? (string) $m['body'] : $kind($m['kind'])), array_slice($s['messages'] ?? [], -10));
+                . ($m['kind'] === 'text' ? UsedOperations::maskContacts((string) $m['body']) : $kind($m['kind'])), array_slice($s['messages'] ?? [], -10));
             return $lines ? implode("\n", $lines) : '(첨부된 메시지 없음)';
         }
-        if ($type === 'message' || $type === 'used_message') return ($s['kind'] ?? 'text') === 'text' ? (string) ($s['body'] ?? '') : $kind($s['kind'] ?? null);
+        if ($type === 'message' || $type === 'used_message') {
+            return ($s['kind'] ?? 'text') === 'text' ? UsedOperations::maskContacts((string) ($s['body'] ?? '')) : $kind($s['kind'] ?? null);
+        }
+        // 오픈견적 요청(열람한 뒤에만 부름): 종류 · 접수 때 고객 메모 / 견적: 금액 · 작가 한마디
+        if ($type === 'open_request') {
+            return implode("\n", array_filter([OpenRequests::KINDS[$s['kind'] ?? ''] ?? null, trim((string) ($s['memo'] ?? '')) ?: '(메모 없음)']));
+        }
+        if ($type === 'open_quote') {
+            return '견적 총액 ' . Ui::won((int) ($s['total'] ?? 0)) . ' · 예약금 ' . Ui::won((int) ($s['deposit'] ?? 0))
+                . (trim((string) ($s['message'] ?? '')) !== '' ? "\n" . trim((string) $s['message']) : '');
+        }
+        if ($type === 'reservation') {
+            return Ui::ref('R', $s['id'] ?? null) . ' · 총 ' . Ui::won((int) ($s['total'] ?? 0)) . ' · ' . Ui::date($s['starts_at'] ?? null, 'm.d H:i') . ' · '
+                . (($s['by'] ?? '') === 'artist' ? '작가가 신고' : '고객이 신고');
+        }
         // 중고거래 글: 제목 · 품목 · 가격 · 설명
         if ($type === 'used') {
             $price = isset($s['price']) ? ((int) $s['price'] === 0 ? '나눔' : number_format((int) $s['price']) . '원') : null;
@@ -822,49 +987,127 @@ class AdminModerationController extends AdminBaseController
         return $parts ? implode("\n", $parts) : '(남은 내용 없음)';
     }
 
+    /**
+     * 신고 처리: 숨김 · 제재 · 조치 없음. 같은 대상의 미처리 신고를 함께 처리한다(신고한 회원마다 결과 알림, 끌 수 있음).
+     * 상태 전이는 미처리 → 처리 완료(resolved) · 조치 없음(dismissed)만. 한 트랜잭션에서 회원 → 대상 → 신고 순으로 잠그고(Reports::moderate 와 같은 순서),
+     * 잠근 뒤 이 신고가 아직 미처리인지 다시 확인한다(다른 운영자가 먼저 처리했으면 거절).
+     */
     public function resolveReport(Request $request, int $id): RedirectResponse
     {
         $data = $request->validate([
-            'result' => ['required', 'in:처리 완료,반려'],
-            'penalty' => ['required', 'in:' . implode(',', array_keys(Sanctions::PENALTIES))],
-        ]);
-        $report = $this->db()->table('starttoo_reports')->where('id', $id)->first();
+            'act' => ['required', 'in:' . implode(',', array_keys(self::REPORT_ACTS))],
+            'reason' => ['required', 'string', 'max:500'],
+            'penalty' => ['nullable', 'required_if:act,sanction', 'string', 'max:20'],
+            'notify' => ['nullable', 'boolean'],
+        ], ['act.required' => '처리 방법을 골라 주세요.', 'reason.required' => '처리 사유를 적어 주세요.', 'penalty.required_if' => '제재 종류 · 기간을 골라 주세요.']);
+        $db = $this->db();
+        $report = $db->table('starttoo_reports')->where('id', $id)->first();
         abort_unless($report, 404);
-        if ($report->status !== 'pending') return back()->withErrors(['result' => '이미 처리된 신고예요.']);
-        // 오픈견적 요청 · 견적 신고는 M-OQ-01 에서만 처리한다(숨김 · 「신고 문제없음」 → 24시간 자동 숨김 해제가 거기서 맞춰진다)
-        if (in_array($report->target_type, ['open_request', 'open_quote'], true)) {
-            return redirect($this->targetHref($report->target_type, (string) $report->target_id) ?? route('admin.open-quotes'))
-                ->withErrors(['result' => '오픈견적 신고는 오픈견적 관리 화면에서 처리해 주세요.']);
+        $type = $report->target_type;
+        $act = $data['act'];
+        $reason = trim($data['reason']);
+        $notify = $request->boolean('notify');
+        // 권한: 종류별 권한(상담 채팅 · 중고거래 · 오픈견적) → 처리 방법 → 제재 종류
+        if ($block = $this->reportKindBlock($request, $type)) abort(403, $block);
+        $this->need($request, $act === 'dismiss' ? 'report.dismiss' : 'report.hide');
+        if ($act === 'hide' && in_array($type, self::REPORT_NO_HIDE, true)) {
+            return back()->withErrors(['act' => '이 신고는 숨길 대상이 없어요. 제재나 조치 없음으로 처리해 주세요.'])->withInput();
         }
-        $dismiss = $data['result'] === '반려';
-        $this->need($request, $dismiss ? 'report.dismiss' : 'report.hide');
-        if (!$dismiss) $this->need($request, $data['penalty'] === '경고' ? 'report.warn' : 'report.suspend');
+        $penalty = $act === 'sanction' ? $this->reportPenalty($request, $type, (string) $data['penalty']) : null;
 
         $operator = $this->operator($request);
-        // 감사 로그 대상은 저장값이라 옛 코드 형식(U-12)을 그대로 쓴다(표시할 때 바뀐다)
-        $target = $this->targetLabel($report->target_type, (string) $report->target_id, true);
-        // 같은 대상의 미처리 신고를 함께 처리한다(신고한 회원마다 처리 결과 알림이 간다)
-        $ids = $this->db()->table('starttoo_reports')->where('target_type', $report->target_type)->where('target_id', $report->target_id)
-            ->where('status', 'pending')->orderBy('id')->pluck('id')->map(fn ($v) => (int) $v)->all();
-        $reason = $dismiss ? '운영 콘솔 · 신고 반려' : "운영 콘솔 · 숨김 + {$data['penalty']}";
+        // 서비스 기록(안전 감사 · 제재 이력)에 남는 사유
+        $logReason = '운영 콘솔 · 신고함 · ' . self::REPORT_ACTS[$act] . ($penalty ? ' ' . $penalty['label'] : '') . ' · ' . $reason;
         try {
-            foreach ($ids as $rid) app(Reports::class)->moderate($rid, $dismiss ? 'dismiss' : 'hide', $operator, $reason);
-            $sanction = $dismiss ? null : app(Sanctions::class)->apply((int) $report->subject_user_id, $data['penalty'], $reason, $id, (int) $this->admin($request)->id);
-        } catch (\InvalidArgumentException $e) {
-            return back()->withErrors(['result' => $e->getMessage()]);
+            [$ids, $sanction, $nick] = $db->transaction(function () use ($db, $request, $report, $type, $act, $reason, $notify, $penalty, $operator, $logReason, $id) {
+                $subject = $db->table('starttoo_users')->where('id', $report->subject_user_id)->lockForUpdate()->first(['id', 'nickname', 'status']);
+                $db->table(Reports::table($type))->where('id', $report->target_id)->lockForUpdate()->first();
+                $ids = $db->table('starttoo_reports')->where('target_type', $type)->where('target_id', $report->target_id)
+                    ->where('status', 'pending')->orderBy('id')->lockForUpdate()->pluck('id')->map(fn ($v) => (int) $v)->all();
+                if (!in_array($id, $ids, true)) throw new \DomainException('이미 처리된 신고예요. 목록을 새로 고쳐 확인해 주세요.');
+                if ($penalty && $penalty['used'] && ($subject->status ?? 'withdrawn') === 'withdrawn') {
+                    throw new \DomainException('탈퇴한 회원은 중고거래 정지를 할 수 없어요.');
+                }
+                if ($act === 'dismiss') {
+                    // 오픈견적 요청 「문제없음」: 24시간 미처리로 자동 숨김된 요청이면 되돌린다(운영이 직접 숨긴 건 그대로)
+                    if ($type === 'open_request') app(OpenRequests::class)->moderate((int) $report->target_id, 'dismiss', $reason);
+                } else {
+                    $this->hideOpenTarget($report, $reason);
+                }
+                // 숨김 · 제재 → hide(대상 숨김 + 처리 완료), 조치 없음 → dismiss. 대상 숨김 칸이 없는 종류는 신고만 기록된다(Reports::moderate)
+                foreach ($ids as $rid) app(Reports::class)->moderate($rid, $act === 'dismiss' ? 'dismiss' : 'hide', $operator, $logReason, $notify);
+                $sanction = $penalty ? $this->applyReportSanction($request, $report, $penalty, $logReason) : null;
+                return [$ids, $sanction, $subject->nickname ?? null];
+            }, 3);
+        } catch (\DomainException | \InvalidArgumentException $e) {
+            return back()->withErrors(['act' => $e->getMessage()])->withInput();
         }
         Ui::forgetBadges();
-        Cache::forget('starttoo:admin:dashboard');
 
-        $nick = $this->db()->table('starttoo_users')->where('id', $report->subject_user_id)->value('nickname');
-        if ($dismiss) {
-            // 신고 결과 「반려」 → 화면 표기 「조치 없음」(전송값 result=반려 · 저장 상태 dismissed 는 그대로)
-            $this->audit($request, '제재', '신고 조치 없음', "{$target} · 신고 " . count($ids) . '건', ['reports' => $ids]);
-            return back()->with('status', '신고 ' . count($ids) . '건을 조치 없음으로 처리했어요');
+        // 감사 로그 대상은 저장값이라 옛 코드 형식(U-12)을 그대로 쓴다(표시할 때 바뀐다)
+        $target = $this->targetLabel($type, (string) $report->target_id, true);
+        $who = ($nick ?? '회원') . " (U-{$report->subject_user_id})";
+        $noHide = in_array($type, self::REPORT_NO_HIDE, true);
+        $what = match ($act) {
+            'dismiss' => '신고 조치 없음',
+            'hide' => '콘텐츠 숨김',
+            default => ($noHide ? '' : '콘텐츠 숨김 + ') . $penalty['label'],
+        };
+        $this->audit($request, '제재', $what, "{$target} · {$who}", ['reports' => $ids, 'reason' => $reason, 'notify' => $notify,
+            'penalty' => $penalty['label'] ?? null, 'until' => $sanction['until'] ?? null]);
+        $n = count($ids);
+        $tail = ($notify ? ' · 신고자에게 결과 알림을 보냈어요' : ' · 신고자 알림 없이 처리했어요')
+            . ($sanction && !($sanction['applied'] ?? true) ? ' (탈퇴 회원이라 이력만 남겼어요)' : '');
+        $msg = match ($act) {
+            'dismiss' => "신고 {$n}건을 조치 없음으로 닫았어요",
+            'hide' => "신고 {$n}건 처리 · 대상을 숨겼어요",
+            default => "신고 {$n}건 처리 · " . ($nick ?? Ui::ref('U', $report->subject_user_id)) . ' · ' . ($noHide ? '' : '숨김 + ') . $penalty['label'] . ' 적용했어요',
+        };
+        return back()->with('status', $msg . $tail);
+    }
+
+    /** 제재 종류 · 기간 확인(+ 권한): 일반 제재(Sanctions::PENALTIES) 또는 중고거래 신고의 중고거래 정지(used:일수) */
+    private function reportPenalty(Request $request, string $type, string $value): array
+    {
+        if (isset(Sanctions::PENALTIES[$value])) {
+            $this->need($request, $value === '경고' ? 'report.warn' : 'report.suspend');
+            return ['used' => false, 'label' => $value, 'days' => null];
         }
-        $this->audit($request, '제재', "콘텐츠 숨김 + {$data['penalty']}", "{$target} · " . ($nick ?? 'U-' . $report->subject_user_id) . " (U-{$report->subject_user_id})",
-            ['reports' => $ids, 'penalty' => $data['penalty'], 'until' => $sanction['until'] ?? null]);
-        $author = $nick ?? Ui::ref('U', $report->subject_user_id);
-        return back()->with('status', "{$author} · 숨김 + {$data['penalty']} 적용했어요" . (($sanction['applied'] ?? true) ? '' : ' (탈퇴 회원이라 이력만 남겼어요)'));
+        if (preg_match('/^used:(\d+)$/', $value, $m) && in_array((int) $m[1], self::USED_BAN_DAYS, true) && in_array($type, ['used', 'used_message'], true)) {
+            $this->need($request, 'used.ban');
+            return ['used' => true, 'label' => "중고거래 정지 {$m[1]}일", 'days' => (int) $m[1]];
+        }
+        throw \Illuminate\Validation\ValidationException::withMessages(['penalty' => '제재 종류 · 기간을 확인해 주세요.']);
+    }
+
+    /**
+     * 오픈견적 요청 · 견적 숨김(hidden_at · 고객 · 작가 알림은 OpenRequests::moderate). 다른 종류는 Reports::moderate 가 숨긴다.
+     * 운영이 이미 숨긴 것은 다시 숨기지 않는다(알림 중복 방지). 24시간 자동 숨김 요청은 운영 숨김으로 바꾼다.
+     */
+    private function hideOpenTarget(object $report, string $reason): void
+    {
+        $db = $this->db();
+        if ($report->target_type === 'open_request') {
+            $req = $db->table('starttoo_open_requests')->where('id', (int) $report->target_id)->first(['hidden_at', 'hide_auto']);
+            if ($req && ($req->hidden_at === null || $req->hide_auto)) app(OpenRequests::class)->moderate((int) $report->target_id, 'hide', $reason);
+        } elseif ($report->target_type === 'open_quote') {
+            $quote = $db->table('starttoo_open_quotes')->where('id', (int) $report->target_id)->first(['request_id', 'hidden_at']);
+            if ($quote && $quote->hidden_at === null) app(OpenRequests::class)->moderate((int) $quote->request_id, 'quote_hide', $reason, (int) $report->target_id);
+        }
+    }
+
+    /**
+     * 「제재」 적용(2026-12-16 결정 A안: 고른 종류 · 기간을 바로 적용 · 소명은 1:1 문의 → 제재 현황에서 해제).
+     * 제재 흐름이 바뀌면(예: 제재 현황으로 넘겨 적용 예정) 이 메서드만 바꾼다.
+     */
+    private function applyReportSanction(Request $request, object $report, array $penalty, string $reason): array
+    {
+        $adminId = (int) $this->admin($request)->id;
+        if ($penalty['used']) {
+            // 회원 상세 「중고거래 정지」와 같은 처리(판매 글 숨김 · 제재 이력 · 안내 알림)
+            $until = app(UsedOperations::class)->ban((int) $report->subject_user_id, $penalty['days'], $reason, $adminId);
+            return ['applied' => true, 'until' => $until?->toIso8601String()];
+        }
+        return app(Sanctions::class)->apply((int) $report->subject_user_id, $penalty['label'], $reason, (int) $report->id, $adminId);
     }
 }

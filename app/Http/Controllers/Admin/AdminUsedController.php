@@ -19,7 +19,8 @@ use Illuminate\View\View;
  * - 거래 채팅: 모든 거래 채팅방. 열람 사유를 고르면 30분 동안 대화를 볼 수 있고, 열람마다 감사 로그 · 계좌 · 전화번호는 가린다
  * - 감지 단어: 금지 품목 감지 단어 더하기 · 빼기
  * - 판매 글: 전체 판매 글 카드 목록 · 숨김 · 다시 노출 · 삭제(게시물 · 작품에서 옮겨 옴)
- * 신고는 신고 · 차단, 이용 정지는 회원 상세에서 한다.
+ * 신고(글 · 거래 채팅, 금지 품목 · 사기 포함)는 신고함에서 처리하고 여기서는 「신고 N건 → 신고함」으로 잇는다(2026-12-16).
+ * 이용 정지는 회원 상세 또는 신고함 「제재」에서 한다.
  */
 class AdminUsedController extends AdminBaseController
 {
@@ -69,7 +70,8 @@ class AdminUsedController extends AdminBaseController
         $q = $this->db()->table('starttoo_used_items as i')->join('starttoo_users as u', 'u.id', '=', 'i.user_id')
             ->selectRaw("i.*, u.nickname,"
                 . " (select count(*) from starttoo_reports r where r.target_type = 'used' and r.target_id = i.id) as reports,"
-                . " (select count(*) from starttoo_reports r where r.target_type = 'used' and r.target_id = i.id and r.status = 'pending') as pending");
+                . " (select count(*) from starttoo_reports r where r.target_type = 'used' and r.target_id = i.id and r.status = 'pending') as pending,"
+                . " (select min(r.id) from starttoo_reports r where r.target_type = 'used' and r.target_id = i.id and r.status = 'pending') as first_pending");
         if ($author) $q->where('i.user_id', $author);
         if ($term !== '') {
             $like = '%' . addcslashes(mb_substr($term, 0, 40), '%_\\') . '%';
@@ -114,7 +116,9 @@ class AdminUsedController extends AdminBaseController
                 'meta' => ((int) $i->price === 0 ? '나눔' : number_format((int) $i->price) . '원') . ' · ' . (self::STATUS[$i->status] ?? $i->status)
                     . ' · 채팅 ' . number_format((int) $i->chat_count) . ' · 관심 ' . number_format((int) $i->like_count),
                 'reports' => number_format((int) $i->reports),
-                'reportsHref' => (int) $i->reports > 0 ? route('admin.reports', ['tab' => '전체', 'target' => "used:{$i->id}"]) : null,
+                // 미처리 신고는 신고함에서 처리: 「신고 N건 → 신고함」(첫 미처리 신고를 연다), 처리된 신고만 있으면 그 글의 신고 기록
+                'report' => (int) $i->pending > 0 ? ['label' => '신고 ' . (int) $i->pending . '건 → 신고함', 'href' => route('admin.reports', ['tg' => '중고', 'sel' => (int) $i->first_pending])] : null,
+                'reportsHref' => (int) $i->reports > 0 ? route('admin.reports', ['st' => '전체', 'target' => "used:{$i->id}"]) : null,
                 'aria' => mb_strimwidth($title, 0, 40, '…') . ' 선택',
                 'image' => $urls->url((json_decode((string) $i->images, true) ?: [])[0] ?? null, 600),
                 'thumb' => 'position: relative; aspect-ratio: 4 / 3; overflow: hidden; background: ' . $tones[$n % 4],
@@ -187,16 +191,17 @@ class AdminUsedController extends AdminBaseController
         $total = (clone $q)->count();
         $rows = $q->orderByDesc('r.last_message_at')->orderByDesc('r.id')->offset(($page - 1) * self::PER_PAGE)->limit(self::PER_PAGE)
             ->get(['r.id', 'r.item_id', 'r.seller_id', 'r.buyer_id', 'r.last_message_at', 'i.title', 'i.status', 's.nickname as seller', 'b.nickname as buyer']);
-        // 신고된 방(그 방 메시지 신고) 표시
-        $reported = $rows->isEmpty() ? [] : $db->table('starttoo_reports as rp')->join('starttoo_used_messages as m', 'm.id', '=', 'rp.target_id')
-            ->where('rp.target_type', 'used_message')->whereIn('m.room_id', $rows->pluck('id')->all())->pluck('m.room_id')->map(fn ($v) => (int) $v)->unique()->all();
+        // 신고된 방(그 방 메시지 신고): 미처리 건수 · 첫 미처리 신고 → 「신고 N건 → 신고함」(쿼리 1번 · 처리는 신고함에서)
+        $reported = $rows->isEmpty() ? collect() : $db->table('starttoo_reports as rp')->join('starttoo_used_messages as m', 'm.id', '=', 'rp.target_id')
+            ->where('rp.target_type', 'used_message')->where('rp.status', 'pending')->whereIn('m.room_id', $rows->pluck('id')->all())
+            ->groupBy('m.room_id')->selectRaw('m.room_id as room_no, count(*) as n, min(rp.id) as first_id')->get()->keyBy('room_no');
         $selId = (int) $request->query('sel', 0);
         if (!$selId || !$db->table('starttoo_used_rooms')->where('id', $selId)->exists()) $selId = (int) ($rows->first()->id ?? 0);
         $list = $rows->map(fn ($r) => [
             'id' => Ui::ref('T', $r->id), 'title' => mb_strimwidth((string) $r->title, 0, 40, '…'), 'itemHref' => Ui::contentUrl('used', $r->item_id),
             'seller' => $r->seller ?? '-', 'buyer' => $r->buyer ?? '-', 'sellerHref' => Ui::memberUrl($r->seller_id), 'buyerHref' => Ui::memberUrl($r->buyer_id),
             'status' => self::STATUS[$r->status] ?? $r->status, 'last' => Ui::date($r->last_message_at, 'm.d H:i'),
-            'reported' => in_array((int) $r->id, $reported, true),
+            'report' => ($rep = $reported->get($r->id)) ? ['label' => '신고 ' . (int) $rep->n . '건 → 신고함', 'href' => route('admin.reports', ['tg' => '중고', 'sel' => (int) $rep->first_id])] : null,
             'rowStyle' => Ui::rowBg((int) $r->id === $selId), 'href' => Ui::url(['sel' => $r->id]),
         ])->all();
 
