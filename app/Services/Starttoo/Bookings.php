@@ -682,8 +682,9 @@ class Bookings
         $month = [today()->startOfMonth(), today()->endOfMonth()];
         $old = $this->scoped($artist, 'artist', 'action');
         $new = $this->rsvAction($artist);
-        $pending = collect($this->scoped($artist, 'artist', 'action')->orderBy('starts_at')->limit(3)->get()->map(fn ($b) => $this->format($b, $artist) + ['kind' => 'booking']))
-            ->merge($this->rsvAction($artist)->orderBy('starts_at')->limit(3)->get()->map(fn ($r) => $this->rsvItem($r, $artist)))
+        // 처리할 예약: 관련 행을 묶어 한 번에(formatMany), 같은 질의를 다시 만들지 않고 위 $old · $new 를 복사해 쓴다
+        $pending = collect($this->formatMany((clone $old)->orderBy('starts_at')->limit(3)->get(), $artist))->map(fn ($b) => $b + ['kind' => 'booking'])
+            ->merge((clone $new)->orderBy('starts_at')->limit(3)->get()->map(fn ($r) => $this->rsvItem($r, $artist)))
             ->sortBy('starts_at')->take(3)->values()->all();
         return [
             'action' => $old->count() + $new->count(),
