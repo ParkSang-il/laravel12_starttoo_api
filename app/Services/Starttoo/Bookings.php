@@ -161,6 +161,8 @@ class Bookings
             'taken' => (object) $taken,
             'min_date' => today()->addDay()->toDateString(),
             'max_date' => today()->addDays(self::MAX_DAYS)->toDateString(),
+            // 예약 요청 화면: 이 시간 안 시각을 고르면 「확정 뒤 앱에서 바꾸거나 취소할 수 없어요」 안내
+            'change_cutoff_hours' => $this->cutoffHours(),
         ];
     }
 
@@ -298,6 +300,10 @@ class Bookings
                 $this->fail(409, 'BOOKING_CHANGE_DEADLINE', "시술 {$b->free_days}일 전부터는 일정을 바꿀 수 없어요. 채팅으로 작가와 상의해주세요.");
             }
             if ($at->equalTo(Carbon::parse($b->starts_at))) $this->fail(422, 'INVALID_BOOKING', '지금 예약과 다른 시간을 골라주세요.');
+            // 12-16: 24시간(규칙 값) 안 날짜로 옮기는 변경은 막는다(새 예약 요청은 허용)
+            if ($at->lt(now()->addHours($this->cutoffHours()))) {
+                $this->fail(409, 'BOOKING_CHANGE_DEADLINE', "{$this->cutoffHours()}시간 안 날짜로는 바꿀 수 없어요.");
+            }
             $this->assertSlot((int) $b->artist_id, $at, (int) $b->id);
             $this->update($b, ['status' => 'change_requested', 'change_starts_at' => $at, 'change_by' => 'customer']);
             $this->message($b, $viewer, '예약 일정 변경을 요청했어요 · '.$this->label(Carbon::parse($b->starts_at)).' → '.$this->label($at), 'change_requested', null,
@@ -670,10 +676,23 @@ class Bookings
             $b = $this->db()->table('starttoo_bookings')->where('case_id', $room->current_case_id)->orderByDesc('id')->first();
             return $b ? $this->format($b, $viewer) : null;
         }
-        // 채팅방 상단 예약 바(pin=true): 같은 방(같은 고객 · 작가)에 예약이 여러 건일 수 있다 → 진행 중 우선:
-        // 시술 전(가까운 순) → 시술 완료 대기 → 확인 건 진행 중 → 가장 최근 예약
-        $rows = $this->db()->table('starttoo_bookings')->where('consultation_id', $roomId)->orderByDesc('id')->limit(50)->get();
-        if ($rows->isEmpty()) return null;
+        // 채팅방 상단 예약 바(pin=true): 채팅 목록 방 태그와 같은 기준
+        return $this->pinnedForRooms($viewer, [$roomId])[$roomId] ?? null;
+    }
+
+    /**
+     * 방마다 대표 예약(채팅방 상단 바 · 채팅 목록 방 태그). 같은 방(같은 고객 · 작가)에 예약이 여러 건일 수 있다 → 진행 중 우선:
+     * 시술 전(가까운 순) → 시술 완료 대기 → 확인 건 진행 중 → 가장 최근 예약.
+     * 방 묶음 단위로 읽는다(예약 1번 + 확인 건 1번 + formatMany), 방마다 조회하지 않는다. 참여 확인은 부르는 쪽 몫.
+     *
+     * @param  int[]  $roomIds
+     * @return array<int, array> 방 id → 예약(format)
+     */
+    public function pinnedForRooms(int $viewer, array $roomIds): array
+    {
+        if (!$roomIds) return [];
+        $rows = $this->db()->table('starttoo_bookings')->whereIn('consultation_id', $roomIds)->orderByDesc('id')->get();
+        if ($rows->isEmpty()) return [];
         $open = $this->db()->table('starttoo_booking_cases')->whereIn('booking_id', $rows->pluck('id'))
             ->whereIn('status', ['waiting', 'escalated', 'appeal', 'review'])->distinct()->pluck('booking_id')->map(fn ($v) => (int) $v)->flip();
         $now = now();
@@ -684,8 +703,10 @@ class Bookings
             if ($open->has((int) $b->id)) return [2, -(int) $b->id];
             return [3, -(int) $b->id];
         };
-        $b = $rows->sort(fn ($x, $y) => $rank($x) <=> $rank($y))->first();
-        return $this->format($b, $viewer);
+        $picked = $rows->groupBy('consultation_id')->map(fn ($g) => $g->sort(fn ($x, $y) => $rank($x) <=> $rank($y))->first())->values();
+        $out = [];
+        foreach ($this->formatMany($picked, $viewer) as $i => $f) $out[(int) $picked[$i]->consultation_id] = $f;
+        return $out;
     }
 
     /** 4-05 캘린더: 날짜별 확정·대기 수 + 휴무 */

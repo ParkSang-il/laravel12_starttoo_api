@@ -336,7 +336,9 @@ class Consultations
         $rows = $q->orderByDesc('c.last_message_at')->orderByDesc('c.id')->limit(21)->get(['c.*']);
         $page = $rows->take(20);
         $last = $page->last();
-        return ['items' => $page->map(fn ($r) => $this->summaryRow($viewer, $r))->values()->all(),
+        // 방 태그: 방 대표 예약(채팅방 상단 바와 같은 기준), 페이지 묶음으로 한 번에
+        $pinned = app(Bookings::class)->pinnedForRooms($viewer, $page->pluck('id')->map(fn ($v) => (int) $v)->all());
+        return ['items' => $page->map(fn ($r) => $this->summaryRow($viewer, $r) + ['booking' => $pinned[(int) $r->id] ?? null])->values()->all(),
             'next_cursor' => $rows->count() > 20 ? base64_encode($last->last_message_at.'|'.$last->id) : null,
             'unread_total' => $this->unreadTotal($viewer)];
     }
