@@ -95,7 +95,7 @@ class RuleValues
         // F17 오픈견적(서비스 제15조의2)
         'openq.close_days' => ['오픈견적', '자동 마감(올린 날부터)', 14, '일', 'SVC.OPENQ'],
         'openq.extend_days' => ['오픈견적', '연장 1회', 14, '일', 'SVC.OPENQ'],
-        'openq.extend_max' => ['오픈견적', '연장 횟수 상한(0 = 무제한)', 0, '회', 'SVC.OPENQ'],        'openq.min_artists' => ['오픈견적', '지역 작가 수 안내 기준(미만이면 노란 안내)', 5, '명', null],
+        'openq.extend_max' => ['오픈견적', '연장 횟수 상한(0 = 무제한)', 0, '회', 'SVC.OPENQ'],        'openq.min_artists' => ['오픈견적', '지역 작가 적음 안내 기준(이하면 「작가가 적어요」 안내, 숫자는 앱에 안 보임)', 5, '명', null],
         'openq.home_every' => ['오픈견적', '작가 홈 피드 카드 간격', 8, '게시물', null],
         'openq.photo_keep_days' => ['오픈견적', '마감 뒤 사진 보관', 30, '일', 'PRIV.RETENTION'],
         'openq.cap_enabled' => ['오픈견적', '고객당 진행 중 오픈견적 상한 사용', false, '켜기/끄기', null],

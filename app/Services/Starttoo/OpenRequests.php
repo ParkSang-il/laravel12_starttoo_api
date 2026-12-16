@@ -102,12 +102,15 @@ class OpenRequests
         return $q->groupBy('ash.region')->selectRaw('ash.region, count(*) as n')->pluck('n', 'region')->map(fn ($n) => (int) $n)->all();
     }
 
+    /** 지역 작가 수는 앱에 주지 않는다(2026-12-16 결정): 기준(openq.min_artists) 이하면 「적어요」 안내만 */
+    private function fewArtists(int $count): bool { return $count <= $this->rules()->int('openq.min_artists'); }
+
+    public const FEW_ARTISTS_NOTE = '이 지역은 아직 작가가 적어요 · 견적이 적게 올 수 있어요';
+
     private function supplyNote(string $region): array
     {
-        $count = $this->supply($region)[$region] ?? 0;
-        $min = $this->rules()->int('openq.min_artists');
-        return ['artist_count' => $count, 'artist_low' => $count < $min,
-            'artist_note' => $count < $min ? "이 지역에는 아직 작가가 {$count}명뿐이에요. 견적이 적게 올 수 있어요." : "이 지역 작가 {$count}명에게 새 요청 알림이 가요"];
+        $few = $this->fewArtists($this->supply($region)[$region] ?? 0);
+        return ['artist_few' => $few, 'artist_note' => $few ? self::FEW_ARTISTS_NOTE : null];
     }
 
     /** 예산 표시(앱 · 관리자 · 채팅 요청서 공통): 20~40만 원 · 20만 원 이상 · 15만 원 이하 · 상관없음 */
@@ -165,18 +168,16 @@ class OpenRequests
     public function form(int $viewer): array
     {
         $supply = $this->supply();
-        $min = $this->rules()->int('openq.min_artists');
         return [
             'can_post' => !$this->isArtist($viewer), 'age_state' => app(Bookings::class)->ageState($viewer),
             'identity_provider' => app(IdentityVerifications::class)->provider(),
             'kinds' => $this->pairs(self::KINDS), 'sizes' => collect(self::SIZES)->map(fn ($hint, $id) => ['id' => $id, 'label' => $id, 'hint' => $hint])->values()->all(),
             'body_parts' => app(Artworks::class)->options()['body_parts'],
             'styles' => [...app(Artworks::class)->options()['styles'], ['id' => self::UNKNOWN_STYLE, 'label' => '잘 모르겠어요']],
-            'regions' => collect($this->regionLabels())->map(function ($label, $id) use ($supply, $min) {
-                $n = $supply[$id] ?? 0;
-                return ['id' => $id, 'label' => $label, 'artist_count' => $n, 'artist_low' => $n < $min];
-            })->values()->all(),
-            'timings' => $this->pairs(self::TIMINGS), 'min_artists' => $min,
+            'regions' => collect($this->regionLabels())
+                ->map(fn ($label, $id) => ['id' => $id, 'label' => $label, 'few' => $this->fewArtists($supply[$id] ?? 0)])->values()->all(),
+            'few_note' => self::FEW_ARTISTS_NOTE,
+            'timings' => $this->pairs(self::TIMINGS),
             'consents' => collect(self::CONSENTS)->map(fn ($label, $key) => ['key' => $key, 'label' => $label])->values()->all(),
             'provide' => $this->provideNotice(),
             'close_days' => $this->rules()->int('openq.close_days'),
@@ -225,6 +226,8 @@ class OpenRequests
         $in = $v->validated();
         $done = $this->db()->table('starttoo_open_requests')->where('customer_id', $viewer)->where('client_id', $in['client_id'])->first();
         if ($done) return $this->showMine($viewer, (int) $done->id);
+        // 요청 내용(메모)은 필수(2026-12-16 결정)
+        if (trim((string) ($in['memo'] ?? '')) === '') $this->fail(422, 'OPEN_REQUEST_MEMO', '요청 내용을 적어야 올릴 수 있어요.');
         $this->assertNoContact(['memo' => $in['memo'] ?? null]);
         if ($this->isArtist($viewer)) $this->fail(403, 'OPEN_REQUEST_CUSTOMER_ONLY', '오픈견적은 고객 계정만 올릴 수 있어요.');
         match (app(Bookings::class)->ageState($viewer)) {
@@ -239,7 +242,8 @@ class OpenRequests
         $body = array_values($in['body_media_ids'] ?? []);
         // 커버업(R7): 지금 있는 문신 사진과 참고 이미지 둘 다 1장 이상
         if ($in['kind'] === 'cover' && (!$body || !$ref)) $this->fail(422, 'OPEN_REQUEST_COVER_PHOTO', '커버업은 지금 있는 문신 사진과 참고 이미지가 각각 1장 이상 필요해요.');
-        if (!$ref && !$body) $this->fail(422, 'OPEN_REQUEST_PHOTO', '참고 이미지나 부위 사진을 1장 이상 넣어주세요.');
+        // 새 타투도 참고 이미지 1장 이상(디자인 OpenRequestWrite · 2026-12-16), 부위 사진은 선택
+        if (!$ref) $this->fail(422, 'OPEN_REQUEST_PHOTO', '참고 이미지를 1장 이상 넣어주세요.');
         $key = 'starttoo:openq:create:'.$viewer;
         if (RateLimiter::tooManyAttempts($key, 5)) $this->fail(429, 'OPEN_REQUEST_RATE_LIMIT', '잠시 후 다시 올려주세요.');
         RateLimiter::hit($key, 3600);
@@ -355,7 +359,7 @@ class OpenRequests
         $r = $this->mineRow($viewer, $id);
         $sort = ($input['sort'] ?? 'arrived') === 'price' ? 'price' : 'arrived';
         $q = $this->visibleQuotes()->where('oq.request_id', $id);
-        $sort === 'price' ? $q->orderBy('oq.total')->orderBy('oq.sent_at') : $q->orderBy('oq.sent_at');
+        $sort === 'price' ? $q->orderBy('oq.total')->orderBy('oq.sent_at')->orderBy('oq.id') : $q->orderBy('oq.sent_at')->orderBy('oq.id');
         $quotes = $q->get(['oq.*']);
         $blocked = app(Blocks::class)->blockedAmong($viewer, $quotes->pluck('artist_id')->map(fn ($v) => (int) $v)->all());
         $quotes = $quotes->reject(fn ($o) => in_array((int) $o->artist_id, $blocked, true));
@@ -696,6 +700,8 @@ class OpenRequests
             'deposit_method' => ['required', Rule::in(array_keys(Consultations::DEPOSIT_METHODS))], 'deposit_method_note' => ['nullable', 'string', 'max:100'],
             'message' => ['nullable', 'string', 'max:500'],
             'artwork_ids' => ['sometimes', 'array', 'max:3'], 'artwork_ids.*' => ['uuid', 'distinct'],
+            // 고치기(v2~): 고친 화면이 본 버전. 보낸 견적을 이 값 없이(새로 보내기로) 덮어쓰지 않는다
+            'base_version' => ['nullable', 'integer', 'min:1'],
         ]);
         if ($v->fails()) {
             $errors = array_keys($v->errors()->toArray());
@@ -720,6 +726,10 @@ class OpenRequests
             $mine = $this->db()->table('starttoo_open_quotes')->where('request_id', $id)->where('artist_id', $artist)->lockForUpdate()->first();
             if ($mine && $mine->status === 'reacted') $this->fail(409, 'OPEN_QUOTE_LOCKED', '고객이 반응한 견적은 고칠 수 없어요. 채팅에서 조율해 주세요.');
             if ($mine && $mine->hidden_at !== null) $this->fail(409, 'OPEN_QUOTE_HIDDEN', '운영 정책에 따라 숨김 처리된 견적이에요.');
+            // 허용 전이: 없음 → sent(v1) · withdrawn → sent(다시 보내기) · sent → sent(고치기, 본 버전이 맞을 때만)
+            if ($mine && $mine->status === 'sent' && (int) ($in['base_version'] ?? 0) !== (int) $mine->version) {
+                $this->fail(409, 'OPEN_QUOTE_STALE', '이미 보낸 견적이 있어요. 보낸 견적을 다시 불러올게요.');
+            }
             $now = now();
             $fields = [
                 'subject' => trim((string) ($in['subject'] ?? '')) ?: mb_substr(($this->partLabels()[$r->body_part] ?? '').' '.$r->size.' '.(self::KINDS[$r->kind] ?? ''), 0, 100),

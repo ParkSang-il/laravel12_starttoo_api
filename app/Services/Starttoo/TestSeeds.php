@@ -155,8 +155,9 @@ class TestSeeds
             // 5. 오픈견적
             $req = $this->request($a, $this->region, 'blackwork', ['memo' => '테스트: 팔뚝에 블랙워크 작업 원해요']);
             $q1 = $this->openQuote($req, $a, $d2, 250000);
-            $q2 = $this->openQuote($req, $a, $d3, 320000, ['valid_days' => 3, 'valid_until' => $now->copy()->subDay(), 'sent_at' => $now->copy()->subDays(4)]);
-            $q3 = $this->openQuote($req, $a, $d4, 400000, ['version' => 2, 'updated_at' => $now->copy()->subHour()]);
+            $q2 = $this->openQuote($req, $a, $d3, 320000, ['valid_days' => 3, 'valid_until' => $now->copy()->subDay()->endOfDay(), 'sent_at' => $now->copy()->subDays(4)]);
+            $q3 = $this->openQuote($req, $a, $d4, 400000, ['version' => 2, 'sent_at' => $now->copy()->subDays(2), 'updated_at' => $now->copy()->subHour()]);
+            // 도착순(Q2 → Q3 → Q1)과 낮은 금액순(Q1 → Q2 → Q3)이 달라야 정렬을 확인할 수 있다
             $this->note('5 오픈견적(A)', "OQ-{$req}", "A 의 열린 요청 · 견적 3건: Q-{$q1} 25만 원 · Q-{$q2} 32만 원(유효기간 지남) · Q-{$q3} 40만 원(v2)");
             $x = $this->request($a, $this->region, 'fine_line', ['status' => 'closed', 'close_reason' => 'self', 'closed_at' => $now->copy()->subDay(),
                 'closes_at' => $now->copy()->subDay(), 'created_at' => $now->copy()->subDays(6)]);
@@ -390,13 +391,14 @@ class TestSeeds
             'total' => $total, 'deposit' => $deposit, 'deposit_method' => 'transfer', 'duration' => '2시간',
             'cancel_terms' => '시술 3일 전까지 예약금 전액 환불, 그 뒤에는 환불 없어요.', 'valid_until' => $created->copy()->addDays(7), 'created_at' => $created]));
         $confirmed = in_array($status, ['confirmed', 'completed', 'no_show'], true) ? min($created->copy()->addDay(), now()) : null;
-        $id = $this->track('starttoo_bookings', (int) $this->db()->table('starttoo_bookings')->insertGetId([
+        // $extra 가 기본값을 덮어쓴다(array_replace. 배열 + 는 왼쪽 값이 남아 덮어쓰지 못한다)
+        $id = $this->track('starttoo_bookings', (int) $this->db()->table('starttoo_bookings')->insertGetId(array_replace([
             'consultation_id' => $room, 'case_id' => $case, 'quote_id' => $quote, 'customer_id' => $customer, 'artist_id' => $artist,
             'client_id' => (string) Str::uuid(), 'starts_at' => $at, 'status' => $status, 'subject' => $subject, 'total' => $total, 'deposit' => $deposit,
             'duration' => '2시간', 'free_days' => 3, 'max_changes' => 1, 'age_check' => 'identity', 'age_checked_at' => $created,
             'confirmed_at' => $confirmed, 'completed_at' => $status === 'completed' ? $at->copy()->addHours(2) : null,
             'created_at' => $created, 'updated_at' => now(),
-        ] + $extra));
+        ], $extra)));
         $this->pairs[$id] = [$customer, $artist];
         return $id;
     }
@@ -404,34 +406,34 @@ class TestSeeds
     private function bcase(int $booking, string $kind, string $status, int $opener, array $extra = []): int
     {
         [$customer, $artist] = $this->pairs[$booking];
-        return $this->track('starttoo_booking_cases', (int) $this->db()->table('starttoo_booking_cases')->insertGetId([
+        return $this->track('starttoo_booking_cases', (int) $this->db()->table('starttoo_booking_cases')->insertGetId(array_replace([
             'booking_id' => $booking, 'kind' => $kind, 'status' => $status, 'opened_by' => $opener, 'customer_id' => $customer, 'artist_id' => $artist,
             'created_at' => now()->subDays(1), 'updated_at' => now(),
-        ] + $extra));
+        ], $extra)));
     }
 
     private function request(int $customer, string $region, ?string $style, array $extra = []): int
     {
         $now = now();
-        return $this->track('starttoo_open_requests', (int) $this->db()->table('starttoo_open_requests')->insertGetId([
+        return $this->track('starttoo_open_requests', (int) $this->db()->table('starttoo_open_requests')->insertGetId(array_replace([
             'customer_id' => $customer, 'kind' => 'new', 'body_part' => 'forearm', 'size' => 'M', 'style' => $style, 'region' => $region,
             'budget_min' => 150000, 'budget_max' => 300000, 'timing' => 'this_month', 'memo' => '기기 테스트용 요청이에요.',
             'status' => 'open', 'closes_at' => $now->copy()->addDays(app(RuleValues::class)->int('openq.close_days')),
             'consent' => json_encode(['agreed_at' => $now->toIso8601String(), 'test_seed' => $this->run]),
             'age_check' => 'identity', 'age_checked_at' => $now, 'client_id' => (string) Str::uuid(), 'created_at' => $now, 'updated_at' => $now,
-        ] + $extra));
+        ], $extra)));
     }
 
     private function openQuote(int $request, int $customer, int $artist, int $total, array $extra = []): int
     {
         $now = now();
-        return $this->track('starttoo_open_quotes', (int) $this->db()->table('starttoo_open_quotes')->insertGetId([
+        return $this->track('starttoo_open_quotes', (int) $this->db()->table('starttoo_open_quotes')->insertGetId(array_replace([
             'request_id' => $request, 'artist_id' => $artist, 'customer_id' => $customer, 'version' => 1, 'status' => 'sent',
             'subject' => '팔뚝 블랙워크(테스트 견적)', 'items' => json_encode([['label' => '작업비', 'amount' => $total]], JSON_UNESCAPED_UNICODE),
             'total' => $total, 'deposit' => intdiv($total, 10), 'duration' => '2시간', 'cancel_terms' => '시술 3일 전까지 예약금 전액 환불, 그 뒤에는 환불 없어요.',
             'deposit_method' => 'transfer', 'valid_days' => 7, 'valid_until' => $now->copy()->addDays(7), 'message' => '기기 테스트용 견적이에요.',
             'sent_at' => $now, 'created_at' => $now, 'updated_at' => $now,
-        ] + $extra));
+        ], $extra)));
     }
 
     private function report(int $reporter, int $request, int $subject, string $reason, Carbon $at): int
