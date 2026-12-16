@@ -249,9 +249,12 @@ final class AdminUi
         return route('admin.reports', ['tab' => '전체', 'subject' => $userId]);
     }
 
+    /** 회원의 예약 목록: 결제를 끈 동안은 직접 거래 예약 콘솔, 켜면 결제 예약 화면(둘 다 member 필터) */
     public static function memberBookingsUrl(int $userId): string
     {
-        return route('admin.payments', ['member' => $userId]);
+        return \App\Services\Starttoo\Reservations::paymentsEnabled()
+            ? route('admin.payments', ['member' => $userId])
+            : route('admin.direct-bookings', ['tab' => '전체', 'member' => $userId]);
     }
 
     public static function memberContentsUrl(int $userId): string

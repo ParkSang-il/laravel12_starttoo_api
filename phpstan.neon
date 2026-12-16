@@ -1,0 +1,15 @@
+# 정적 분석(Larastan). 없는 상수 · 메서드 · 클래스 참조처럼 실행해야 드러나는 500 을 배포 전에 잡는다.
+# 실행: docker exec -w /var/www/html starttoo_app vendor/bin/phpstan analyse --memory-limit=1G
+# 기존 경고는 phpstan-baseline.neon 에 묶어 두고, 새로 생긴 오류만 실패로 본다.
+# baseline 다시 만들기(기존 경고를 고친 뒤): 위 명령 끝에 --generate-baseline
+includes:
+    - vendor/larastan/larastan/extension.neon
+    - phpstan-baseline.neon
+
+parameters:
+    paths:
+        - app/
+    # 0: 없는 클래스 · 상수 · 메서드 · 함수, 인자 개수. 1: 정의 안 된 변수 · 매직 속성 등을 더 본다
+    level: 1
+    # 컨테이너에서 쓸 수 있는 곳(storage 는 쓰기 가능한 볼륨)
+    tmpDir: storage/framework/phpstan

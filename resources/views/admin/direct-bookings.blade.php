@@ -118,6 +118,10 @@
       <div style="background: #FFFFFF; border: 1px solid #E4E0D8; border-radius: 16px; flex: 3 1 560px; min-width: 0; overflow: hidden">
         <div role="tablist" style="padding: 14px 16px; display: flex; flex-wrap: wrap; gap: 6px; border-bottom: 1px solid #E4E0D8">
           @foreach ($tabs as $t)<a href="{{ $t['href'] }}" class="btn-a" role="tab" style="{{ $t['style'] }}">{{ $t['label'] }}</a>@endforeach
+          {{-- 회원 상세 「예약」에서 왔을 때: 결제 예약 화면과 같은 회원 필터 표시 · 해제 --}}
+          @if ($member)
+            <a href="{{ route('admin.direct-bookings', request()->except('member', 'page', 'sel')) }}" class="btn-a" style="margin-left: auto; height: 36px; padding: 0 14px; border-radius: 10px; background: #141413; color: #FFFFFF; font-size: 13px; font-weight: 700; display: inline-flex; align-items: center">U-{{ $member }} 회원 예약만 · 해제</a>
+          @endif
         </div>
         <div style="overflow-x: auto">
           <table style="width: 100%; min-width: 760px; border-collapse: collapse">

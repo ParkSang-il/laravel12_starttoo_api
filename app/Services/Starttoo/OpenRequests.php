@@ -65,12 +65,28 @@ class OpenRequests
     }
 
     /** 오픈견적을 볼 · 견적을 보낼 수 있는 작가(활동 중 · 승인 · 운영 숨김 아님 · 철회 소명 중 아님) */
-    private function activeArtists()
+    private function activeArtists(bool $withoutTestSeeds = false)
     {
-        return $this->db()->table('starttoo_users as au')->join('starttoo_shops as ash', 'ash.user_id', '=', 'au.id')
+        $q = $this->db()->table('starttoo_users as au')->join('starttoo_shops as ash', 'ash.user_id', '=', 'au.id')
             ->where('au.status', 'active')->where('au.artist_status', 'approved')->where('au.moderation_hidden', false)
             ->whereNotExists(fn ($r) => $r->selectRaw('1')->from('starttoo_artist_applications as aa')
                 ->whereColumn('aa.user_id', 'au.id')->whereNotNull('aa.revoke_requested_at'));
+        // 기기 테스트 더미 작가는 지역 작가 수 · 새 요청 알림 대상에서만 뺀다(그 견적에 반응 · 예약하는 테스트는 되게)
+        if ($withoutTestSeeds) $this->hideTestSeeds($q, 'au.id');
+        return $q;
+    }
+
+    /**
+     * 기기 테스트 더미(starttoo:seed-test)를 가린다: 더미 회원($userCol)이나 추적된 요청($requestCol)이면 뺀다.
+     * $viewer 를 주면 그 작가가 B 인 살아 있는 실행의 것은 보여 준다. 추적 표가 없으면(000097 전 배포 · 롤백) 건너뛴다.
+     */
+    private function hideTestSeeds($q, string $userCol, ?string $requestCol = null, ?int $viewer = null): void
+    {
+        if (!TestSeeds::enabled()) return;
+        $q->whereNotExists(fn ($t) => $t->selectRaw('1')->from('starttoo_test_seeds as ts')->join('starttoo_test_seed_runs as tr', 'tr.id', '=', 'ts.run_id')
+            ->when($viewer !== null, fn ($w) => $w->where('tr.artist_id', '<>', $viewer))
+            ->where(fn ($w) => $w->where(fn ($x) => $x->where('ts.table_name', 'starttoo_users')->whereColumn('ts.row_id', $userCol))
+                ->when($requestCol !== null, fn ($o) => $o->orWhere(fn ($x) => $x->where('ts.table_name', 'starttoo_open_requests')->whereColumn('ts.row_id', $requestCol)))));
     }
 
     private function artistActive(int $artist): bool
@@ -81,7 +97,7 @@ class OpenRequests
     /** 지역별 활동 작가 수 */
     public function supply(?string $region = null): array
     {
-        $q = $this->activeArtists()->whereNotNull('ash.region');
+        $q = $this->activeArtists(true)->whereNotNull('ash.region');
         if ($region !== null) $q->where('ash.region', $region);
         return $q->groupBy('ash.region')->selectRaw('ash.region, count(*) as n')->pluck('n', 'region')->map(fn ($n) => (int) $n)->all();
     }
@@ -265,7 +281,7 @@ class OpenRequests
         $r = $this->db()->table('starttoo_open_requests')->where('id', $id)->first();
         if (!$r) return;
         $prefs = app(UserPreferences::class);
-        $artists = $this->activeArtists()->where('ash.region', $r->region)->where('au.id', '<>', $r->customer_id)->pluck('au.id');
+        $artists = $this->activeArtists(true)->where('ash.region', $r->region)->where('au.id', '<>', $r->customer_id)->pluck('au.id');
         foreach ($artists as $artist) {
             if (app(Blocks::class)->between((int) $artist, (int) $r->customer_id)) continue;
             try {
@@ -590,6 +606,8 @@ class OpenRequests
         $q = $this->db()->table('starttoo_open_requests as r')->when($region !== null, fn ($w) => $w->where('r.region', $region))->whereNull('r.hidden_at')->where('r.customer_id', '<>', $artist)
             ->whereExists(fn ($u) => $u->selectRaw('1')->from('starttoo_users as ru')->whereColumn('ru.id', 'r.customer_id')->where('ru.status', 'active'));
         app(Blocks::class)->filter($q, 'r.customer_id', $artist);
+        // 기기 테스트(starttoo:seed-test)의 더미 고객 요청 · A 이름으로 만든 테스트 요청은 그 실행의 작가 B 에게만 보인다
+        $this->hideTestSeeds($q, 'r.customer_id', 'r.id', $artist);
         // 열린 요청 = status open 이고 마감 시각 전(자동 마감 배치가 돌기 전 틈도 막는다)
         if ($openOnly) $q->where('r.status', 'open')->where('r.closes_at', '>', now());
         return $q;

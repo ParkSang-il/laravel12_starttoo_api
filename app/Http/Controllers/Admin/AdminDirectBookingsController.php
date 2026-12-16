@@ -30,9 +30,12 @@ class AdminDirectBookingsController extends AdminBaseController
 
     public function index(Request $request)
     {
-        $tab = in_array($request->query('tab'), self::TABS, true) ? $request->query('tab') : '오늘 처리할 일';
+        // 회원 필터(회원 상세 「예약」에서): 고객이나 작가로 그 회원이 낀 예약만. 탭을 안 고르고 왔으면 「전체」
+        $member = ctype_digit((string) $request->query('member', '')) ? (int) $request->query('member') : null;
+        $tab = in_array($request->query('tab'), self::TABS, true) ? $request->query('tab') : ($member ? '전체' : '오늘 처리할 일');
         $db = $this->db();
         $q = $db->table('starttoo_bookings as b')->leftJoin('starttoo_users as c', 'c.id', '=', 'b.customer_id')->leftJoin('starttoo_users as a', 'a.id', '=', 'b.artist_id');
+        if ($member) $q->where(fn ($w) => $w->where('b.customer_id', $member)->orWhere('b.artist_id', $member));
         $openCase = fn ($w) => $w->selectRaw('1')->from('starttoo_booking_cases as k')->whereColumn('k.booking_id', 'b.id')
             ->where(fn ($s) => $s->where(fn ($x) => $x->where('k.kind', 'noshow')->where('k.status', 'review'))
                 ->orWhere(fn ($x) => $x->where('k.kind', 'done_claim')->where('k.status', 'escalated'))
@@ -100,7 +103,7 @@ class AdminDirectBookingsController extends AdminBaseController
             'restrictQueue' => $restrictQueue, 'plannedRestrictions' => $planned, 'activeRestrictions' => $active, 'depositOn' => $cases->depositEnabled(),
             'cancelQueue' => $cancelQueue,
             'tabs' => Ui::tabs(self::TABS, $tab), 'rows' => $list, 'counts' => $counts, 'sel' => $selId ? $this->detail($selId) : null,
-            'canDecide' => $this->can($request, 'case.decide'),
+            'canDecide' => $this->can($request, 'case.decide'), 'member' => $member,
             'pages' => Ui::pages($page, $rows->count() > 30, $page + ($rows->count() > 30 ? 1 : 0)),
         ]);
     }

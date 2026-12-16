@@ -1,0 +1,3 @@
+# 처음 실행 때 --generate-baseline 으로 채운다(지금 있는 경고 묶음). 새 오류는 여기 없으므로 실패한다.
+parameters:
+    ignoreErrors: []
