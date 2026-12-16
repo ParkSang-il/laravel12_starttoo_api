@@ -73,7 +73,7 @@ class AdminController extends AdminBaseController
             ['제재 결정', 'amber', '', '', [
                 $row('예약 제한 후보', $n('restrictCandidates'), route('admin.sanctions'), '1년 안 노쇼 인정 2회 이상'),
                 $row('확정 대기', $n('restrictReady'), route('admin.sanctions', ['tab' => '확정 대기']), '소명 기한이 지난 제재'),
-                $row('작가 취소 누적', $n('artistCancel'), route('admin.sanctions'), '최근 90일 확정 후 취소 누적'),
+                $row('작가 취소 누적', $n('artistCancel'), route('admin.sanctions'), '최근 90일 예약 확정 후 취소 누적'),
             ]],
             ['심사 · 검수', 'blue', '', '', [
                 $row('작가 심사', $n('artistReview'), route('admin.artist-review')),

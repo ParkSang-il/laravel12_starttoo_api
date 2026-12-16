@@ -370,7 +370,7 @@ class AdminSanctionsController extends AdminBaseController
         }, $restrictQueue);
         // 작가 취소 누적 「제안 안 함」(skip): 넘긴 기록을 남기고, 넘긴 뒤 새 작가 취소가 생기면 다시 후보
         $cancel = array_map(fn ($c) => ['who' => $who($c['artist_id'], true), 'href' => Ui::memberUrl($c['artist_id']),
-            'detail' => "최근 90일 확정 후 취소 {$c['count']}건 → " . ($c['level'] === 'limit' ? '노출 제한' : '경고'), 'extra' => null,
+            'detail' => "최근 90일 예약 확정 후 취소 {$c['count']}건 → " . ($c['level'] === 'limit' ? '노출 제한' : '경고'), 'extra' => null,
             'url' => route('admin.direct-bookings.artist-cancel', $c['artist_id']),
             'buttons' => [['level', 'skip', '제안 안 함', false, '이번 누적은 제안하지 않을까요? 새 취소가 생기면 다시 후보에 올라요.'],
                 ['level', $c['level'], $c['level'] === 'limit' ? '노출 제한 제안' : '경고 제안', true,
@@ -379,7 +379,7 @@ class AdminSanctionsController extends AdminBaseController
             ['title' => '예약 제한 후보', 'count' => count($restrict), 'items' => $restrict,
                 'hint' => '1년 안 노쇼 인정 ' . $rules->int('sanction.customer_noshow_30d') . '회 → 30일 · ' . $rules->int('sanction.customer_noshow_90d') . '회 이상 → 90일(서비스 약관 제40조)'],
             ['title' => '작가 취소 누적 후보', 'count' => count($cancel), 'items' => $cancel,
-                'hint' => '최근 90일 확정 후 취소 ' . $rules->int('sanction.artist_cancel_warn') . '건 → 경고 · ' . $rules->int('sanction.artist_cancel_limit') . '건 → 노출 제한'],
+                'hint' => '최근 90일 예약 확정 후 취소 ' . $rules->int('sanction.artist_cancel_warn') . '건 → 경고 · ' . $rules->int('sanction.artist_cancel_limit') . '건 → 노출 제한'],
         ];
     }
 }

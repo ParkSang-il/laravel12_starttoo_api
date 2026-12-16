@@ -23,12 +23,12 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
  */
 class AdminReservationController extends AdminBaseController
 {
-    // 디자인 탭: 전체 · 확정 대기 · 확정 · 변경 요청 · 취소 · 분쟁. 결제 예약에서 「확정 대기」 = 입금 대기,
+    // 디자인 탭: 전체 · 확정 대기 · 예약 확정 · 변경 요청 · 취소 · 분쟁. 결제 예약에서 「확정 대기」 = 입금 대기,
     // 「변경 요청」은 Phase 2(일정 변경)부터. 「시술 완료」는 따로 두고, 결제 도입 전 예약 요청은 「이전 방식」 탭.
     private const TABS = [
         '전체' => null,
         '확정 대기' => ['awaiting_deposit'],
-        '확정' => ['confirmed', 'performed'],
+        '예약 확정' => ['confirmed', 'performed'],
         '취소' => ['cancelled_customer', 'cancelled_artist', 'cancelled_admin', 'expired'],
         '분쟁' => ['no_show_pending', 'no_show', 'balance_unpaid'],
         '시술 완료' => ['completed'],
@@ -56,7 +56,7 @@ class AdminReservationController extends AdminBaseController
     private const RULE_TABS = ['견적 · 취소', '시술 · 잔금', '박스페이', '수수료 · 정산', '적립금', '제재 · 운영'];
     // 결제를 켜야 쓰는 규칙값 탭: 결제를 끈 동안 회색 · 저장 막음(2026-12-16)
     private const PAYMENT_RULE_TABS = ['박스페이', '수수료 · 정산', '적립금'];
-    private const LEGACY_STATE = ['pending' => ['확정 대기', 'amber'], 'confirmed' => ['확정', 'blue'], 'change_requested' => ['변경 요청', 'amber'],
+    private const LEGACY_STATE = ['pending' => ['확정 대기', 'amber'], 'confirmed' => ['예약 확정', 'blue'], 'change_requested' => ['변경 요청', 'amber'],
         'cancelled' => ['취소', 'gray'], 'completed' => ['시술 완료', 'green'], 'rejected' => ['거절', 'red'], 'expired' => ['요청 만료', 'gray']];
     // 정산 줄 상태(콘솔 표시용)
     private const STL_STATE = ['waiting' => '지급 대기', 'batched' => '지급 묶음', 'requested' => '지급 요청', 'held' => '보류', 'carried' => '이월', 'paid' => '지급 완료'];
@@ -108,7 +108,9 @@ class AdminReservationController extends AdminBaseController
     /** [탭, 쿼리(정렬 포함), 이전 방식인지] */
     private function query(Request $request): array
     {
-        $tab = array_key_exists((string) $request->query('tab'), self::TABS) ? (string) $request->query('tab') : '전체';
+        $want = (string) $request->query('tab');
+        if ($want === '확정') $want = '예약 확정'; // 예전 이름으로 저장된 링크
+        $tab = array_key_exists($want, self::TABS) ? $want : '전체';
         $member = ctype_digit((string) $request->query('member', '')) ? (int) $request->query('member') : null;
         if (self::TABS[$tab] === 'legacy') {
             $q = $this->db()->table('starttoo_bookings as b')

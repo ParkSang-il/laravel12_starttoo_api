@@ -70,6 +70,8 @@ class BookingCases
         [$noshowFrom, $noshowUntil] = $this->noShowWindow($b);
         return [
             'cases' => $cases->map(fn ($c) => $this->view($c))->values()->all(),
+            // 작가의 확정 후 취소: 노쇼 신고 · 「시술 받았어요」 확인이 진행 중이면 막는다(Bookings::artistCancel 도 같은 기준)
+            'can_artist_cancel' => $asArtist && $held && !$noshow && !$claim,
             'can_done_claim' => !$asArtist && $held && $past && !$claim && !$noshow,
             // 「시술 받았어요」에 작가 응답(R4): 완료 맞아요 = 기존 「시술 완료」, 분쟁 접수 = 운영 큐
             'can_done_dispute' => $asArtist && $held && $claim !== null && $claim->status === 'waiting',
@@ -85,6 +87,13 @@ class BookingCases
             'can_deposit_report' => $this->depositEnabled() && !$asArtist && (int) $b->deposit > 0 && $b->status === 'cancelled'
                 && in_array($b->cancelled_by, ['artist', 'operator'], true) && !$open('deposit'),
         ];
+    }
+
+    /** 이 예약에 진행 중인 확인 건이 있는지(작가 확정 후 취소 막기) */
+    public function hasOpen(int $bookingId, array $kinds): bool
+    {
+        return $this->db()->table('starttoo_booking_cases')->where('booking_id', $bookingId)->whereIn('kind', $kinds)
+            ->whereIn('status', self::OPEN)->exists();
     }
 
     /** 결제를 켠 때만 예약금 미반환 신고 · 판정을 쓴다 */

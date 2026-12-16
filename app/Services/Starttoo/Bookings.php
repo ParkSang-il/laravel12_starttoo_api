@@ -340,6 +340,10 @@ class Bookings
         }
         return $this->mutate($viewer, $id, 'artist', function ($b) use ($viewer, $note) {
             if (!in_array($b->status, self::HOLDING, true)) $this->fail(409, 'BOOKING_STATE', '확정된 예약만 취소할 수 있어요. 확정 전 요청은 거절해 주세요.');
+            // 노쇼 신고 · 「시술 받았어요」 확인이 진행 중이면 그 결과를 기다린다(예약 행은 mutate 가 잠근 상태)
+            if (app(BookingCases::class)->hasOpen((int) $b->id, ['noshow', 'done_claim'])) {
+                $this->fail(409, 'BOOKING_STATE', '노쇼 신고나 시술 완료 확인이 진행 중인 예약은 취소할 수 없어요.');
+            }
             $this->update($b, ['status' => 'cancelled', 'cancel_reason' => 'artist', 'cancel_note' => $note, 'cancelled_by' => 'artist',
                 'cancelled_at' => now(), 'change_starts_at' => null, 'change_by' => null]);
             $deposit = (int) $b->deposit > 0
@@ -589,11 +593,19 @@ class Bookings
         if ($role === 'artist') $this->assertArtist($viewer);
         $page = (int) ($input['page'] ?? 1);
         $q = $this->scoped($viewer, $role, $tab);
-        $asc = in_array($tab, ['upcoming', 'action', 'check', 'confirmed'], true);
-        $rows = $q->orderBy('starts_at', $asc ? 'asc' : 'desc')->orderByDesc('id')->offset(($page - 1) * 20)->limit(21)->get();
+        $now = now();
+        match (true) {
+            in_array($tab, ['upcoming', 'action', 'check', 'confirmed'], true) => $q->orderBy('starts_at'),
+            // 「전체」: 앞으로 예약(가까운 순) → 지난 예약(최근 순)
+            $tab === 'all' => $q->orderByRaw('starts_at < ?', [$now])->orderByRaw('case when starts_at >= ? then starts_at end', [$now])->orderByDesc('starts_at'),
+            default => $q->orderByDesc('starts_at'),
+        };
+        $rows = $q->orderByDesc('id')->offset(($page - 1) * 20)->limit(21)->get();
+        // 탭 숫자 = 그 탭 목록에 보이는 수: 직접 거래 예약 + 같은 탭의 결제 예약(앱이 한 목록에 함께 보여 준다)
+        $rsv = app(Reservations::class);
         $counts = [];
         foreach ($role === 'artist' ? ['action', 'check', 'confirmed', 'cancelled', 'all'] : ['upcoming', 'past', 'cancelled'] as $t) {
-            $counts[$t] = $this->scoped($viewer, $role, $t)->count();
+            $counts[$t] = $this->scoped($viewer, $role, $t)->count() + $rsv->scoped($viewer, $role === 'artist', $t)->count();
         }
         return ['items' => $this->formatMany($rows->take(20), $viewer),
             'has_more' => $rows->count() > 20, 'page' => $page, 'counts' => $counts];
@@ -680,8 +692,9 @@ class Bookings
     public function dashboard(int $artist): array
     {
         $month = [today()->startOfMonth(), today()->endOfMonth()];
-        $old = $this->scoped($artist, 'artist', 'action');
-        $new = $this->rsvAction($artist);
+        // 「처리 필요」 = 예약 화면 「확인 필요」 탭과 같은 조건 · 같은 숫자(처리할 요청 + 시술 시각이 지난 확정 예약)
+        $old = $this->scoped($artist, 'artist', 'check');
+        $new = app(Reservations::class)->scoped($artist, true, 'check');
         // 처리할 예약: 관련 행을 묶어 한 번에(formatMany), 같은 질의를 다시 만들지 않고 위 $old · $new 를 복사해 쓴다
         $pending = collect($this->formatMany((clone $old)->orderBy('starts_at')->limit(3)->get(), $artist))->map(fn ($b) => $b + ['kind' => 'booking'])
             ->merge((clone $new)->orderBy('starts_at')->limit(3)->get()->map(fn ($r) => $this->rsvItem($r, $artist)))
@@ -709,13 +722,6 @@ class Bookings
             ->where('starts_at', '>=', today())->orderBy('starts_at')->limit($limit)->get()
             ->map(fn ($r) => $this->rsvItem($r, $viewer));
         return collect($old)->merge($new)->sortBy('starts_at')->take($limit)->values()->all();
-    }
-
-    /** 작가 「처리 필요」 새 결제 예약: Reservations list tab=action 과 같은 기준(확정 & (고객 일정 변경 요청 | 시술일 ≤ 오늘)) */
-    private function rsvAction(int $artist)
-    {
-        return $this->db()->table('starttoo_rsv_reservations')->where('artist_id', $artist)->where('status', 'confirmed')
-            ->where(fn ($y) => $y->where('change_by', 'customer')->orWhere('starts_at', '<=', now()->endOfDay()));
     }
 
     /** 새 결제 예약을 대시보드 · MY 목록 항목 모양(예전 예약과 같은 키)으로. kind=reservation 이면 앱은 예약 상세(rsvDetail)로 간다 */
@@ -939,8 +945,7 @@ class Bookings
                 && ($at->isPast() || config('starttoo.booking_complete_anytime', false)),
             // 시술 시각이 지난 확정 예약: 작가가 「시술 완료」를 누르기 전(자동 완료 없음)
             'awaiting_complete' => in_array($b->status, self::HOLDING, true) && $at->isPast(),
-            // 작가의 확정 후 취소(사유 필수) · 취소 사유
-            'can_artist_cancel' => $asArtist && in_array($b->status, self::HOLDING, true),
+            // 작가의 확정 후 취소 가능 여부(can_artist_cancel)는 확인 건과 함께 forBooking 이 정한다 · 취소 사유
             'cancel_note' => $b->cancel_note ?? null,
             // 직접 거래 확인 건(「시술 받았어요」 · 노쇼 신고 · 예약금 미반환 신고)과 지금 할 수 있는 것
             ...app(BookingCases::class)->forBooking($b, $asArtist, $cases),

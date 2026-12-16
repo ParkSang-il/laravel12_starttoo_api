@@ -20,9 +20,9 @@ use Illuminate\Http\Request;
 class AdminDirectBookingsController extends AdminBaseController
 {
     /** 상태 칩(디자인 순서) */
-    private const STATES = ['전체', '확정 대기', '확정', '변경 요청', '시술 완료 대기', '시술 완료', '취소', '거절', '요청 만료', '노쇼'];
-    /** 직접 거래 예약 상태 라벨 · 색(회원 상세 「최근 예약」도 같은 기준으로 쓴다) */
-    public const STATUS = ['pending' => ['확정 대기', 'amber'], 'confirmed' => ['확정', 'green'], 'change_requested' => ['변경 요청', 'amber'],
+    private const STATES = ['전체', '확정 대기', '예약 확정', '변경 요청', '시술 완료 대기', '시술 완료', '취소', '거절', '요청 만료', '노쇼'];
+    /** 직접 거래 예약 상태 라벨 · 색(회원 상세 「최근 예약」도 같은 기준으로 쓴다). 「확정」은 시술 완료와 헷갈려 「예약 확정」(12-16) */
+    public const STATUS = ['pending' => ['확정 대기', 'amber'], 'confirmed' => ['예약 확정', 'green'], 'change_requested' => ['변경 요청', 'amber'],
         'completed' => ['시술 완료', 'green'], 'cancelled' => ['취소', 'gray'], 'rejected' => ['거절', 'gray'], 'expired' => ['요청 만료', 'gray'], 'no_show' => ['노쇼', 'red']];
 
     /** 화면 상태: 시술 시각이 지난 확정 예약은 「시술 완료 대기」(칩 필터와 같은 기준) */
@@ -38,6 +38,7 @@ class AdminDirectBookingsController extends AdminBaseController
         $member = ctype_digit((string) $request->query('member', '')) ? (int) $request->query('member') : null;
         // 상태 칩(?st=). 예전 ?tab= 링크(대시보드 · 회원 상세 · 오픈견적)도 받는다: 칩에 있는 이름이면 그 칩, 아니면 「전체」
         $st = $request->query('st', $request->query('tab'));
+        if ($st === '확정') $st = '예약 확정'; // 예전 이름으로 저장된 링크
         $st = is_string($st) && in_array($st, self::STATES, true) ? $st : '전체';
         $term = mb_substr(trim((string) $request->query('q', '')), 0, 40);
         $db = $this->db();
@@ -57,7 +58,7 @@ class AdminDirectBookingsController extends AdminBaseController
         $now = now();
         match ($st) {
             '확정 대기' => $q->where('b.status', 'pending'),
-            '확정' => $q->where('b.status', 'confirmed')->where('b.starts_at', '>=', $now),
+            '예약 확정' => $q->where('b.status', 'confirmed')->where('b.starts_at', '>=', $now),
             '변경 요청' => $q->where('b.status', 'change_requested'),
             '시술 완료 대기' => $q->where('b.status', 'confirmed')->where('b.starts_at', '<', $now),
             '시술 완료' => $q->where('b.status', 'completed'),

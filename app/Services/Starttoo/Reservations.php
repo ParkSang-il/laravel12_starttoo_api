@@ -661,23 +661,37 @@ class Reservations
         return $this->view($r, $viewer, true);
     }
 
+    /**
+     * 탭 조건(정렬 없음). 목록 · 탭 숫자 · 스튜디오 대시보드가 같이 쓴다.
+     * 앱의 기존 예약 탭과 같은 이름(고객: upcoming · past · cancelled / 작가: action · check · confirmed · cancelled · all)
+     */
+    public function scoped(int $viewer, bool $artist, string $tab): \Illuminate\Database\Query\Builder
+    {
+        $q = $this->db()->table('starttoo_rsv_reservations')->where($artist ? 'artist_id' : 'customer_id', $viewer);
+        match ($tab) {
+            'upcoming', 'confirmed' => $q->whereIn('status', ['awaiting_deposit', 'confirmed', 'no_show_pending', 'performed']),
+            'past' => $q->whereIn('status', ['completed', 'no_show', 'balance_unpaid']),
+            'cancelled' => $q->whereIn('status', ['cancelled_customer', 'cancelled_artist', 'cancelled_admin', 'expired']),
+            // 작가 「처리 필요」 · 「확인 필요」: 고객 일정 변경 요청 · 오늘(지난) 시술
+            'action', 'check' => $q->where('status', 'confirmed')
+                ->where(fn ($y) => $y->where('change_by', 'customer')->orWhere('starts_at', '<=', now()->endOfDay())),
+            default => null,
+        };
+        return $q;
+    }
+
     /** 내 예약 목록(role=customer | artist) */
     public function list(int $viewer, array $input): array
     {
-        $artist = ($input['role'] ?? 'customer') === 'artist';
         $tab = (string) ($input['tab'] ?? 'all');
-        $active = ['awaiting_deposit', 'confirmed', 'no_show_pending', 'performed'];
-        $cancelled = ['cancelled_customer', 'cancelled_artist', 'cancelled_admin', 'expired'];
-        $q = $this->db()->table('starttoo_rsv_reservations')->where($artist ? 'artist_id' : 'customer_id', $viewer);
-        // 앱의 기존 예약 탭과 같은 이름(고객: upcoming · past · cancelled / 작가: action · confirmed · cancelled · all)
+        $q = $this->scoped($viewer, ($input['role'] ?? 'customer') === 'artist', $tab);
+        $now = now();
         match ($tab) {
-            'upcoming', 'confirmed' => $q->whereIn('status', $active)->orderBy('starts_at'),
-            'past' => $q->whereIn('status', ['completed', 'no_show', 'balance_unpaid'])->orderByDesc('starts_at'),
-            'cancelled' => $q->whereIn('status', $cancelled)->orderByDesc('updated_at'),
-            // 작가 「처리 필요」: 고객 일정 변경 요청 · 오늘(지난) 시술 · 잔금 대기 중 이의 등
-            'action' => $q->where(fn ($w) => $w->where(fn ($x) => $x->where('status', 'confirmed')
-                ->where(fn ($y) => $y->where('change_by', 'customer')->orWhere('starts_at', '<=', now()->endOfDay()))))->orderBy('starts_at'),
-            default => $q->orderByDesc('starts_at'),
+            'upcoming', 'confirmed', 'action', 'check' => $q->orderBy('starts_at'),
+            'past' => $q->orderByDesc('starts_at'),
+            'cancelled' => $q->orderByDesc('updated_at'),
+            // 「전체」: 앞으로 예약(가까운 순) → 지난 예약(최근 순). Bookings::list 와 같은 정렬
+            default => $q->orderByRaw('starts_at < ?', [$now])->orderByRaw('case when starts_at >= ? then starts_at end', [$now])->orderByDesc('starts_at'),
         };
         $rows = $q->limit(100)->get();
         return ['items' => $rows->map(fn ($r) => $this->view($r, $viewer, false) + [

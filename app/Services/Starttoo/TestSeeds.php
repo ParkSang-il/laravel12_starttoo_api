@@ -113,11 +113,12 @@ class TestSeeds
             $this->note('3 상태별 예약', "B-{$x}", '확정 대기(작가 확정 · 거절)');
             $x = $ab($now->copy()->addDays(7)->setTime(15, 0), 'confirmed', '시술 전 확정');
             $this->note('3 상태별 예약', "B-{$x}", '시술 전 확정(탈퇴 차단)');
-            $x = $ab($now->copy()->subHours(3), 'confirmed', '시술 3시간 지남');
+            // 제목은 저장되는 글이라 상대 시각(「3시간 지남」)을 쓰지 않는다: 시드 시각 기준이라 나중에 보면 틀린 말이 된다
+            $x = $ab($now->copy()->subHours(3), 'confirmed', '시술 시각 지남 · 시술 완료용');
             $this->note('3 상태별 예약', "B-{$x}", '시술 3시간 지난 확정(고객 「시술 받았어요」 · 작가 「시술 완료」)');
-            $x = $ab($now->copy()->subMinutes(40), 'confirmed', '시술 40분 지남');
+            $x = $ab($now->copy()->subMinutes(40), 'confirmed', '시술 직후 · 노쇼 신고용');
             $this->note('3 상태별 예약', "B-{$x}", '시술 40분 지난 확정(작가 노쇼 신고 · 증빙 사진)');
-            $x = $ab($now->copy()->addMinutes(10), 'confirmed', '시술 10분 뒤');
+            $x = $ab($now->copy()->addMinutes(10), 'confirmed', '곧 시술 · 변경 · 취소 비활성용');
             $this->note('3 상태별 예약', "B-{$x}", '시술 10분 뒤 확정(변경 · 취소 30분 전 비활성)');
             $x = $ab($now->copy()->subDay(), 'confirmed', '시술 받았어요 대기');
             $this->bcase($x, 'done_claim', 'waiting', $a, ['note' => '테스트: 시술 잘 받았어요', 'due_at' => $now->copy()->addDays($claimDays)]);
