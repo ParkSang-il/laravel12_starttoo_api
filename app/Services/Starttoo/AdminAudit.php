@@ -39,7 +39,7 @@ class AdminAudit
     {
         return [
             't' => Carbon::parse($l->created_at)->timezone('Asia/Seoul')->format('m.d H:i:s'),
-            'who' => $l->admin_name, 'cat' => $l->category, 'what' => $l->action, 'target' => $l->target, 'ip' => $l->ip ?? '-',
+            'who' => $l->admin_name, 'cat' => $l->category, 'what' => \App\Support\AdminUi::refText($l->action), 'target' => \App\Support\AdminUi::refText($l->target), 'ip' => $l->ip ?? '-',
         ];
     }
 }

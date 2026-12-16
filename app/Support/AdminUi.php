@@ -137,17 +137,33 @@ final class AdminUi
         ];
     }
 
-    /** 사이드바 배지: 심사 대기 · 미처리 신고(1분 캐시) */
+    /**
+     * 처리 대기 건수(1분 캐시). 사이드바 배지 · 대시보드 「오늘 할 일」이 같은 숫자를 쓴다(2026-12-16: 배지는 모두 처리 대기 기준).
+     * 한 건은 한 곳에서만 센다: 오픈견적 신고는 「오픈견적」, 상담 · 메시지 신고는 「상담 채팅」,
+     * 중고거래 금지 품목 · 사기 신고는 「중고거래」에서 세고 「신고함」(reportsInbox)에서는 뺀다.
+     */
     public static function navBadges(): array
     {
         return Cache::remember('starttoo:admin:badges', 60, function () {
             $db = app(ProjectDatabase::class)->database();
+            $schema = \Illuminate\Support\Facades\Schema::connection($db->getName());
+            $cases = $schema->hasTable('starttoo_booking_cases') ? app(\App\Services\Starttoo\BookingCases::class) : null;
+            $direct = $cases ? $cases->queueCounts() : ['noshow' => 0, 'done_claim' => 0, 'deposit' => 0];
+            $restrict = $cases ? [
+                'restrictCandidates' => count($cases->noShowRestrictionQueue()),
+                'restrictReady' => count(array_filter($cases->plannedRestrictions(), fn ($r) => !$r['appeal_open'])),
+                'artistCancel' => count($cases->artistCancelQueue()),
+            ] : ['restrictCandidates' => 0, 'restrictReady' => 0, 'artistCancel' => 0];
             return [
                 'artistReview' => $db->table('starttoo_artist_applications')->whereIn('status', ['submitted', 'reviewing'])->count(),
                 'reports' => $db->table('starttoo_reports')->where('status', 'pending')->count(),
-                // 직접 거래 예약 오늘 처리할 일(노쇼 확인 · 시술 확인 무응답 · 예약금 미반환)
-                'directCases' => \Illuminate\Support\Facades\Schema::connection($db->getName())->hasTable('starttoo_booking_cases')
-                    ? array_sum(app(\App\Services\Starttoo\BookingCases::class)->queueCounts()) : 0,
+                // 신고함 몫: 다른 메뉴에서 세는 신고를 뺀 미처리 신고
+                'reportsInbox' => $db->table('starttoo_reports')->where('status', 'pending')
+                    ->whereNotIn('target_type', ['open_request', 'open_quote', 'consultation', 'message'])
+                    ->whereRaw("not (target_type in ('used', 'used_message') and reason in ('banned_item', 'fraud'))")->count(),
+                // 예약(직접 거래) 판정 대기: 노쇼 판정 · 시술 완료 확인 · 예약금 미반환 + 제한 후보 · 확정 대기 · 작가 취소 누적
+                'direct' => $direct, ...$restrict,
+                'directCases' => array_sum($direct) + array_sum($restrict),
                 // F17 오픈견적 미처리 신고(요청 · 견적)
                 'openQuotes' => \Illuminate\Support\Facades\Schema::connection($db->getName())->hasTable('starttoo_open_requests')
                     ? $db->table('starttoo_reports')->where('status', 'pending')->whereIn('target_type', ['open_request', 'open_quote'])->count() : 0,
@@ -198,40 +214,9 @@ final class AdminUi
         });
     }
 
-    /**
-     * 사이드바 대메뉴 배지: 오늘(한국 시간 0시부터) 새로 들어온 건수.
-     * 처리 대기 건수(navBadges)는 대시보드 · 메뉴 안 탭에서 그대로 쓴다.
-     */
-    public static function navNewToday(): array
-    {
-        return Cache::remember('starttoo:admin:new-today', 60, function () {
-            $db = app(ProjectDatabase::class)->database();
-            $schema = \Illuminate\Support\Facades\Schema::connection($db->getName());
-            // 저장 시각은 앱 시간대(config app.timezone = Asia/Seoul) 그대로다. UTC 로 바꾸면 어제 15시부터 세게 된다.
-            $since = now('Asia/Seoul')->startOfDay()->timezone(config('app.timezone'));
-            $count = fn (string $table, string $column = 'created_at') => $db->table($table)->where($column, '>=', $since)->count();
-            return [
-                'members' => $count('starttoo_users'),
-                'artistReview' => $count('starttoo_artist_applications', 'submitted_at'),
-                'contents' => $count('starttoo_artworks') + $count('starttoo_posts') + $count('starttoo_community_posts'),
-                'reports' => $count('starttoo_reports'),
-                'chats' => $count('starttoo_consultations'),
-                'inquiries' => $schema->hasTable('starttoo_inquiries') ? $count('starttoo_inquiries') : 0,
-                // 예약 · 결제: 오늘 생긴 결제 예약(입금 대기 포함) + 이전 방식 예약 요청
-                'payments' => $count('starttoo_bookings')
-                    + ($schema->hasTable('starttoo_rsv_reservations') ? $count('starttoo_rsv_reservations') : 0),
-                'ads' => $db->table('starttoo_ads')->whereNotNull('product')->where('created_at', '>=', $since)->count(),
-                'adSales' => $schema->hasTable('starttoo_ad_inquiries') ? $count('starttoo_ad_inquiries') : 0,
-                // 중고거래 관리: 오늘 새로 올라온 판매 글
-                'used' => $schema->hasTable('starttoo_used_items') ? $count('starttoo_used_items') : 0,
-            ];
-        });
-    }
-
     public static function forgetBadges(): void
     {
         Cache::forget('starttoo:admin:badges');
-        Cache::forget('starttoo:admin:new-today');
     }
 
     // ── 화면끼리 잇는 링크 ─────────────────────────
@@ -305,6 +290,56 @@ final class AdminUi
     public static function won(int $amount): string
     {
         return number_format($amount) . '원';
+    }
+
+    // ── 번호 표기(2026-12-16): 화면에는 「대상 이름 #번호」, 저장(감사 로그 대상 등)은 예전 코드(U-12) 그대로 ──
+
+    /** 내부 코드 접두사 → 대상 이름 */
+    public const REF = ['U' => '회원', 'B' => '예약', 'R' => '결제 예약', 'OQ' => '오픈견적', 'Q' => '견적', 'I' => '문의',
+        'C' => '상담 채팅', 'T' => '거래 채팅', 'VM' => '가상 모델', 'P' => '박스페이 프로젝트'];
+
+    /** ref('U', 12) → 「회원 #12」 */
+    public static function ref(string $prefix, int|string|null $id): string
+    {
+        if ($id === null || $id === '') return '-';
+        return (self::REF[$prefix] ?? $prefix) . ' #' . $id;
+    }
+
+    /** 글 안의 옛 코드(U-12 · OQ-5 · B-34 …)를 「회원 #12」 꼴로(감사 로그 대상 · 저장된 문구 표시용) */
+    public static function refText(?string $text): string
+    {
+        if ($text === null || $text === '') return '-';
+        return preg_replace_callback('/(?<![A-Za-z0-9])(OQ|VM|U|B|R|Q|I|C|T|P)-(\d+)(?![A-Za-z0-9-])/',
+            fn ($m) => self::ref($m[1], $m[2]), $text) ?? $text;
+    }
+
+    /**
+     * 검색 칸의 번호: 새 표기(회원 #12 · #12 · 12)와 옛 표기(U-12 · U12) 모두 받는다.
+     * $prefix 가 다른 접두사(B-12 를 회원 검색에)면 null.
+     */
+    public static function parseId(?string $q, string $prefix): ?int
+    {
+        $q = trim((string) $q);
+        if ($q === '') return null;
+        $name = preg_quote(self::REF[$prefix] ?? $prefix, '/');
+        $code = preg_quote($prefix, '/');
+        if (preg_match('/^(?:(?:' . $code . ')-?|(?:' . $name . ')\s*#?\s*|#)?(\d{1,12})$/iu', $q, $m)) return (int) $m[1];
+        return null;
+    }
+
+    /** 결제를 켜야 쓰는 칸 · 탭 표시(회색 + 안내) */
+    public const PAYMENTS_OFF_NOTE = '결제 켜면 사용';
+    public const PAYMENTS_OFF_STYLE = 'opacity: 0.5; filter: grayscale(1)';
+
+    public static function paymentsOn(): bool
+    {
+        return (bool) config('starttoo.payments_enabled', false);
+    }
+
+    /** 「기술 정보」(큐 이름 · .env 변수 · 내부 코드 등)는 최고 관리자에게만 접어서 보여 준다 */
+    public static function showTech(?object $admin): bool
+    {
+        return ($admin->role ?? null) === 'super';
     }
 
     /** 실명 가리기: 김하늘 → 김*늘, 이준 → 이* */

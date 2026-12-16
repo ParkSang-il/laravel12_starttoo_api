@@ -32,58 +32,67 @@ class AdminController extends AdminBaseController
         // 무거운 집계는 5분 캐시
         $data = Cache::remember('starttoo:admin:dashboard', 300, fn () => $this->dashboardData());
 
+        // 숫자는 사이드바 배지와 같은 처리 대기 기준(Ui::navBadges). 한 건은 한 카드에서만 센다
         $badges = Ui::navBadges();
-        // 결제를 끈 동안(직접 거래): 오늘 처리할 일 = 노쇼 확인 · 시술 확인 무응답 · 예약금 미반환 · 오픈견적 신고
-        $cases = app(\App\Services\Starttoo\BookingCases::class);
-        $direct = $cases->queueCounts();
+        $n = fn (string $key) => (int) ($badges[$key] ?? 0);
+        $direct = $badges['direct'] ?? ['noshow' => 0, 'done_claim' => 0, 'deposit' => 0];
         $todo = fn (string $tab = '오늘 처리할 일') => route('admin.direct-bookings', ['tab' => $tab]);
-        $paymentsOn = (bool) config('starttoo.payments_enabled', false);
-        // 오픈견적 미성년자 · 사진 · 개인정보 신고(목표 24시간): 미처리 건수 · 24시간 넘은 건수
+        $paymentsOn = Ui::paymentsOn();
+        // 오픈견적 신고는 한 카드: 그 가운데 미성년자 · 사진 · 개인정보 신고(목표 24시간)는 문구로 알린다
         $urgentOq = app(\App\Services\Starttoo\OpenRequests::class)->urgentReportCounts();
+        $oqLabel = '오픈견적 신고' . ($urgentOq['open'] > 0
+            ? " · 미성년자 · 사진 · 개인정보 {$urgentOq['open']}건" . ($urgentOq['late'] > 0 ? "(기한 지남 {$urgentOq['late']}건)" : '') : '');
+        $card = fn (string $label, int $count, string $pill, string $href, string $unit = '건') => ['label' => $label, 'n' => $count,
+            'count' => $count . $unit, 'pill' => Ui::pill($pill), 'href' => $href];
         $queue = [
-            ...($urgentOq['open'] > 0 ? [['label' => '오픈견적 미성년자 · 사진 · 개인정보 신고' . ($urgentOq['late'] > 0 ? " · 기한 지남 {$urgentOq['late']}건" : ''),
-                'count' => $urgentOq['open'] . '건', 'pill' => Ui::pill($urgentOq['late'] > 0 ? 'ink' : 'red'), 'href' => route('admin.open-quotes')]] : []),
-            ['label' => '노쇼 확인', 'count' => $direct['noshow'] . '건', 'pill' => Ui::pill('red'), 'href' => $todo()],
-            ['label' => '시술 완료 분쟁', 'count' => $direct['done_claim'] . '건', 'pill' => Ui::pill('amber'), 'href' => $todo()],
-            ...($paymentsOn ? [['label' => '예약금 미반환', 'count' => $direct['deposit'] . '건', 'pill' => Ui::pill('red'), 'href' => $todo()]] : []),
-            ['label' => '예약 제한 후보', 'count' => count($cases->noShowRestrictionQueue()) . '명', 'pill' => Ui::pill('amber'), 'href' => $todo()],
+            $card($oqLabel, $n('openQuotes'), $urgentOq['late'] > 0 ? 'ink' : 'red', route('admin.open-quotes')),
+            $card('노쇼 판정', (int) $direct['noshow'], 'red', $todo()),
+            $card('시술 완료 확인', (int) $direct['done_claim'], 'amber', $todo()),
+            ...($paymentsOn ? [$card('예약금 미반환', (int) $direct['deposit'], 'red', $todo())] : []),
+            $card('예약 제한 후보', $n('restrictCandidates'), 'amber', $todo(), '명'),
             // S1: 소명 기한이 지나 운영자가 확정 · 철회할 차례인 제한(예약 제한 · 노출 제한)
-            ['label' => '제한 확정 대기', 'count' => count(array_filter($cases->plannedRestrictions(), fn ($r) => !$r['appeal_open'])) . '건', 'pill' => Ui::pill('red'), 'href' => $todo()],
-            ['label' => '작가 취소 누적', 'count' => count($cases->artistCancelQueue()) . '명', 'pill' => Ui::pill('amber'), 'href' => $todo()],
-            ['label' => '오픈견적 신고', 'count' => ($badges['openQuotes'] ?? 0) . '건', 'pill' => Ui::pill('red'), 'href' => route('admin.open-quotes')],
-            ['label' => '아티스트 신청 심사', 'count' => $badges['artistReview'] . '건', 'pill' => Ui::pill('amber'), 'href' => route('admin.artist-review')],
-            ['label' => '미처리 신고', 'count' => $badges['reports'] . '건', 'pill' => Ui::pill('red'), 'href' => route('admin.reports')],
-            ['label' => '작가 광고 심사', 'count' => ($badges['adReview'] ?? 0) . '건', 'pill' => Ui::pill('amber'), 'href' => route('admin.ads', ['section' => '작가 광고 심사'])],
-            ['label' => '예약 변경 요청', 'count' => $data['changeRequests'] . '건', 'pill' => Ui::pill('amber'),
-                'href' => $paymentsOn ? route('admin.payments', ['tab' => '변경 요청']) : $todo('확정')],
-            ['label' => '숨김 처리 콘텐츠 재검토', 'count' => $data['hidden'] . '건', 'pill' => Ui::pill('gray'), 'href' => route('admin.contents', ['state' => '숨김'])],
-            ['label' => '오늘 AI 생성 실패', 'count' => ($badges['aiJobs'] ?? 0) . '건', 'pill' => Ui::pill('red'), 'href' => route('admin.ai-jobs', ['tab' => '실패'])],
+            $card('제한 확정 대기', $n('restrictReady'), 'red', $todo()),
+            $card('작가 취소 누적', $n('artistCancel'), 'amber', $todo(), '명'),
+            $card('작가 심사', $n('artistReview'), 'amber', route('admin.artist-review')),
+            // 오픈견적 · 상담 채팅 · 중고거래 신고는 각 카드에서 센다
+            $card('신고함 미처리', $n('reportsInbox'), 'red', route('admin.reports')),
+            $card('상담 채팅 신고 · 감지', $n('chats'), 'red', route('admin.chats')),
+            $card('1:1 문의 답변 대기', $n('inquiries'), 'amber', route('admin.inquiries')),
+            $card('작가 광고 심사', $n('adReview'), 'amber', route('admin.ads', ['section' => '작가 광고 심사'])),
+            $card('광고 문의 · 입금 확인', $n('adSales'), 'amber', route('admin.ad-sales')),
+            $card('예약 변경 요청', (int) $data['changeRequests'], 'amber', $paymentsOn ? route('admin.payments', ['tab' => '변경 요청']) : $todo('확정')),
+            $card('숨김 콘텐츠 재검토', $n('contents'), 'gray', route('admin.contents', ['state' => '숨김'])),
+            $card('오늘 AI 생성 실패', $n('aiJobs'), 'red', route('admin.ai-jobs', ['tab' => '실패'])),
             // 무빙: 오늘 변환 실패 · 신고로 검토 중(숨김)인 영상
-            ['label' => '오늘 무빙 변환 실패', 'count' => ($badges['videoFailed'] ?? 0) . '건', 'pill' => Ui::pill('red'), 'href' => route('admin.ai-jobs.videos', ['tab' => '실패'])],
-            ['label' => '무빙 영상 검수', 'count' => ($badges['videoHeld'] ?? 0) . '건', 'pill' => Ui::pill('amber'), 'href' => route('admin.contents', ['tab' => '무빙', 'state' => '숨김'])],
-            // 중고거래: 처리 대기(검토 필요 글 + 미처리 「금지 품목 · 사기」 신고) · 오늘 흐름(새 글 · 거래 완료 · 24시간 안 대화가 오간 방)
-            ['label' => '중고거래 처리 대기', 'count' => ($badges['used'] ?? 0) . '건', 'pill' => Ui::pill('red'), 'href' => route('admin.used')],
-            ['label' => '오늘 중고거래', 'count' => $this->usedToday(), 'pill' => Ui::pill('gray'), 'href' => route('admin.used')],
+            $card('오늘 무빙 변환 실패', $n('videoFailed'), 'red', route('admin.ai-jobs.videos', ['tab' => '실패'])),
+            $card('무빙 영상 검수', $n('videoHeld'), 'amber', route('admin.contents', ['tab' => '무빙', 'state' => '숨김'])),
+            // 중고거래 처리 대기: 검토 필요 글 + 미처리 「금지 품목 · 사기」 신고
+            $card('중고거래 처리 대기', $n('used'), 'red', route('admin.used')),
+            $card('특집 블록 부족', $n('features'), 'amber', route('admin.features')),
         ];
+        // 0건 카드는 「처리할 것 없음」으로 접는다
+        $empty = array_values(array_filter($queue, fn ($q) => $q['n'] === 0));
+        $queue = array_values(array_filter($queue, fn ($q) => $q['n'] > 0));
 
         $logs = app(AdminAudit::class)->query(null)->limit(4)->get()->map(fn ($l) => app(AdminAudit::class)->row($l))->all();
 
         return view('admin.dashboard', [
-            'kpis' => $data['kpis'], 'bars' => $data['bars'], 'queue' => $queue, 'logs' => $logs,
+            // 오늘 중고거래(새 글 · 거래 완료 · 24시간 안 대화가 오간 방)는 처리할 일이 아니라 KPI 칸
+            'kpis' => [...$data['kpis'], ...$this->usedToday()], 'bars' => $data['bars'], 'queue' => $queue, 'empty' => $empty, 'logs' => $logs,
             'today' => now()->format('Y.m.d') . ' (' . ['일', '월', '화', '수', '목', '금', '토'][now()->dayOfWeek] . ') 기준',
         ]);
     }
 
-    /** 대시보드 「오늘 중고거래」: 새 글 · 거래 완료 · 24시간 안 대화가 오간 거래 채팅방 */
-    private function usedToday(): string
+    /** 대시보드 KPI 「오늘 중고거래 새 글」(보조 문구: 거래 완료 · 24시간 안 대화가 오간 거래 채팅방). 표가 없으면 칸을 뺀다 */
+    private function usedToday(): array
     {
         $db = $this->db();
-        if (!\Illuminate\Support\Facades\Schema::connection($db->getName())->hasTable('starttoo_used_items')) return '-';
+        if (!\Illuminate\Support\Facades\Schema::connection($db->getName())->hasTable('starttoo_used_items')) return [];
         $today = now()->startOfDay();
         $new = $db->table('starttoo_used_items')->where('created_at', '>=', $today)->count();
         $sold = $db->table('starttoo_used_items')->where('status', 'sold')->where('updated_at', '>=', $today)->count();
         $rooms = $db->table('starttoo_used_rooms')->where('last_message_at', '>=', now()->subDay())->count();
-        return "새 글 {$new} · 완료 {$sold} · 대화 {$rooms}방";
+        return [$this->kpi('오늘 중고거래 새 글', number_format($new), "거래 완료 {$sold} · 대화 {$rooms}방", 0)];
     }
 
     private function dashboardData(): array
@@ -115,7 +124,7 @@ class AdminController extends AdminBaseController
         $convPrev = $conversion($twoWeeks, $week);
 
         $kpis = [
-            $this->kpi('승인 아티스트', number_format($approved), $newApproved > 0 ? "지난주 대비 +{$newApproved}" : '지난주와 같음', $newApproved > 0 ? 1 : 0),
+            $this->kpi('승인 작가', number_format($approved), $newApproved > 0 ? "지난주 대비 +{$newApproved}" : '지난주와 같음', $newApproved > 0 ? 1 : 0),
             $this->kpi('주간 작품 업로드', number_format($upNow), ...$this->percentDelta($upNow, $upPrev)),
             // 작품 조회 수를 따로 세지 않아 「저장률」 대신 실제 저장 수를 보여 준다
             $this->kpi('주간 작품 저장', number_format($saveNow), ...$this->percentDelta($saveNow, $savePrev)),
@@ -141,13 +150,9 @@ class AdminController extends AdminBaseController
             ];
         }
 
-        $hidden = 0;
-        foreach (['starttoo_artworks', 'starttoo_posts', 'starttoo_reviews', 'starttoo_community_posts'] as $table) {
-            $hidden += $db->table($table)->where('moderation_hidden', true)->whereNull('moderation_removed_at')->count();
-        }
-
+        // 숨김 콘텐츠 재검토 수는 Ui::navBadges()['contents'] 와 같아 따로 세지 않는다
         return [
-            'kpis' => $kpis, 'bars' => $bars, 'hidden' => $hidden,
+            'kpis' => $kpis, 'bars' => $bars,
             'changeRequests' => $db->table('starttoo_bookings')->where('status', 'change_requested')->count(),
         ];
     }
