@@ -23,7 +23,8 @@ class StarttooBookingController extends Controller
         $items = $b->upcoming($this->viewer($r, $s, $a));
         return $this->json(['items' => $items, 'booking' => $items[0] ?? null]);
     }
-    public function room(Request $r, int $consultation, Bookings $b, AuthSessions $s, Artworks $a) { return $this->json(['booking' => $b->forRoom($this->viewer($r, $s, $a), $consultation)]); }
+    // ?pin=1: 채팅방 상단 예약 바(진행 중 우선). 없으면 지금 상담 건 예약(「예약 요청」 중복 확인)
+    public function room(Request $r, int $consultation, Bookings $b, AuthSessions $s, Artworks $a) { return $this->json(['booking' => $b->forRoom($this->viewer($r, $s, $a), $consultation, $r->boolean('pin'))]); }
     public function show(Request $r, int $booking, Bookings $b, AuthSessions $s, Artworks $a) { return $this->json($b->detail($this->viewer($r, $s, $a), $booking)); }
     public function change(Request $r, int $booking, Bookings $b, AuthSessions $s, Artworks $a) { return $this->json($b->change($this->viewer($r, $s, $a), $booking, $r->all())); }
     public function propose(Request $r, int $booking, Bookings $b, AuthSessions $s, Artworks $a) { return $this->json($b->propose($this->viewer($r, $s, $a), $booking, $r->all())); }
