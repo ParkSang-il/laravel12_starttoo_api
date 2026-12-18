@@ -226,8 +226,9 @@ Artisan::command('starttoo:maintenance {state : on 또는 off}', function (strin
 // 운영 DB 초기화(12-16 결정: 운영자가 정한 값은 남기고 회원 · 작가 · 외부 광고주 데이터만 지움). 기본은 미리보기(지우지 않음).
 // 실행: --execute + --require-backup=<오늘 만든 백업>(여러 번, DB 덤프 하나는 꼭) + 점검 모드(켜져 있거나 --maintenance 로 켬)
 //   + 워커 · 스케줄러 중지 후 --workers-stopped + 「RESET」 입력. docker exec -it 로 실행해야 입력할 수 있다.
+//   백업 없이(--skip-backup, 12-18 결정: 내부 테스트 데이터뿐): 백업 검사 대신 「NO BACKUP」 입력을 한 번 더 받고 감사 로그에 「백업 없음」.
 // 남길 표 · 지울 표는 StarttooReset 화이트리스트. 분류 안 된 starttoo_* 표가 있으면 멈춘다.
-Artisan::command('starttoo:reset-all {--execute} {--require-backup=*} {--maintenance : 점검 모드가 꺼져 있으면 켜고 진행(끄는 것은 끝난 뒤 starttoo:maintenance off)} {--workers-stopped : 큐 워커 · 스케줄러 컨테이너를 멈췄음}', function () {
+Artisan::command('starttoo:reset-all {--execute} {--require-backup=*} {--skip-backup : 백업 없이 지움(되돌릴 수 없음, NO BACKUP 입력 필요)} {--maintenance : 점검 모드가 꺼져 있으면 켜고 진행(끄는 것은 끝난 뒤 starttoo:maintenance off)} {--workers-stopped : 큐 워커 · 스케줄러 컨테이너를 멈췄음}', function () {
     return app(ProjectDatabase::class)->run('starttoo', function () {
         $r = app(\App\Services\Starttoo\StarttooReset::class);
         $workers = implode(' ', \App\Services\Starttoo\StarttooReset::WORKER_CONTAINERS);
@@ -259,11 +260,15 @@ Artisan::command('starttoo:reset-all {--execute} {--require-backup=*} {--mainten
         }
         if (!$this->option('execute')) { $this->warn('미리보기만 했어요. 지우지 않았습니다.'); return 0; }
 
-        // ① 백업: 오늘(Asia/Seoul) · 컨테이너 안에서 보임 · DB 덤프 끝까지 됨
-        $check = $r->checkBackups(array_map('strval', (array) $this->option('require-backup')));
-        if (!$this->option('require-backup')) { $this->error('--require-backup=<오늘 만든 백업 경로> 를 주세요(DB 덤프 .sql · .sql.gz 하나는 꼭, 여러 번 줄 수 있어요).'); return 1; }
-        if ($check['error']) { $this->error('백업 확인 실패 · '.$check['error']); return 1; }
-        foreach ($check['ok'] as $p) $this->line('백업 확인(컨테이너 안): '.$p);
+        // ① 백업: 오늘(Asia/Seoul) · 컨테이너 안에서 보임 · DB 덤프 끝까지 됨. --skip-backup 이면 검사 대신 아래 NO BACKUP 확인
+        $skipBackup = (bool) $this->option('skip-backup');
+        if ($skipBackup && $this->option('require-backup')) { $this->error('--skip-backup 과 --require-backup 은 같이 쓸 수 없어요. 하나만 주세요.'); return 1; }
+        if (!$skipBackup) {
+            if (!$this->option('require-backup')) { $this->error('--require-backup=<오늘 만든 백업 경로> 를 주세요(DB 덤프 .sql · .sql.gz 하나는 꼭, 여러 번 줄 수 있어요). 백업 없이 지우려면 --skip-backup.'); return 1; }
+            $check = $r->checkBackups(array_map('strval', (array) $this->option('require-backup')));
+            if ($check['error']) { $this->error('백업 확인 실패 · '.$check['error']); return 1; }
+            foreach ($check['ok'] as $p) $this->line('백업 확인(컨테이너 안): '.$p);
+        }
         // ② 워커 · 스케줄러: 컨테이너 밖은 볼 수 없어 멈췄다는 확인(--workers-stopped)과 처리 중 작업으로 본다
         if (!$this->option('workers-stopped')) {
             $this->error('큐 워커 · 스케줄러를 먼저 멈추세요(같은 컨테이너가 채팅 푸시도 처리해 잠시 멈춰요): '.$stop);
@@ -281,6 +286,10 @@ Artisan::command('starttoo:reset-all {--execute} {--require-backup=*} {--mainten
         if (!$this->input->isInteractive()) { $this->error('「RESET」 입력이 필요해요. docker exec -it 로 실행하세요.'); return 1; }
         // 점검 모드는 앱 API 만 막는다. 운영 콘솔 · 광고주 웹은 열려 있어 사람이 쓰지 않게 한다
         $this->warn('실행하는 동안 운영 콘솔 · 광고주 웹을 쓰지 마세요(점검 모드는 앱만 막아요).');
+        if ($skipBackup) {
+            $this->error('백업 없이 지워요. 되돌릴 수 없어요.');
+            if ($this->ask('백업 없이 진행하려면 NO BACKUP 을 입력하세요') !== 'NO BACKUP') { $this->warn('취소했어요. 지우지 않았습니다.'); return 1; }
+        }
         if ($this->ask('정말 모두 지울까요? 지우려면 RESET 을 입력하세요') !== 'RESET') { $this->warn('취소했어요. 지우지 않았습니다.'); return 1; }
         if (!$r->maintenanceOn()) {
             $r->setMaintenance(true);
@@ -289,7 +298,7 @@ Artisan::command('starttoo:reset-all {--execute} {--require-backup=*} {--mainten
             sleep(5);
         }
 
-        $result = $r->execute(fn ($m) => $this->line($m));
+        $result = $r->execute(fn ($m) => $this->line($m), !$skipBackup);
         $bad = array_filter($result['tables'], fn ($n) => $n !== 0);
         $this->info('남은 파일: '.$result['files_left'].'개');
         $this->table(['남은 것', '수'], collect($r->summary())->map(fn ($n, $k) => [$k, $n])->values()->all());

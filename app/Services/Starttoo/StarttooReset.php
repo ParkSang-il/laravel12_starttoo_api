@@ -198,9 +198,10 @@ class StarttooReset
 
     /**
      * 실제로 지운다. 분류 안 된 표가 있으면 아무것도 하지 않고 예외.
+     * $backedUp=false(--skip-backup)면 감사 로그 초기화 기록에 「백업 없음」을 남긴다.
      * @return array{tables: array<string,int>, files_left: int}
      */
-    public function execute(callable $log): array
+    public function execute(callable $log, bool $backedUp = true): array
     {
         $plan = $this->plan();
         if ($plan['unclassified']) throw new \RuntimeException('분류 안 된 표: '.implode(', ', $plan['unclassified']));
@@ -251,9 +252,9 @@ class StarttooReset
 
         // 감사 로그는 그대로 두고 초기화 기록 한 줄을 더한다
         $this->db()->table('starttoo_admin_audit_logs')->insert([
-            'admin_id' => null, 'admin_name' => 'CLI', 'category' => '설정', 'action' => '전체 초기화(starttoo:reset-all)', 'target' => '-',
+            'admin_id' => null, 'admin_name' => 'CLI', 'category' => '설정', 'action' => '전체 초기화(starttoo:reset-all'.($backedUp ? '' : ' · 백업 없음').')', 'target' => '-',
             'changes' => json_encode(['tables' => count($tables), 'rows' => array_sum($plan['wipe']),
-                'files' => count($files['delete']) + count($files['local'])], JSON_UNESCAPED_UNICODE),
+                'files' => count($files['delete']) + count($files['local']), 'backup' => $backedUp ? '확인함' : '없음'], JSON_UNESCAPED_UNICODE),
             'created_at' => now(),
         ]);
 
