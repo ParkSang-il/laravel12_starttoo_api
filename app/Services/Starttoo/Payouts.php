@@ -404,7 +404,7 @@ class Payouts
     {
         $iso = fn ($v) => $v ? Carbon::parse($v)->toIso8601String() : null;
         $q = $this->db()->table('starttoo_stl_entries as e')->leftJoin('starttoo_rsv_reservations as r', 'r.id', '=', 'e.reservation_id')
-            ->leftJoin('starttoo_users as u', 'u.id', '=', 'r.customer_id')->leftJoin('starttoo_stl_payouts as p', 'p.id', '=', 'e.payout_id')
+            ->leftJoin('starttoo_users as u', 'u.id', '=', 'r.customer_id')
             ->where('e.artist_id', $artist);
         $q = match ($tab) {
             'scheduled' => $q->whereIn('e.status', ['waiting', 'batched', 'requested', 'carried']),
@@ -412,7 +412,7 @@ class Payouts
             'paid' => $q->where('e.status', 'paid'),
             default => $q,
         };
-        $rows = $q->orderByDesc('e.id')->limit(100)->get(['e.*', 'u.nickname as customer_name', 'r.completed_at', 'r.cancelled_at', 'p.paid_at as payout_paid_at', 'p.requested_at as payout_requested_at'])
+        $rows = $q->orderByDesc('e.id')->limit(100)->get(['e.*', 'u.nickname as customer_name'])
             ->map(fn ($e) => [
                 'id' => (int) $e->id, 'type' => $e->type, 'type_label' => self::TYPE_LABELS[$e->type] ?? $e->type,
                 'reservation_id' => $e->reservation_id ? (int) $e->reservation_id : null, 'customer_name' => $e->customer_name,

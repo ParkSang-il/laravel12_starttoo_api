@@ -130,9 +130,10 @@ Artisan::command('starttoo:smoke {--only= : admin 또는 api 만} {--show-pass :
         // 실제 회원으로 로그인하면 login() 의 회원 행 잠금이 이 트랜잭션 끝까지 남아 그 회원의 쓰기가 막힌다.
         // 그래서 트랜잭션 안에서 점검용 회원을 새로 만들어 쓴다(끝에 되돌리므로 남지 않는다). 실제 회원 행은 읽지도 잠그지도 않는다.
         if ($only === '' || $only === 'api') {
-            $api = $routes->filter(fn (RouteItem $r) => str_starts_with($r->uri(), 'api/v1/projects/{projectCode}/')
-                || str_starts_with($r->uri(), 'api/v1/projects/starttoo/'))
-                ->reject(fn (RouteItem $r) => count(array_diff($r->parameterNames(), ['projectCode'])) > 0);
+            // 스타투 앱 경로만. api/v1/projects/{projectCode}/… (me · support-messages · groups · broadcasting/auth)는
+            // 다른 앱(공용 projects 표가 있는 DB)용이라 스타투 앱은 부르지 않는다(스타투는 auth/me · realtime/auth 를 쓴다).
+            $api = $routes->filter(fn (RouteItem $r) => str_starts_with($r->uri(), 'api/v1/projects/starttoo/')
+                && $r->parameterNames() === []);
             foreach (['작가' => true, '고객' => false] as $role => $artist) {
                 $tokens = $projects->run('starttoo', function () use ($db, $artist) {
                     $tokens = app(\App\Services\Starttoo\AuthSessions::class)->login('smoke', (string) \Illuminate\Support\Str::uuid());

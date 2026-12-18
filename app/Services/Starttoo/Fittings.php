@@ -919,7 +919,7 @@ class Fittings
     public function stencils(int $viewer, array $input): array
     {
         $artworks = app(Artworks::class);
-        $tab = in_array($input['tab'] ?? 'saved', ['artist', 'saved'], true) ? $input['tab'] : 'saved';
+        $tab = ($input['tab'] ?? null) === 'artist' ? 'artist' : 'saved';
         $selected = null;
         if (!empty($input['artwork']) && Str::isUuid((string) $input['artwork'])) {
             $selected = $artworks->feedQuery($viewer, 'public')->where('a.id', $input['artwork'])->where('a.fit_blocked', false)->first();
