@@ -163,7 +163,7 @@ Artisan::command('starttoo:complete-finished-cases {--execute}', function () {
 });
 
 // 기기 실확인용(2026-12-11 결정 9-2): 테스트 고객 1명 = 본인인증 완료(만 19세 이상), 테스트 작가 1명 = 판매자 승인 · 계좌 확인 완료.
-// 회원 번호 또는 닉네임. 기본은 미리보기, --execute 로 기록한다. 기록은 provider='test' 로 남고 베타 전체 삭제(starttoo:beta-wipe) 대상이다.
+// 회원 번호 또는 닉네임. 기본은 미리보기, --execute 로 기록한다. 기록은 provider='test' 로 남고 전체 초기화(starttoo:reset-all) 대상이다.
 // 지급대행 셀러 번호는 가짜(test-작가번호)라 실제 지급은 되지 않는다(결제 · 잔금 · 노쇼 · 박스페이 해지 확인용).
 Artisan::command('starttoo:device-test-accounts {customer} {artist} {--execute}', function () {
     return app(ProjectDatabase::class)->run('starttoo', function () {
@@ -213,30 +213,92 @@ Artisan::command('starttoo:device-test-accounts {customer} {artist} {--execute}'
     });
 });
 
-// 베타 직전 초기화(회원 · 회원 데이터 · 저장소 파일). 기본은 미리보기.
-// 실행: --execute --backup=<백업 파일 경로> --confirm=BETA-WIPE 세 가지를 모두 줘야 지운다.
-Artisan::command('starttoo:beta-wipe {--execute} {--backup=} {--confirm=}', function () {
+// 앱 점검 모드(두 플랫폼 함께): 켜면 앱 API 가 503 「점검 중」. 콘솔 「앱 버전」의 점검 모드와 같은 값이다.
+Artisan::command('starttoo:maintenance {state : on 또는 off}', function (string $state) {
+    if (!in_array($state, ['on', 'off'], true)) { $this->error('on 또는 off 로 주세요.'); return 1; }
+    return app(ProjectDatabase::class)->run('starttoo', function () use ($state) {
+        app(\App\Services\Starttoo\StarttooReset::class)->setMaintenance($state === 'on');
+        $this->info('iOS · Android 점검 모드 '.($state === 'on' ? '켰어요(앱 API 503)' : '껐어요'));
+        return 0;
+    });
+});
+
+// 운영 DB 초기화(12-16 결정: 운영자가 정한 값은 남기고 회원 · 작가 · 외부 광고주 데이터만 지움). 기본은 미리보기(지우지 않음).
+// 실행: --execute + --require-backup=<오늘 만든 백업>(여러 번, DB 덤프 하나는 꼭) + 점검 모드(켜져 있거나 --maintenance 로 켬)
+//   + 워커 · 스케줄러 중지 후 --workers-stopped + 「RESET」 입력. docker exec -it 로 실행해야 입력할 수 있다.
+// 남길 표 · 지울 표는 StarttooReset 화이트리스트. 분류 안 된 starttoo_* 표가 있으면 멈춘다.
+Artisan::command('starttoo:reset-all {--execute} {--require-backup=*} {--maintenance : 점검 모드가 꺼져 있으면 켜고 진행(끄는 것은 끝난 뒤 starttoo:maintenance off)} {--workers-stopped : 큐 워커 · 스케줄러 컨테이너를 멈췄음}', function () {
     return app(ProjectDatabase::class)->run('starttoo', function () {
-        $w = app(\App\Services\Starttoo\BetaWipe::class);
-        $tables = $w->wipeTables();
-        $this->info('남기는 테이블: '.implode(', ', \App\Services\Starttoo\BetaWipe::KEEP));
-        $this->table(['비울 테이블', '현재 건수'], collect($tables)->map(fn ($n, $t) => [$t, $n])->values()->all());
-        $this->info('비울 테이블 '.count($tables).'개, 지울 행 '.array_sum($tables).'건');
-        $plan = $w->storagePlan();
-        $local = $w->localPlan();
-        $this->info('저장소: 지울 파일 '.count($plan['delete']).'개 · 남길 파일 '.$plan['keep'].'개('.implode(', ', \App\Services\Starttoo\BetaWipe::STORAGE_PREFIXES).') · 로컬 '.count($local).'개');
+        $r = app(\App\Services\Starttoo\StarttooReset::class);
+        $workers = implode(' ', \App\Services\Starttoo\StarttooReset::WORKER_CONTAINERS);
+        // 미디어 워커 작업 제한(330초)보다 길게 기다려 하던 작업을 마치고 멈추게
+        $stop = 'docker stop -t 360 '.$workers;
+        $art = 'docker exec -w /var/www/html '.\App\Services\Starttoo\StarttooReset::APP_CONTAINER.' php artisan';
+        $plan = $r->plan();
+        $this->table(['남길 표', '행'], collect($plan['keep'])->map(fn ($n, $t) => [$t, $n])->values()->all());
+        $this->table(['비울 표(지우는 순서)', '지울 행'], collect($plan['wipe'])->map(fn ($n, $t) => [$t, $n])->values()->all());
+        $this->info('비울 표 '.count($plan['wipe']).'개 · 지울 행 '.array_sum($plan['wipe']).'건(번호도 1부터)');
+        if ($plan['missing']) $this->line('DB 에 없는 표(건너뜀): '.implode(', ', $plan['missing']));
+        $files = $r->filePlan();
+        $mb = fn (int $b) => number_format($b / 1048576, 1).'MB';
+        $this->info('저장소: 지울 파일 '.count($files['delete']).'개 · '.$mb($files['bytes']).' · 남길 파일(가상 모델 등) '.$files['keep'].'개 / 로컬 '.count($files['local']).'개 · '.$mb($files['local_bytes']));
+        $this->line('백업 · 복원 명령(서버의 프로젝트 폴더 /home/web/laravel12_starttoo_api 에서, 비밀번호는 화면에 안 나와요):');
+        foreach ($r->backupCommands(now('Asia/Seoul')->format('Ymd')) as $label => $cmd) $this->line("  [{$label}] {$cmd}");
+        $queue = $r->queueState();
+        $this->line('스타투 큐 작업: 대기 '.$queue['waiting'].' · 처리 중 '.$queue['running'].' · 죽은 워커가 남긴 예약 '.$queue['stale'].' · 실패 '.$queue['failed'].'건(실행하면 처리 중 말고 모두 비워요)');
+        $this->line('점검 모드(iOS · Android): '.($r->maintenanceOn() ? '켜짐' : '꺼짐'));
 
+        if ($plan['unclassified']) {
+            $this->error('분류 안 된 표가 있어 멈춰요: '.implode(', ', $plan['unclassified']));
+            $this->error('StarttooReset 의 KEEP · WIPE 중 하나에 넣은 뒤 다시 실행하세요.');
+            return 1;
+        }
+        if ($plan['keep_refs']) {
+            $this->error('남기는 표가 외래 키로 지우는 표를 가리켜 멈춰요: '.implode(', ', $plan['keep_refs']));
+            return 1;
+        }
         if (!$this->option('execute')) { $this->warn('미리보기만 했어요. 지우지 않았습니다.'); return 0; }
-        $backup = (string) $this->option('backup');
-        if ($backup === '' || !is_file($backup) || filesize($backup) < 1024) { $this->error('--backup 에 DB 백업 파일 경로를 주세요(1KB 이상 파일이어야 해요).'); return 1; }
-        if ($this->option('confirm') !== 'BETA-WIPE') { $this->error('--confirm=BETA-WIPE 를 함께 주세요.'); return 1; }
 
-        $result = $w->execute(fn ($m) => $this->line($m));
+        // ① 백업: 오늘(Asia/Seoul) · 컨테이너 안에서 보임 · DB 덤프 끝까지 됨
+        $check = $r->checkBackups(array_map('strval', (array) $this->option('require-backup')));
+        if (!$this->option('require-backup')) { $this->error('--require-backup=<오늘 만든 백업 경로> 를 주세요(DB 덤프 .sql · .sql.gz 하나는 꼭, 여러 번 줄 수 있어요).'); return 1; }
+        if ($check['error']) { $this->error('백업 확인 실패 · '.$check['error']); return 1; }
+        foreach ($check['ok'] as $p) $this->line('백업 확인(컨테이너 안): '.$p);
+        // ② 워커 · 스케줄러: 컨테이너 밖은 볼 수 없어 멈췄다는 확인(--workers-stopped)과 처리 중 작업으로 본다
+        if (!$this->option('workers-stopped')) {
+            $this->error('큐 워커 · 스케줄러를 먼저 멈추세요(같은 컨테이너가 채팅 푸시도 처리해 잠시 멈춰요): '.$stop);
+            $this->error('멈춘 뒤 --workers-stopped 를 붙여 다시 실행하세요.');
+            return 1;
+        }
+        if ($queue['running'] > 0) { $this->error("워커가 아직 스타투 작업 {$queue['running']}건을 처리 중이에요. 멈췄는지 확인하세요: docker ps --filter name=starttoo_chat"); return 1; }
+        // ③ 점검 모드: 앱 API 를 막아 실행 중 새 가입 · 예약이 들어오지 않게
+        if (!$r->maintenanceOn()) {
+            if (!$this->option('maintenance')) {
+                $this->error('점검 모드가 꺼져 있어요. 콘솔 「앱 버전」에서 iOS · Android 점검 모드를 켜거나, '.$art.' starttoo:maintenance on, 또는 --maintenance 를 붙이세요.');
+                return 1;
+            }
+        }
+        if (!$this->input->isInteractive()) { $this->error('「RESET」 입력이 필요해요. docker exec -it 로 실행하세요.'); return 1; }
+        // 점검 모드는 앱 API 만 막는다. 운영 콘솔 · 광고주 웹은 열려 있어 사람이 쓰지 않게 한다
+        $this->warn('실행하는 동안 운영 콘솔 · 광고주 웹을 쓰지 마세요(점검 모드는 앱만 막아요).');
+        if ($this->ask('정말 모두 지울까요? 지우려면 RESET 을 입력하세요') !== 'RESET') { $this->warn('취소했어요. 지우지 않았습니다.'); return 1; }
+        if (!$r->maintenanceOn()) {
+            $r->setMaintenance(true);
+            // 이미 받은 앱 요청이 끝나도록 잠시 기다린 뒤 비운다
+            $this->info('점검 모드를 켰어요(iOS · Android, 앱 API 503). 처리 중인 앱 요청이 끝나도록 5초 기다려요…');
+            sleep(5);
+        }
+
+        $result = $r->execute(fn ($m) => $this->line($m));
         $bad = array_filter($result['tables'], fn ($n) => $n !== 0);
-        $this->table(['테이블', '남은 건수'], collect($result['tables'])->map(fn ($n, $t) => [$t, $n])->values()->all());
         $this->info('남은 파일: '.$result['files_left'].'개');
+        $this->table(['남은 것', '수'], collect($r->summary())->map(fn ($n, $k) => [$k, $n])->values()->all());
         if ($bad || $result['files_left'] > 0) { $this->error('0건이 아닌 곳이 있어요: '.implode(', ', array_keys($bad))); return 1; }
-        $this->info('모든 테이블 0건 · 파일 0개 확인');
+        $this->info('비울 표 모두 0건 · 지울 파일 0개 확인(감사 로그에 초기화 기록 1줄 추가). 점검 모드는 켜 둔 채예요. 이어서 차례로:');
+        $this->line("  1) {$art} queue:restart");
+        $this->line("  2) docker start {$workers}");
+        $this->line("  3) {$art} starttoo:maintenance off   (또는 콘솔 「앱 버전」에서 끄기)");
+        $this->line("  4) {$art} starttoo:smoke");
         return 0;
     });
 });

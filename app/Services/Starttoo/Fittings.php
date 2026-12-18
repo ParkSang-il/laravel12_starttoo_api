@@ -421,7 +421,7 @@ class Fittings
         @ini_set('memory_limit', '512M');
         // 회원당 하루 호출 수 제한(이미지 모델로 마스크를 만들면 1장 비용이 든다). 넘으면 자르지 않고 합성.
         $limit = (int) config('starttoo.fit_skin_daily_limit', 10);
-        $key = 'starttoo:fit-skin:'.$viewer.':'.today()->toDateString();
+        $key = self::skinCacheKey($viewer, today()->toDateString());
         $count = (int) Cache::get($key, 0);
         if ($limit > 0 && $count >= $limit) $this->fail(429, 'FIT_SKIN_LIMIT', '오늘 피부 영역 찾기를 모두 사용했어요. 도안이 옷에 걸치지 않게 놓아주세요.');
         Cache::put($key, $count + 1, now()->endOfDay());
@@ -429,6 +429,12 @@ class Fittings
         // 다시 찾기 = 앞의 결과가 틀렸다는 뜻 → 더 꼼꼼한 방식(세 판정 다수결)
         $bw = $retry ? $this->buildSkinMaskStrict($bytes) : $this->buildSkinMask($bytes);
         return ['mask' => $bw ? base64_encode($this->alphaMask($bw)) : null];
+    }
+
+    /** 회원별 하루 피부 영역 찾기 횟수 캐시 키(전체 초기화가 지운 회원 번호로도 지운다) */
+    public static function skinCacheKey(int $userId, string $day): string
+    {
+        return "starttoo:fit-skin:{$userId}:{$day}";
     }
 
     /**
@@ -443,7 +449,7 @@ class Fittings
             $this->assertEnabled();
             // 다시 찾기도 비용이 들어 내 사진과 같은 하루 횟수에서 센다
             $limit = (int) config('starttoo.fit_skin_daily_limit', 10);
-            $key = 'starttoo:fit-skin:'.$viewer.':'.today()->toDateString();
+            $key = self::skinCacheKey($viewer, today()->toDateString());
             $count = (int) Cache::get($key, 0);
             if ($limit > 0 && $count >= $limit) $this->fail(429, 'FIT_SKIN_LIMIT', '오늘 피부 영역 찾기를 모두 사용했어요. 도안이 옷에 걸치지 않게 놓아주세요.');
             Cache::put($key, $count + 1, now()->endOfDay());

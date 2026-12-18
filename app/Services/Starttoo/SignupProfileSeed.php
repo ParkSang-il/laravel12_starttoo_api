@@ -43,6 +43,12 @@ class SignupProfileSeed
         return $taken ? null : $name;
     }
 
+    /** 전체 초기화(StarttooReset): 번호가 다시 쓰이기 전에 지운다 */
+    public static function forget(int $userId): void
+    {
+        Cache::forget(self::key($userId));
+    }
+
     private static function key(int $userId): string
     {
         return "starttoo:signup-nickname:{$userId}";

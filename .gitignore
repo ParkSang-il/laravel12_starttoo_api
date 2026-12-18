@@ -10,6 +10,9 @@
 /storage/*.key
 /storage/pail
 /storage/logs/*.log
+# starttoo:reset-all 백업(DB 덤프 · 저장소 사본) — 개인정보가 들어 있어 저장소에 올리지 않는다.
+# 프로젝트 폴더 바로 아래(컨테이너에서도 보이고, 웹 루트 public/ 밖이라 내려받을 수 없다)
+/backups
 /bootstrap/cache/*
 !/bootstrap/cache/.gitignore
 

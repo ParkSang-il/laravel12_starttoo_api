@@ -9,3 +9,7 @@ Route::prefix('v1/projects/starttoo/announcements')->middleware([StarttooDatabas
     Route::get('/', [C::class, 'index']);
     Route::get('{announcement}', [C::class, 'show'])->whereNumber('announcement');
 });
+
+// MY 「자주 묻는 질문」(1-24). 쓰기는 운영 콘솔 FAQ 탭
+Route::get('v1/projects/starttoo/faqs', [\App\Http\Controllers\StarttooFaqController::class, 'index'])
+    ->middleware([StarttooDatabase::class, 'throttle:60,1,faqs']);

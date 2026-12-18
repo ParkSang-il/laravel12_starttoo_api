@@ -16,7 +16,7 @@
         <p style="margin: 0; font-size: 14px; color: #66625B">작가 전용 장비 거래의 판매 글 · 검토 · 사기 의심 · 거래 채팅을 봐요. 검토 대기 {{ $pending }}건 · 신고(금지 품목 · 사기 포함)는 신고함에서 처리해요.</p>
       </div>
       <div style="display: flex; flex-wrap: wrap; gap: 8px">
-        <a href="{{ route('admin.reports', ['tg' => '중고']) }}" style="{{ $btn }}; height: 40px; border: 1px solid #D9D4CB; background: #FFFFFF; color: #141413">중고 신고 · 신고함</a>
+        <a href="{{ route('admin.reports', ['tg' => '중고거래']) }}" style="{{ $btn }}; height: 40px; border: 1px solid #D9D4CB; background: #FFFFFF; color: #141413">중고 신고 · 신고함</a>
       </div>
     </header>
 

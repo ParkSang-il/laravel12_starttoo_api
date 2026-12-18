@@ -179,6 +179,12 @@ Route::prefix('admin')->name('admin.')->group(function () {
         Route::post('notices', [AdminCommsController::class, 'storeNotice'])->name('notices.store');
         Route::post('notices/{id}', [AdminCommsController::class, 'saveNotice'])->whereNumber('id')->name('notices.save');
         Route::post('notices/{id}/toggle', [AdminCommsController::class, 'toggleNotice'])->whereNumber('id')->name('notices.toggle');
+        // 같은 화면의 FAQ 탭(사이드바 「공지 · 배너 · FAQ」가 notices.* 로 켜진다)
+        Route::get('notices/faq', [AdminCommsController::class, 'faqs'])->name('notices.faq');
+        Route::post('notices/faq', [AdminCommsController::class, 'storeFaq'])->name('notices.faq.store');
+        Route::post('notices/faq/{id}', [AdminCommsController::class, 'saveFaq'])->whereNumber('id')->name('notices.faq.save');
+        Route::post('notices/faq/{id}/toggle', [AdminCommsController::class, 'toggleFaq'])->whereNumber('id')->name('notices.faq.toggle');
+        Route::post('notices/faq/{id}/delete', [AdminCommsController::class, 'deleteFaq'])->whereNumber('id')->name('notices.faq.delete');
 
         // M-23 특집 관리(?id= 특집 · ?tab=edit|artists|stats · ?block= 편집 블록 · ?q= 담을 항목 검색)
         Route::get('features', [AdminFeaturesController::class, 'index'])->name('features');

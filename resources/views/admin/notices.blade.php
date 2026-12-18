@@ -16,6 +16,7 @@
       <div style="background: #FFFFFF; border: 1px solid #E4E0D8; border-radius: 16px; flex: 3 1 560px; min-width: 0; overflow: hidden">
         <div role="tablist" style="padding: 14px 16px; display: flex; flex-wrap: wrap; gap: 6px; border-bottom: 1px solid #E4E0D8">
           <span class="btn-a" role="tab" aria-selected="true" style="{{ \App\Support\AdminUi::tab(true) }}">공지사항</span>
+          <a href="{{ route('admin.notices.faq') }}" class="btn-a" role="tab" aria-selected="false" style="{{ \App\Support\AdminUi::tab(false) }}">FAQ</a>
         </div>
         <div style="overflow-x: auto">
           <table style="width: 100%; min-width: 680px; border-collapse: collapse">

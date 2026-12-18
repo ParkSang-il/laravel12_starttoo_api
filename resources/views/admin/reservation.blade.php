@@ -152,7 +152,7 @@
 
         <div style="background: #FFFFFF; border: 1px solid #E4E0D8; border-radius: 16px; padding: 18px; display: flex; flex-direction: column; gap: 8px">
           <h2 style="margin: 0; font-size: 17px; font-weight: 700">채팅 감지</h2>
-          <span style="font-size: 13px; color: #66625B">메시지 내용은 복사하지 않고 감지 기록만 남겨요. 같은 방 3회면 운영 큐에 자동 등록.</span>
+          <span style="font-size: 13px; color: #66625B">메시지 내용은 복사하지 않고 감지 기록만 남겨요. 같은 방에서 3회면 채팅 감지에 올라가요.</span>
           @forelse ($detections as $d)
             <div style="display: flex; gap: 10px; font-size: 13px; flex-wrap: wrap"><span style="color: #66625B; width: 120px">{{ \App\Support\AdminUi::date($d['at'], 'm.d H:i') }}</span><span style="{{ \App\Support\AdminUi::pill('amber') }}">{{ implode(' · ', $d['kinds']) }}</span><span>{{ $d['who'] }}</span></div>
           @empty

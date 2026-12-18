@@ -262,7 +262,7 @@ class AdminReservationController extends AdminBaseController
         // 실패한 자동 처리: 작업 이름 · 오류 문구는 개발 정보라 최고 관리자에게만 보인다
         $tech = Ui::showTech($this->admin($request));
         foreach ($db->table('starttoo_timers')->where('subject_type', 'reservation')->where('subject_id', $id)->where('status', 'failed')->get() as $t) {
-            $timers[] = ['자동 처리 실패', $tech ? $t->kind . ' · ' . mb_substr((string) $t->last_error, 0, 40) : '개발 확인 필요', 'color: #A3301A'];
+            $timers[] = ['자동 처리 실패', $tech ? $t->kind . ' · ' . mb_substr((string) $t->last_error, 0, 40) : '개발 담당에게 알려 주세요', 'color: #A3301A'];
         }
 
         // 결제 · 환불

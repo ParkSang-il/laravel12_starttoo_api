@@ -608,7 +608,7 @@ class AdminModerationController extends AdminBaseController
     private const REPORT_STATE = ['pending' => ['미처리', 'amber'], 'resolved' => ['처리 완료', 'green'], 'dismissed' => ['조치 없음', 'gray']];
     /** 대상 종류 칩(?tg=). 회원 · 작가는 신고된 회원이 승인 작가인지로 나눈다(결제 예약 신고도 상대 회원 기준) */
     private const REPORT_KINDS = ['콘텐츠' => ['artwork', 'post', 'review', 'community'], '댓글' => ['comment', 'post_comment', 'community_comment'],
-        '상담 채팅' => ['consultation', 'message'], '중고' => ['used', 'used_message'], '오픈견적' => ['open_request'], '오픈견적 견적' => ['open_quote'],
+        '상담 채팅' => ['consultation', 'message'], '중고거래' => ['used', 'used_message'], '오픈견적' => ['open_request'], '오픈견적 견적' => ['open_quote'],
         '회원' => ['user', 'reservation'], '작가' => ['user', 'reservation']];
     /** 처리 방법 · 안내(디자인 M-26, 제재 안내는 2026-12-16 결정 A안 문구) */
     private const REPORT_ACTS = ['hide' => '숨김', 'sanction' => '제재', 'dismiss' => '조치 없음'];
@@ -779,7 +779,9 @@ class AdminModerationController extends AdminBaseController
         $db = $this->db();
         $stQuery = (string) $request->query('st', (string) $request->query('tab', ''));
         $st = array_key_exists($stQuery, self::REPORT_STATES) ? $stQuery : '미처리';
-        $tg = array_key_exists((string) $request->query('tg'), self::REPORT_KINDS) ? (string) $request->query('tg') : '전체';
+        // 예전 주소의 ?tg=중고 도 받는다(12-16 칩 이름 「중고거래」)
+        $tgQuery = (string) $request->query('tg') === '중고' ? '중고거래' : (string) $request->query('tg');
+        $tg = array_key_exists($tgQuery, self::REPORT_KINDS) ? $tgQuery : '전체';
         $page = $this->page($request);
         $urgentIn = "'" . implode("', '", OpenRequests::URGENT_REPORT_REASONS) . "'";
         $isArtist = "(su.artist_status = 'approved')";

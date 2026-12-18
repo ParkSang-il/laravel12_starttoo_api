@@ -3,6 +3,8 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Services\Starttoo\Announcements;
+use App\Services\Starttoo\Faqs;
+use App\Services\Starttoo\Inquiries;
 use App\Services\Starttoo\PushCampaigns;
 use App\Services\Starttoo\UserPreferences;
 use App\Support\AdminUi as Ui;
@@ -13,9 +15,9 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\View\View;
 
 /**
- * 운영 콘솔 소통: M-17 공지(MY 「공지사항」) · M-16 광고 푸시 발송.
- * 처리는 서버 명령과 같은 서비스(Announcements · PushCampaigns)를 부른다.
- * 홈 배너 · FAQ · 약관 탭, 정보성 푸시 · 예약 발송 · 자동 알림 종류별 끄기는 앱 · 서버 기능이 없어 아직 두지 않는다.
+ * 운영 콘솔 소통: M-17 공지(MY 「공지사항」) · FAQ 탭(MY 「자주 묻는 질문」) · M-16 광고 푸시 발송.
+ * 처리는 서버 명령 · 앱 API 와 같은 서비스(Announcements · Faqs · PushCampaigns)를 부른다.
+ * 홈 배너 · 약관 탭, 정보성 푸시 · 예약 발송 · 자동 알림 종류별 끄기는 앱 · 서버 기능이 없어 아직 두지 않는다.
  */
 class AdminCommsController extends AdminBaseController
 {
@@ -378,6 +380,106 @@ class AdminCommsController extends AdminBaseController
         $this->audit($request, '콘텐츠', ($a->active ? '공지 내리기 · ' : '공지 다시 올리기 · ') . $a->title, "공지 #{$id}");
 
         return back()->with('status', $a->active ? '공지를 내렸어요' : '공지를 다시 올렸어요');
+    }
+
+    // ================================================================ FAQ 탭(1-24 MY 「자주 묻는 질문」)
+
+    public function faqs(Request $request, Faqs $faqs): View
+    {
+        $rows = $faqs->all();
+        $isNew = $request->query('sel') === 'new';
+        $sel = $isNew ? null : ($rows->firstWhere('id', (int) $request->query('sel')) ?? $rows->first());
+        $canManage = $this->can($request, 'notice.manage');
+
+        return view('admin.faqs', [
+            'rows' => $rows->map(fn ($f) => [
+                'question' => $f->question, 'category' => Inquiries::CATEGORIES[$f->category] ?? $f->category, 'sort' => (int) $f->sort,
+                'state' => $f->active ? '게시 중' : '숨김', 'pill' => Ui::pill($f->active ? 'green' : 'gray'),
+                'on' => (bool) $f->active, 'aria' => $f->question . ' 게시', 'track' => Ui::switchTrack((bool) $f->active, !$canManage),
+                'action' => route('admin.notices.faq.toggle', $f->id),
+                'rowStyle' => Ui::rowBg($sel && !$isNew && $f->id === $sel->id), 'href' => Ui::url(['sel' => $f->id]),
+            ])->all(),
+            'knob' => Ui::KNOB, 'canManage' => $canManage, 'isNew' => $isNew || !$sel,
+            'categories' => Inquiries::CATEGORIES,
+            'sel' => $sel
+                ? ['category' => $sel->category, 'question' => $sel->question, 'answer' => $sel->answer, 'sort' => (int) $sel->sort, 'active' => (bool) $sel->active,
+                    'state' => $sel->active ? '게시 중' : '숨김', 'pill' => Ui::pill($sel->active ? 'green' : 'gray'),
+                    'deleteAction' => route('admin.notices.faq.delete', $sel->id)]
+                : ['category' => array_key_first(Inquiries::CATEGORIES), 'question' => '', 'answer' => '', 'sort' => 0, 'active' => true,
+                    'state' => '새 질문', 'pill' => Ui::pill('blue'), 'deleteAction' => null],
+            'questionMax' => Faqs::QUESTION_MAX, 'answerMax' => Faqs::ANSWER_MAX,
+            'noticesHref' => route('admin.notices'), 'newHref' => Ui::url(['sel' => 'new']),
+            'saveAction' => $isNew || !$sel ? route('admin.notices.faq.store') : route('admin.notices.faq.save', $sel->id),
+            'saveLabel' => $isNew || !$sel ? '등록' : '저장',
+        ]);
+    }
+
+    private function faqInput(Request $request): array
+    {
+        $in = $request->validate([
+            'category' => ['required', 'in:' . implode(',', array_keys(Inquiries::CATEGORIES))],
+            'question' => ['required', 'string', 'max:' . Faqs::QUESTION_MAX],
+            'answer' => ['required', 'string', 'max:' . Faqs::ANSWER_MAX],
+            'sort' => ['nullable', 'integer', 'between:0,9999'],
+            'active' => ['nullable', 'boolean'],
+        ], ['question.required' => '질문을 입력해주세요.', 'answer.required' => '답을 입력해주세요.', 'sort.between' => '순서는 0~9999로 적어주세요.']);
+        return ['category' => $in['category'], 'question' => trim($in['question']), 'answer' => trim(str_replace("\r\n", "\n", $in['answer'])),
+            'sort' => (int) ($in['sort'] ?? 0), 'active' => (bool) ($in['active'] ?? false)];
+    }
+
+    /** 감사 로그 대상 문구: FAQ #번호 · 분류 · 질문 앞부분 */
+    private static function faqTarget(int $id, string $category, string $question): string
+    {
+        return "FAQ #{$id} · " . (Inquiries::CATEGORIES[$category] ?? $category) . ' · ' . mb_strimwidth($question, 0, 60, '…');
+    }
+
+    public function storeFaq(Request $request, Faqs $faqs): RedirectResponse
+    {
+        $this->need($request, 'notice.manage');
+        $in = $this->faqInput($request);
+        $id = $faqs->create($in, (int) $this->admin($request)->id);
+        $this->audit($request, '콘텐츠', $in['active'] ? 'FAQ 등록' : 'FAQ 등록(숨김)', self::faqTarget($id, $in['category'], $in['question']));
+
+        return redirect(route('admin.notices.faq', ['sel' => $id]))->with('status', 'FAQ를 등록했어요');
+    }
+
+    public function saveFaq(Request $request, Faqs $faqs, int $id): RedirectResponse
+    {
+        $this->need($request, 'notice.manage');
+        $before = $faqs->find($id);
+        abort_unless($before, 404);
+        $in = $this->faqInput($request);
+        $faqs->update($id, $in, (int) $this->admin($request)->id);
+        // 바뀐 칸만 기록(답은 길어 바뀌었는지만)
+        $old = ['category' => $before->category, 'question' => $before->question, 'sort' => (int) $before->sort, 'active' => (bool) $before->active];
+        $changes = [];
+        foreach ($old as $k => $v) if ($v !== $in[$k]) $changes[$k] = [$v, $in[$k]];
+        if ($before->answer !== $in['answer']) $changes['answer'] = ['이전 답', '수정함'];
+        $this->audit($request, '콘텐츠', 'FAQ 수정', self::faqTarget($id, $in['category'], $in['question']), $changes ?: null);
+
+        return back()->with('status', '저장했어요');
+    }
+
+    public function toggleFaq(Request $request, Faqs $faqs, int $id): RedirectResponse
+    {
+        $this->need($request, 'notice.manage');
+        $f = $faqs->find($id);
+        abort_unless($f, 404);
+        $faqs->setActive($id, !$f->active, (int) $this->admin($request)->id);
+        $this->audit($request, '콘텐츠', $f->active ? 'FAQ 숨김' : 'FAQ 다시 게시', self::faqTarget($id, $f->category, $f->question));
+
+        return back()->with('status', $f->active ? '앱에서 숨겼어요' : '다시 게시했어요');
+    }
+
+    public function deleteFaq(Request $request, Faqs $faqs, int $id): RedirectResponse
+    {
+        $this->need($request, 'notice.manage');
+        $f = $faqs->find($id);
+        abort_unless($f, 404);
+        $faqs->delete($id);
+        $this->audit($request, '콘텐츠', 'FAQ 삭제', self::faqTarget($id, $f->category, $f->question));
+
+        return redirect(route('admin.notices.faq'))->with('status', 'FAQ를 지웠어요');
     }
 
     // ================================================================ M-16 광고 푸시

@@ -28,7 +28,7 @@ class AdminController extends AdminBaseController
         'artwork' => '콘텐츠', 'post' => '콘텐츠', 'review' => '콘텐츠', 'community' => '콘텐츠', 'community_post' => '콘텐츠', 'video' => '콘텐츠',
         'comment' => '댓글', 'post_comment' => '댓글', 'community_comment' => '댓글',
         'consultation' => '상담 채팅', 'message' => '상담 채팅',
-        'used' => '중고', 'used_message' => '중고',
+        'used' => '중고거래', 'used_message' => '중고거래',
         'open_request' => '오픈견적', 'open_quote' => '오픈견적 견적',
         'user' => '회원', 'artist' => '작가',
     ];
@@ -55,8 +55,8 @@ class AdminController extends AdminBaseController
         $row = fn (string $label, int $count, string $href, string $sub = '', array $chips = []) => compact('label', 'count', 'href', 'sub', 'chips');
         // [묶음 이름, 색, 기한 문구, 안내, 행]. 한 건은 한 줄에서만 센다(긴급 신고는 「긴급 안전」에만)
         $groups = [
-            ['긴급 안전', 'red', $hoursLeft($badges['urgentFirstAt'] ?? null), '미성년자 · 사진 · 개인정보 신고는 24시간 안에 처리', [
-                $row('미성년자 의심 신고', $n('urgentChild'), route('admin.reports')),
+            ['긴급 안전', 'red', $hoursLeft($badges['urgentFirstAt'] ?? null), '아동 · 청소년 안전 · 사진 · 개인정보 신고는 24시간 안에 처리', [
+                $row('아동 · 청소년 안전', $n('urgentChild'), route('admin.reports')),
                 $row('사진 · 개인정보 노출 신고', $n('urgentReports') - $n('urgentChild'), route('admin.reports')),
             ]],
             ['신고', 'amber', '', '신고함에서 모두 처리', [
@@ -134,16 +134,17 @@ class AdminController extends AdminBaseController
     // ================================================================ M-03 회원
 
     // 2026-12-16: 「아티스트」 탭 → 「작가」(화면 용어 통일)
-    private const MEMBER_TABS = ['전체', '작가', '활성', '정지', '휴면'];
+    // 2026-12-16: 휴면 제도 없음 → 「휴면」 탭 · 상태 삭제(활성 = 정지 · 탈퇴가 아닌 회원)
+    private const MEMBER_TABS = ['전체', '작가', '활성', '정지'];
+    /** 회원 상태 → 표시 색(목록 · 상세 같은 기준) */
+    private const MEMBER_STATE_PILL = ['활성' => 'green', '정지' => 'red', '탈퇴' => 'gray'];
     private const PROVIDERS = ['kakao' => '카카오', 'naver' => '네이버', 'apple' => 'Apple', 'google' => 'Google'];
-    private const DORMANT_DAYS = 365;
 
     private function memberQuery(Request $request)
     {
         $tab = in_array($request->query('tab'), self::MEMBER_TABS, true) ? $request->query('tab') : '전체';
         $q = trim((string) $request->query('q', ''));
         $lastSeen = '(select max(coalesce(s.updated_at, s.created_at)) from starttoo_auth_sessions s where s.user_id = u.id)';
-        $dormantAt = now()->subDays(self::DORMANT_DAYS)->toDateTimeString();
         $query = $this->db()->table('starttoo_users as u')
             ->select('u.id', 'u.nickname', 'u.status', 'u.artist_status', 'u.created_at')
             ->selectRaw("$lastSeen as last_seen")
@@ -151,9 +152,8 @@ class AdminController extends AdminBaseController
             ->selectRaw('(select count(*) from starttoo_reports r where r.subject_user_id = u.id) as report_count');
         match ($tab) {
             '작가' => $query->where('u.artist_status', 'approved'),
-            '활성' => $query->where('u.status', 'active')->whereRaw("coalesce($lastSeen, u.created_at) >= ?", [$dormantAt]),
+            '활성' => $query->where('u.status', 'active'),
             '정지' => $query->where('u.status', 'suspended'),
-            '휴면' => $query->where('u.status', 'active')->whereRaw("coalesce($lastSeen, u.created_at) < ?", [$dormantAt]),
             default => null,
         };
         if ($q !== '') {
@@ -167,8 +167,7 @@ class AdminController extends AdminBaseController
 
     private function memberRow(object $r): array
     {
-        $dormant = $r->status === 'active' && Carbon::parse($r->last_seen ?? $r->created_at)->lt(now()->subDays(self::DORMANT_DAYS));
-        $state = match ($r->status) { 'suspended' => '정지', 'withdrawn' => '탈퇴', default => $dormant ? '휴면' : '활성' };
+        $state = match ($r->status) { 'suspended' => '정지', 'withdrawn' => '탈퇴', default => '활성' };
         return [
             'id' => Ui::ref('U', $r->id),
             'nick' => $r->status === 'withdrawn' ? '(탈퇴 회원)' : ($r->nickname ?: '(가입 중)'),
@@ -187,7 +186,7 @@ class AdminController extends AdminBaseController
         $page = $this->page($request);
         $filtered = (clone $query)->count();
         $rows = $query->orderByDesc('u.id')->offset(($page - 1) * self::PER_PAGE)->limit(self::PER_PAGE)->get();
-        $kind = ['활성' => 'green', '정지' => 'red', '휴면' => 'gray', '탈퇴' => 'gray'];
+        $kind = self::MEMBER_STATE_PILL;
         // 운영자가 숨긴 댓글 누적(기준 이상이면 「경고 대상」 · 댓글 탭에서 이 회원 댓글로)
         $hiddenComments = AdminCommentsController::hiddenCounts($rows->pluck('id')->map(fn ($v) => (int) $v)->all());
         $rows = $rows->map(function ($r) use ($kind, $hiddenComments) {
@@ -248,7 +247,7 @@ class AdminController extends AdminBaseController
             'created_at' => $u->created_at, 'last_seen' => $lastSeen,
             'via' => $db->table('starttoo_auth_identities')->where('user_id', $id)->orderBy('id')->value('provider'),
             'report_count' => $db->table('starttoo_reports')->where('subject_user_id', $id)->count()]);
-        $stateKind = ['활성' => 'green', '정지' => 'red', '휴면' => 'gray', '탈퇴' => 'gray'][$row['state']];
+        $stateKind = self::MEMBER_STATE_PILL[$row['state']];
         $count = fn (string $table, string $column) => $db->table($table)->where($column, $id)->count();
         $artist = ($u->artist_status ?? null) === 'approved';
 

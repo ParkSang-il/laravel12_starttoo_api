@@ -65,7 +65,7 @@ class AdminBookingChecksController extends AdminBaseController
         $payOn = Ui::paymentsOn();
         $tab = $request->query('tab');
         $tab = is_string($tab) && isset(self::TABS[$tab]) ? $tab : '노쇼 판정';
-        // 결제를 끈 동안 예약금 반환 탭은 회색 · 누를 수 없다(주소로 와도 노쇼 판정으로)
+        // 12-16: 결제를 끈 동안 예약금 반환 탭 · 문구를 숨긴다(주소로 와도 노쇼 판정으로)
         if ($tab === '예약금 반환' && !$payOn) $tab = '노쇼 판정';
         $kind = self::TABS[$tab];
         $st = in_array($request->query('st'), self::STATES, true) ? $request->query('st') : '처리 중';
@@ -92,13 +92,11 @@ class AdminBookingChecksController extends AdminBaseController
                 'rowStyle' => Ui::rowBg((int) $c->id === $selId)];
         })->values()->all();
 
-        $tabs = array_map(fn (string $t) => ['label' => $t, 'off' => $t === '예약금 반환' && !$payOn,
-            'href' => Ui::url(['tab' => $t, 'st' => null, 'sel' => null, 'page' => null]),
-            'style' => $t === '예약금 반환' && !$payOn ? 'height: 36px; padding: 0 14px; border-radius: 18px; font-size: 13px; font-weight: 700; background: #ECEAE5; color: #A8A39A; border: 1px solid #E4E0D8; display: inline-flex; align-items: center; cursor: not-allowed'
-                : Ui::tab($t === $tab)], array_keys(self::TABS));
+        $tabs = array_map(fn (string $t) => ['label' => $t, 'href' => Ui::url(['tab' => $t, 'st' => null, 'sel' => null, 'page' => null]),
+            'style' => Ui::tab($t === $tab)], array_values(array_filter(array_keys(self::TABS), fn ($t) => $payOn || $t !== '예약금 반환')));
 
         return view('admin.booking-checks', [
-            'tabs' => $tabs, 'payOn' => $payOn, 'tab' => $tab, 'st' => $st,
+            'tabs' => $tabs, 'tab' => $tab, 'st' => $st,
             // 상태 칩: 종류에 없는 상태는 빼고(노쇼에는 작가 응답 대기가 없고, 시술 완료 확인 · 예약금에는 고객 소명 대기가 없다)
             'states' => Ui::chips(array_values(array_filter(self::STATES, fn ($s) => !($kind === 'noshow' && $s === '작가 응답 대기')
                 && !($kind !== 'noshow' && $s === '고객 소명 대기'))), $st, 'st', ['sel', 'page']),

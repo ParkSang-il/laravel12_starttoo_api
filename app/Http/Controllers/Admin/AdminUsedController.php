@@ -117,7 +117,7 @@ class AdminUsedController extends AdminBaseController
                     . ' · 채팅 ' . number_format((int) $i->chat_count) . ' · 관심 ' . number_format((int) $i->like_count),
                 'reports' => number_format((int) $i->reports),
                 // 미처리 신고는 신고함에서 처리: 「신고 N건 → 신고함」(첫 미처리 신고를 연다), 처리된 신고만 있으면 그 글의 신고 기록
-                'report' => (int) $i->pending > 0 ? ['label' => '신고 ' . (int) $i->pending . '건 → 신고함', 'href' => route('admin.reports', ['tg' => '중고', 'sel' => (int) $i->first_pending])] : null,
+                'report' => (int) $i->pending > 0 ? ['label' => '신고 ' . (int) $i->pending . '건 → 신고함', 'href' => route('admin.reports', ['tg' => '중고거래', 'sel' => (int) $i->first_pending])] : null,
                 'reportsHref' => (int) $i->reports > 0 ? route('admin.reports', ['st' => '전체', 'target' => "used:{$i->id}"]) : null,
                 'aria' => mb_strimwidth($title, 0, 40, '…') . ' 선택',
                 'image' => $urls->url((json_decode((string) $i->images, true) ?: [])[0] ?? null, 600),
@@ -201,7 +201,7 @@ class AdminUsedController extends AdminBaseController
             'id' => Ui::ref('T', $r->id), 'title' => mb_strimwidth((string) $r->title, 0, 40, '…'), 'itemHref' => Ui::contentUrl('used', $r->item_id),
             'seller' => $r->seller ?? '-', 'buyer' => $r->buyer ?? '-', 'sellerHref' => Ui::memberUrl($r->seller_id), 'buyerHref' => Ui::memberUrl($r->buyer_id),
             'status' => self::STATUS[$r->status] ?? $r->status, 'last' => Ui::date($r->last_message_at, 'm.d H:i'),
-            'report' => ($rep = $reported->get($r->id)) ? ['label' => '신고 ' . (int) $rep->n . '건 → 신고함', 'href' => route('admin.reports', ['tg' => '중고', 'sel' => (int) $rep->first_id])] : null,
+            'report' => ($rep = $reported->get($r->id)) ? ['label' => '신고 ' . (int) $rep->n . '건 → 신고함', 'href' => route('admin.reports', ['tg' => '중고거래', 'sel' => (int) $rep->first_id])] : null,
             'rowStyle' => Ui::rowBg((int) $r->id === $selId), 'href' => Ui::url(['sel' => $r->id]),
         ])->all();
 

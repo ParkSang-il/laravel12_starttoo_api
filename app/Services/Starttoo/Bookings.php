@@ -13,9 +13,10 @@ use Illuminate\Validation\Rule;
  * - 고객이 상담 건의 유효한 최신 견적으로 날짜·시간을 골라 요청 → 작가 확정(= 예약 확정, 예약금 결제는 Phase 6)
  * - 확정된 예약만 그 시간을 잡는다. 같은 시간 요청은 여러 개 받을 수 있고, 하나를 확정하면 나머지는 자동 거절.
  * - 고객: 일정 변경 요청 · 취소 / 작가: 확정 · 거절 · 변경 수락·거절 · 시술 완료
- * - 규정(작가 설정, 요청 시점 값을 예약에 저장): 시술 N일 전까지 일정 변경, 일정 변경 M회.
- *   N일 이내에는 일정 변경 불가(채팅으로 상의). 환불은 견적의 취소 · 환불 기준(cancel_terms)만 안내한다.
- * - 고객 변경 · 취소는 예약 확정 뒤 시술 direct.customer_change_cutoff_hours(24)시간 전까지(확정 대기 요청 취소는 언제든).
+ * - 규정(작가 설정, 요청 시점 값을 예약에 저장): 시술 N일 전까지 일정 변경(N ≥ 1), 일정 변경 M회.
+ *   환불은 견적의 취소 · 환불 기준(cancel_terms)만 안내한다.
+ * - 고객 변경 · 취소 마감(12-16 결정, 하나): max(N × 24시간, direct.customer_change_cutoff_hours(24)) 시간 전 = change_cutoff_hours.
+ *   지나면 변경 · 취소 모두 앱에서 막는다(change_closed). 확정 대기 요청 취소는 언제든.
  * - 완료는 작가가 「시술 완료」를 눌렀을 때만(12-15: 자동 완료 없음). 시술 시각이 지난 확정 예약은 「시술 완료 대기」.
  *   완료되면 상담 건도 완료로 닫히고, 리뷰는 완료된 예약만 쓸 수 있다.
  * - 상태가 바뀔 때마다 대화방에 안내 메시지(상대에게 푸시)를 남긴다.
@@ -27,6 +28,8 @@ class Bookings
     public const MAX_DAYS = 90;
     /** 작가가 설정하지 않았을 때의 규정 */
     public const FREE_DAYS = 3;
+    /** 작가가 고를 수 있는 가장 짧은 일정 변경 기한(1일 = 공통 마감 24시간보다 짧게 못 정함) */
+    public const MIN_FREE_DAYS = 1;
     public const MAX_CHANGES = 1;
     public const ACTIVE = ['pending', 'confirmed', 'change_requested'];
     /** 시간을 잡는 상태 */
@@ -49,13 +52,15 @@ class Bookings
     public function settings(int $artist): array
     {
         $row = $this->db()->table('starttoo_booking_settings')->where('user_id', $artist)->first();
+        // 12-16: 일정 변경 기한은 1일(24시간) 이상. 예전에 고른 0일(시술 전날까지)은 1일로 읽는다
+        $freeDays = max(self::MIN_FREE_DAYS, $row ? (int) ($row->free_days ?? self::FREE_DAYS) : self::FREE_DAYS);
         return [
             'closed_weekdays' => $row ? json_decode($row->closed_weekdays, true) : self::DEFAULT_CLOSED,
             'start_times' => $row ? json_decode($row->start_times, true) : self::DEFAULT_TIMES,
-            'free_days' => $row ? (int) ($row->free_days ?? self::FREE_DAYS) : self::FREE_DAYS,
+            'free_days' => $freeDays,
             'max_changes' => $row ? (int) ($row->max_changes ?? self::MAX_CHANGES) : self::MAX_CHANGES,
             // 견적 취소 · 환불 기준 기본값: 마지막으로 보낸 견적의 기준, 없으면 무료 취소 기간으로 만든 초안(작가가 고쳐 쓴다)
-            'cancel_terms' => ($row->cancel_terms ?? null) ?: $this->draftCancelTerms($row ? (int) ($row->free_days ?? self::FREE_DAYS) : self::FREE_DAYS),
+            'cancel_terms' => ($row->cancel_terms ?? null) ?: $this->draftCancelTerms($freeDays),
             // 예약금 받는 방법 기본값(마지막으로 보낸 견적). 없으면 null — 작가가 처음 한 번 고른다
             'deposit_method' => $row->deposit_method ?? null, 'deposit_method_note' => $row->deposit_method_note ?? null,
         ];
@@ -67,9 +72,8 @@ class Bookings
      */
     private function draftCancelTerms(int $freeDays): string
     {
-        $until = $freeDays === 0 ? '시술 전날까지' : "시술 {$freeDays}일 전까지";
         return '예약 확정 후 7일 안이고 시술 전이면 예약금 전액을 돌려드려요. '
-            ."{$until} 취소하면 예약금을 모두 돌려드려요. 그 뒤에 취소하거나 연락 없이 오지 않으면 예약금은 돌려드리지 않아요.";
+            ."시술 {$freeDays}일 전까지 취소하면 예약금을 모두 돌려드려요. 그 뒤에 취소하거나 연락 없이 오지 않으면 예약금은 돌려드리지 않아요.";
     }
 
     /** 기존 방식 견적을 보낼 때: 쓴 취소 · 환불 기준과 예약금 받는 방법을 상점 기본값으로 남긴다 */
@@ -98,12 +102,14 @@ class Bookings
     public function updateSettings(int $viewer, array $input): array
     {
         $this->assertArtist($viewer);
+        // 옛 앱(1.1.0+7)은 「시술 전날까지」로 0 을 보낼 수 있다 → 최소 1일로 저장(설정 저장이 막히지 않게)
+        if (isset($input['free_days']) && is_numeric($input['free_days']) && (int) $input['free_days'] === 0) $input['free_days'] = self::MIN_FREE_DAYS;
         $v = Validator::make($input, [
             'closed_weekdays' => ['present', 'array', 'max:6'],
             'closed_weekdays.*' => ['integer', 'between:1,7', 'distinct'],
             'start_times' => ['required', 'array', 'min:1', 'max:12'],
             'start_times.*' => ['string', 'regex:/^([01]\d|2[0-3]):(00|30)$/', 'distinct'],
-            'free_days' => ['required', 'integer', 'between:0,14'],
+            'free_days' => ['required', 'integer', 'between:'.self::MIN_FREE_DAYS.',14'],
             'max_changes' => ['required', 'integer', 'between:0,3'],
         ]);
         if ($v->fails()) $this->fail(422, 'INVALID_BOOKING_SETTINGS', '휴무 요일과 시작 시간을 확인해주세요.');
@@ -161,8 +167,11 @@ class Bookings
             'taken' => (object) $taken,
             'min_date' => today()->addDay()->toDateString(),
             'max_date' => today()->addDays(self::MAX_DAYS)->toDateString(),
-            // 예약 요청 화면: 이 시간 안 시각을 고르면 「확정 뒤 앱에서 바꾸거나 취소할 수 없어요」 안내
-            'change_cutoff_hours' => $this->cutoffHours(),
+            // 이 작가의 고객 변경 · 취소 마감(작가 기한 · 공통 24시간 중 긴 쪽). 예약 요청 화면: 이 시간 안 시각이면
+            // 「확정 뒤 앱에서 바꾸거나 취소할 수 없어요」 안내(일정 변경 화면은 예약의 change_cutoff_hours 를 쓴다)
+            'change_cutoff_hours' => $this->changeCutoffHours((int) $s['free_days']),
+            // 작가 일정 제안: 지금부터 이 시간 안 시각은 고를 수 없다(공통 규칙값, propose() 422 와 같은 값)
+            'propose_cutoff_hours' => $this->cutoffHours(),
         ];
     }
 
@@ -295,14 +304,13 @@ class Bookings
                     ? '이 작가는 일정 변경을 받지 않아요. 채팅으로 상의해주세요.'
                     : "일정 변경은 {$b->max_changes}회까지 할 수 있어요. 채팅으로 작가와 상의해주세요.");
             }
-            if ($this->customerCutoffPassed($b)) $this->fail(409, 'BOOKING_CHANGE_DEADLINE', $this->cutoffMessage());
-            if ($this->daysLeft($b) < (int) $b->free_days) {
-                $this->fail(409, 'BOOKING_CHANGE_DEADLINE', "시술 {$b->free_days}일 전부터는 일정을 바꿀 수 없어요. 채팅으로 작가와 상의해주세요.");
-            }
+            // 12-16: 변경 · 취소 마감 = 작가 일정 변경 기한(시술 N일 전 = N×24시간) · 공통 마감 중 긴 쪽 하나. can_change · can_cancel 과 같은 계산
+            if ($this->customerCutoffPassed($b)) $this->fail(409, 'BOOKING_CHANGE_DEADLINE', $this->cutoffMessage($b));
             if ($at->equalTo(Carbon::parse($b->starts_at))) $this->fail(422, 'INVALID_BOOKING', '지금 예약과 다른 시간을 골라주세요.');
-            // 12-16: 24시간(규칙 값) 안 날짜로 옮기는 변경은 막는다(새 예약 요청은 허용)
-            if ($at->lt(now()->addHours($this->cutoffHours()))) {
-                $this->fail(409, 'BOOKING_CHANGE_DEADLINE', "{$this->cutoffHours()}시간 안 날짜로는 바꿀 수 없어요.");
+            // 바꾼 시각이 곧바로 마감 안에 들어가는 변경도 막는다(새 예약 요청은 허용)
+            $hours = $this->bookingCutoffHours($b);
+            if ($at->lt(now()->addHours($hours))) {
+                $this->fail(409, 'BOOKING_CHANGE_DEADLINE', '시술 '.$this->cutoffLabel($hours).' 안 날짜로는 바꿀 수 없어요.');
             }
             $this->assertSlot((int) $b->artist_id, $at, (int) $b->id);
             $this->update($b, ['status' => 'change_requested', 'change_starts_at' => $at, 'change_by' => 'customer']);
@@ -319,15 +327,33 @@ class Bookings
 
     private ?int $cutoff = null;
 
-    /** 예약 확정(변경 요청 중 포함) 예약이 시술 N시간 전을 지났는지. 확정 대기는 해당 없음 */
-    private function customerCutoffPassed(object $b): bool
+    /** 고객 변경 · 취소 마감(시간): 작가 일정 변경 기한(일 × 24) · 공통 마감(최소) 중 긴 쪽 */
+    private function changeCutoffHours(int $freeDays): int
     {
-        return in_array($b->status, self::HOLDING, true) && now()->gte(Carbon::parse($b->starts_at)->subHours($this->cutoffHours()));
+        return max($this->cutoffHours(), max(self::MIN_FREE_DAYS, $freeDays) * 24);
     }
 
-    private function cutoffMessage(): string
+    /** 이 예약의 마감(예약할 때 저장한 작가 규정 기준) = 응답의 change_cutoff_hours */
+    private function bookingCutoffHours(object $b): int
     {
-        return "시술 {$this->cutoffHours()}시간 전부터는 앱에서 바꾸거나 취소할 수 없어요. 작가에게 채팅으로 알려 주세요.";
+        return $this->changeCutoffHours((int) ($b->free_days ?? self::FREE_DAYS));
+    }
+
+    /** 예약 확정(변경 요청 중 포함) 예약이 마감을 지났는지. 확정 대기 요청 취소는 해당 없음(언제나 가능) */
+    private function customerCutoffPassed(object $b): bool
+    {
+        return in_array($b->status, self::HOLDING, true) && now()->gte(Carbon::parse($b->starts_at)->subHours($this->bookingCutoffHours($b)));
+    }
+
+    /** 「3일」 · (규칙 값이 24의 배수가 아니면) 「36시간」 */
+    private function cutoffLabel(int $hours): string
+    {
+        return $hours % 24 === 0 ? intdiv($hours, 24).'일' : "{$hours}시간";
+    }
+
+    private function cutoffMessage(object $b): string
+    {
+        return '시술 '.$this->cutoffLabel($this->bookingCutoffHours($b)).' 전부터는 앱에서 바꾸거나 취소할 수 없어요 · 작가에게 채팅으로 알려 주세요.';
     }
 
     /** 4-04 예약 취소(확정 대기·확정·변경 요청). 확정됐던 예약이면 상담이 다시 「상담 중」이 된다. */
@@ -344,7 +370,7 @@ class Bookings
                 $this->fail(409, 'BOOKING_CANCEL_CLOSED', '시술 시간이 지난 예약은 취소할 수 없어요. 문제가 있으면 고객센터로 알려주세요.');
             }
             // 예약 확정 뒤에는 시술 N시간 전까지만(확정 대기 「요청 취소」는 그대로 허용)
-            if ($this->customerCutoffPassed($b)) $this->fail(409, 'BOOKING_CANCEL_CLOSED', $this->cutoffMessage());
+            if ($this->customerCutoffPassed($b)) $this->fail(409, 'BOOKING_CANCEL_CLOSED', $this->cutoffMessage($b));
             $held = in_array($b->status, self::HOLDING, true);
             $this->update($b, ['status' => 'cancelled', 'cancel_reason' => $input['reason'], 'cancelled_by' => 'customer', 'cancelled_at' => now(), 'change_starts_at' => null, 'change_by' => null]);
             $this->message($b, $viewer, '예약을 취소했어요 · '.$this->label(Carbon::parse($b->starts_at)), 'cancelled', $held ? 'consulting' : null);
@@ -478,6 +504,9 @@ class Bookings
     public function propose(int $viewer, int $id, array $input): array
     {
         $at = $this->parseSlot($input);
+        // 12-17 결정: 작가 제안(요청 대안 · 확정 뒤 변경 제안 모두)은 지금부터 공통 마감(24시간) 뒤 시각만. 앱 시각 선택(propose_cutoff_hours)과 같은 값
+        $hours = $this->cutoffHours();
+        if ($at->lt(now()->addHours($hours))) $this->fail(422, 'BOOKING_PROPOSE_TOO_SOON', "제안은 지금부터 {$hours}시간 뒤 시간만 고를 수 있어요.");
         return $this->mutate($viewer, $id, 'artist', function ($b) use ($viewer, $at) {
             if (!in_array($b->status, ['pending', 'confirmed'], true)) $this->fail(409, 'BOOKING_STATE', '확정 대기 · 확정 예약만 일정을 조율할 수 있어요.');
             if ($b->change_starts_at) $this->fail(409, 'BOOKING_STATE', '이미 응답을 기다리는 일정 제안이 있어요.');
@@ -844,12 +873,6 @@ class Bookings
         return $this->format($this->find($id), $viewer);
     }
 
-    /** 오늘부터 시술일까지 남은 날 수 */
-    private function daysLeft(object $b): int
-    {
-        return (int) today()->diffInDays(Carbon::parse($b->starts_at)->startOfDay(), false);
-    }
-
     private function assertHoldFree(object $b, Carbon $at): void
     {
         if ($this->db()->table('starttoo_bookings')->where('artist_id', $b->artist_id)->whereIn('status', self::HOLDING)
@@ -996,8 +1019,9 @@ class Bookings
         $at = Carbon::parse($b->starts_at);
         $withdrawn = ($other->status ?? null) === 'withdrawn';
         $active = in_array($b->status, self::ACTIVE, true);
-        $daysLeft = $this->daysLeft($b);
-        $freeDays = (int) ($b->free_days ?? self::FREE_DAYS);
+        $freeDays = max(self::MIN_FREE_DAYS, (int) ($b->free_days ?? self::FREE_DAYS));
+        // 고객 변경 · 취소 마감을 지났는지(한 번만 계산해 can_change · can_cancel · change_closed 가 같이 쓴다)
+        $closed = $this->customerCutoffPassed($b);
         $maxChanges = (int) ($b->max_changes ?? self::MAX_CHANGES);
         $parts = $ctx['parts'];
         // Phase 5 인증 리뷰: 시술 완료 예약의 고객만 쓸 수 있고 예약당 한 건
@@ -1015,12 +1039,13 @@ class Bookings
             'can_respond' => (bool) $b->change_starts_at && in_array($b->status, ['pending', 'change_requested'], true) && !$caseFlags['operator_review']
                 && (($b->change_by ?? 'customer') === 'artist' ? !$asArtist : $asArtist),
             'can_propose' => $asArtist && in_array($b->status, ['pending', 'confirmed'], true) && !$b->change_starts_at && $at->isFuture(),
-            'can_change' => !$asArtist && $b->status === 'confirmed' && (int) $b->change_count < $maxChanges && $daysLeft >= $freeDays
-                && !$this->customerCutoffPassed($b),
-            'can_cancel' => !$asArtist && $active && $at->isFuture() && !$this->customerCutoffPassed($b),
-            // 시술 N시간 전 ~ 시술 시각: 「변경 · 취소」를 꺼진 모양으로 두고 채팅 안내(12-16)
-            'change_closed' => !$asArtist && in_array($b->status, self::HOLDING, true) && $at->isFuture() && $this->customerCutoffPassed($b),
-            'change_cutoff_hours' => $this->cutoffHours(),
+            // 12-16: 변경 · 취소 마감은 하나(change_cutoff_hours = 작가 기한 · 공통 24시간 중 긴 쪽). change() · cancel() 409 와 같은 계산
+            'can_change' => !$asArtist && $b->status === 'confirmed' && (int) $b->change_count < $maxChanges && !$closed,
+            // 확정 대기 「요청 취소」는 마감과 상관없이 언제나(시술 전)
+            'can_cancel' => !$asArtist && $active && $at->isFuture() && !$closed,
+            // 마감 ~ 시술 시각: 「변경 · 취소」를 꺼진 모양으로 두고 채팅 안내
+            'change_closed' => !$asArtist && in_array($b->status, self::HOLDING, true) && $at->isFuture() && $closed,
+            'change_cutoff_hours' => $this->changeCutoffHours($freeDays),
             // 12-16: 직접 거래 환불은 견적의 취소 · 환불 기준만 따른다 → 새 앱은 안 쓴다.
             // 이미 설치된 앱(필드가 없으면 true 로 보고 「(전액)」 표시)이 전액 환불을 말하지 않게 항상 false
             'free_cancel' => false,

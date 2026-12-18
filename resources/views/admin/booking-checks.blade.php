@@ -14,13 +14,8 @@
     </header>
     <div role="tablist" style="display: flex; flex-wrap: wrap; gap: 6px; align-items: center">
       @foreach ($tabs as $t)
-        @if ($t['off'])
-          <span role="tab" aria-disabled="true" style="{{ $t['style'] }}">{{ $t['label'] }}</span>
-        @else
-          <a href="{{ $t['href'] }}" class="btn-a" role="tab" aria-selected="{{ $t['label'] === $tab ? 'true' : 'false' }}" style="{{ $t['style'] }}">{{ $t['label'] }}</a>
-        @endif
+        <a href="{{ $t['href'] }}" class="btn-a" role="tab" aria-selected="{{ $t['label'] === $tab ? 'true' : 'false' }}" style="{{ $t['style'] }}">{{ $t['label'] }}</a>
       @endforeach
-      @unless ($payOn)<span style="font-size: 12px; color: #8A867F">예약금 반환은 결제를 켜면 쓸 수 있어요</span>@endunless
     </div>
     <div style="display: flex; flex-wrap: wrap; gap: 6px">
       @foreach ($states as $c)<a href="{{ $c['href'] }}" class="btn-a" aria-pressed="{{ $c['label'] === $st ? 'true' : 'false' }}" style="{{ $c['style'] }}">{{ $c['label'] }}</a>@endforeach
@@ -111,7 +106,7 @@
 
         {{-- 운영 도구(F13): 인정된 노쇼 취소 · 작가 응답 / 고객 소명 기한 변경 --}}
         @if ($canDecide && $sel['canUndoNoShow'])
-          <form method="POST" action="{{ $sel['toolAction'] }}" style="display: flex; gap: 6px" onsubmit="return confirm('노쇼 인정을 취소하고 예약을 확정 상태로 되돌릴까요?')">@csrf
+          <form method="POST" action="{{ $sel['toolAction'] }}" style="display: flex; gap: 6px" onsubmit="return confirm('노쇼 인정을 취소하고 예약 확정 상태로 되돌릴까요?')">@csrf
             <input type="hidden" name="tool" value="noshow_undo"><input type="hidden" name="case_id" value="{{ $sel['rawId'] }}">
             <input name="memo" required maxlength="300" placeholder="취소 사유" style="flex: 1; {{ $input }}">
             <button type="submit" style="height: 32px; padding: 0 10px; border-radius: 8px; border: 1px solid #D9D4CB; background: #FFFFFF; font-size: 12px; font-weight: 700">노쇼 취소</button>

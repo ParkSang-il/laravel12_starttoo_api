@@ -127,7 +127,7 @@ class AdminOpenQuotesController extends AdminBaseController
             'region' => $regions[$r->region] ?? $r->region, 'customer' => Ui::maskName($r->nickname), 'quotes' => (int) $r->quotes . '건',
             'reacted' => (int) $r->reacted . '건', 'left' => $left, 'state' => $state[0], 'pill' => Ui::pill($state[1]),
             'report' => $this->reportLink($reports[$r->id] ?? null),
-            'urgent' => $first ? '미성년자 · 사진 · 개인정보 · ' . ($late ? '기한 지남' : Ui::date(Carbon::parse($first)->addHours(OpenRequests::URGENT_REPORT_HOURS), 'm.d H:i') . '까지') : '',
+            'urgent' => $first ? '아동 · 청소년 안전 · 사진 · 개인정보 · ' . ($late ? '기한 지남' : Ui::date(Carbon::parse($first)->addHours(OpenRequests::URGENT_REPORT_HOURS), 'm.d H:i') . '까지') : '',
             'urgentPill' => Ui::pill($late ? 'ink' : 'amber'),
             'href' => Ui::url(['sel' => $r->id]), 'rowStyle' => (int) $r->id === $selId ? 'background: #F4F2EE' : 'background: #FFFFFF'];
     }

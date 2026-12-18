@@ -883,7 +883,7 @@ class OpenRequests
             $done = $this->db()->table('starttoo_open_requests')->where('id', $id)->whereNull('hidden_at')
                 ->update(['hidden_at' => now(), 'hidden_reason' => '신고 접수 후 24시간 미처리 자동 숨김', 'hide_auto' => true, 'updated_at' => now()]);
             if (!$done) continue;
-            app(AdminAudit::class)->record($system, '콘텐츠', '오픈견적 자동 숨김 · 미성년자 · 사진 · 개인정보 신고 24시간 미처리', "OQ-{$id}", '-');
+            app(AdminAudit::class)->record($system, '콘텐츠', '오픈견적 자동 숨김 · 아동 · 청소년 안전 · 사진 · 개인정보 신고 24시간 미처리', "OQ-{$id}", '-');
             $n++;
         }
         return $n;

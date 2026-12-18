@@ -6,7 +6,7 @@
     <header style="display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px">
       <div style="display: flex; flex-direction: column; gap: 6px">
         <h1 style="margin: 0; font-size: 26px; font-weight: 900; letter-spacing: -0.5px">회원</h1>
-        <p style="margin: 0; font-size: 14px; color: #66625B">회원 상태를 조회하고 정지 · 휴면 · 탈퇴를 관리해요.</p>
+        <p style="margin: 0; font-size: 14px; color: #66625B">회원 상태를 조회하고 정지 · 탈퇴를 관리해요.</p>
       </div>
       @if ($canExport)
         <div style="display: flex; flex-wrap: wrap; gap: 8px"><a href="{{ route('admin.members.export', request()->only('tab', 'q')) }}" class="btn-a" style="height: 40px; padding: 0 16px; border-radius: 10px; font-size: 14px; font-weight: 700; display: inline-flex; align-items: center; gap: 6px; border: 1px solid #D9D4CB; background: #FFFFFF; color: #141413">엑셀 내보내기</a></div>

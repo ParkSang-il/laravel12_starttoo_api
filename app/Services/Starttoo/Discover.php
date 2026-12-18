@@ -136,8 +136,8 @@ class Discover
         } elseif ($f['q'] !== '' && empty($input['cursor']) && empty($input['count_only'])) {
             $words->log($f['q']);
         }
-        $counts = ['work' => (clone $art)->where('a.kind', 'work')->count(), 'design' => (clone $art)->where('a.kind', 'design')->count(),
-            'artist' => (clone $people)->count(), 'shop' => (clone $people)->count()];
+        // 12-16: 작가 수는 비공개(지역 · 검색으로 지역 작가 수가 드러나지 않게) → 작품 · 도안 수만 준다(작가 · 상점 count 쿼리도 안 함)
+        $counts = ['work' => (clone $art)->where('a.kind', 'work')->count(), 'design' => (clone $art)->where('a.kind', 'design')->count()];
         $result = ['artworks' => [], 'artists' => [], 'shops' => [], 'counts' => $counts, 'next_cursor' => null];
         if (!empty($input['count_only'])) return $result;
         $next = [];

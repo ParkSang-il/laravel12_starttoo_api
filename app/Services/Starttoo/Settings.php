@@ -54,6 +54,12 @@ class Settings
         Cache::forget($this->cacheKey());
     }
 
+    /** 표를 직접 바꾼 뒤(전체 초기화 등) 캐시를 비운다 */
+    public function forgetCache(): void
+    {
+        Cache::forget($this->cacheKey());
+    }
+
     private function default(string $key): bool
     {
         return match ($key) {
